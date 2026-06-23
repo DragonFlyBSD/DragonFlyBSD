@@ -56,8 +56,7 @@
 #include <bus/u4b/usbdi.h>
 #include <bus/u4b/usb_device.h>
 
-#include <contrib/v4l/videodev.h>
-#include <contrib/v4l/videodev2.h>
+#include <sys/videoio.h>
 
 #include "uvc_drv.h"
 #include "uvc_buf.h"
@@ -114,24 +113,26 @@ uvc_v4l2_has_pri(struct uvc_v4l2_cdev_priv *priv)
 }
 
 static int
-uvc_v4l2_query_cap(struct uvc_drv_video *v, void *addr)
+uvc_v4l2_query_cap(struct uvc_drv_video *video, struct v4l2_capability *cap)
 {
-	struct v4l2_capability cap;
 	struct usb_device *udev;
 	char bus_info[128];
 
-	memset(&cap, 0x00, sizeof(cap));
-	strlcpy(cap.driver, UVC_DRIVER_NAME, sizeof(cap.driver));
-	ksnprintf(cap.card, sizeof(cap.card), "%s", v->sc->name);
-
-	if (!v->sc)
+	if (!video->sc)
 		return EINVAL;
-	udev = v->sc->udev;
+
+	udev = video->sc->udev;
 	if (!udev)
 		return EINVAL;
+
 	usbd_get_phys(udev, bus_info, sizeof(bus_info));
-	ksnprintf(cap.bus_info, sizeof(cap.bus_info), "%s", bus_info);
-	cap.version = V4L_VERSION(3, 14, 1);
+
+	bzero(cap, sizeof(*cap));
+	strlcpy(cap->driver, UVC_DRIVER_NAME, sizeof(cap->driver));
+	ksnprintf(cap->card, sizeof(cap->card), "%s", video->sc->name);
+
+	ksnprintf(cap->bus_info, sizeof(cap->bus_info), "%s", bus_info);
+	cap->version = V4L_VERSION(3, 14, 1);
 
 	/*
 	 *
@@ -140,31 +141,30 @@ uvc_v4l2_query_cap(struct uvc_drv_video *v, void *addr)
 	 * V4L2_CAP_STREAMING mmap/userptr
 	 *
 	 */
-	cap.capabilities = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING |
+	cap->capabilities = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING |
 		V4L2_CAP_ASYNCIO | 0x80000000;
-	cap.reserved[0] = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING;
-	memcpy(addr, &cap, sizeof(cap));
+	cap->reserved[0] = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING;
+
 	return 0;
 }
 
 static int
-uvc_v4l2_g_selection(struct uvc_drv_video *v, void *addr)
+uvc_v4l2_g_selection(struct uvc_drv_video *v, struct v4l2_selection *sel)
 {
-	struct v4l2_selection *p = addr;
-	uint32_t old_type = p->type;
+	uint32_t old_type = sel->type;
 	int ret = 0;
 
-	if (p->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)
-		p->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-	else if (p->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
-		p->type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
-	ret = uvc_drv_get_selection(v, p);
-	p->type = old_type;
+	if (sel->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)
+		sel->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+	else if (sel->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
+		sel->type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+	ret = uvc_drv_get_selection(v, sel);
+	sel->type = old_type;
 	return ret;
 }
 
-__unused static int
-uvc_v4l2_enumstd(struct v4l2_standard *std)
+static int
+uvc_v4l2_enumstd(struct uvc_drv_video *video __unused, struct v4l2_standard *std)
 {
 	std->id = V4L2_STD_UNKNOWN;
 
@@ -176,19 +176,16 @@ uvc_v4l2_enumstd(struct v4l2_standard *std)
 		std->frameperiod.numerator = 1;
 		std->frameperiod.denominator = 25;
 	}
-	strncpy(std->name, "UVC Camera", sizeof(std->name) - 1);
+	strlcpy(std->name, "UVC Camera", sizeof(std->name));
 
 	return 0;
 }
 
 static int
-uvc_v4l2_cropcap(struct uvc_drv_video *v, void *addr)
+uvc_v4l2_cropcap(struct uvc_drv_video *video, struct v4l2_cropcap *p)
 {
-	struct v4l2_cropcap *p = NULL;
 	struct v4l2_selection s = {};
 	uint32_t ret = 0;
-
-	p = (struct v4l2_cropcap *)addr;
 
 	p->pixelaspect.numerator = 1;
 	p->pixelaspect.denominator = 1;
@@ -209,7 +206,7 @@ uvc_v4l2_cropcap(struct uvc_drv_video *v, void *addr)
 	else
 		s.target = V4L2_SEL_TGT_CROP_BOUNDS;
 
-	ret = uvc_v4l2_g_selection(v, &s);
+	ret = uvc_v4l2_g_selection(video, &s);
 	if (ret)
 		return ret;
 	p->bounds = s.r;
@@ -218,7 +215,7 @@ uvc_v4l2_cropcap(struct uvc_drv_video *v, void *addr)
 		s.target = V4L2_SEL_TGT_COMPOSE_DEFAULT;
 	else
 		s.target = V4L2_SEL_TGT_CROP_DEFAULT;
-	ret = uvc_v4l2_g_selection(v, &s);
+	ret = uvc_v4l2_g_selection(video, &s);
 	if (ret)
 		return ret;
 
@@ -231,19 +228,22 @@ void
 uvc_simple_frac(uint32_t *numerator, uint32_t *denominator,
 	uint32_t max_iters, uint32_t threshold)
 {
-	uint32_t *coeff;
+	#define MAX_COEFF 16
+	uint32_t coeff[MAX_COEFF];
 	uint32_t best_den, best_num, remainder;
 	uint32_t i, j;
 
-	 if (!numerator || !denominator ||
-	     *denominator == 0 || max_iters == 0) {
-		 return;
-	 }
-
-	coeff = (uint32_t *)kmalloc(max_iters * sizeof(uint32_t),
-		M_UVC, M_ZERO | M_WAITOK);
-	if (coeff == NULL)
+	if (!numerator || !denominator || *denominator == 0 || max_iters == 0)
 		return;
+
+	if (max_iters > MAX_COEFF) {
+		kprintf("WARN: %s: MAX_COEFF sized too small. Required: %d\n",
+			__func__, max_iters);
+		return;
+	}
+
+	for (i = 0; i < max_iters; ++i)
+		coeff[i] = 0;
 
 	best_den = *numerator;
 	best_num = *denominator;
@@ -272,7 +272,6 @@ uvc_simple_frac(uint32_t *numerator, uint32_t *denominator,
 
 	*numerator = best_num;
 	*denominator = best_den;
-	kfree(coeff, M_UVC);
 }
 
 static int
@@ -287,7 +286,7 @@ uvc_v4l2_get_parm(struct uvc_drv_video *video, struct v4l2_streamparm *arg)
 	denominator = 10000000;
 	uvc_simple_frac(&numerator, &denominator, 8, 333);
 
-	memset(arg, 0, sizeof(*arg));
+	bzero(arg, sizeof(*arg));
 	arg->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
 
 	arg->parm.capture.capability = V4L2_CAP_TIMEPERFRAME;
@@ -300,22 +299,21 @@ uvc_v4l2_get_parm(struct uvc_drv_video *video, struct v4l2_streamparm *arg)
 	return 0;
 }
 
-//only stub function
 static int
-uvc_v4l2_enum_input(struct uvc_drv_ctrl *ctrl, struct v4l2_input *input)
+uvc_v4l2_enum_input(struct uvc_drv_video *video, struct v4l2_input *input)
 {
+	const struct uvc_drv_ctrl *ctrl = video->ctrl;
 	uint32_t index = input->index;
-	struct uvc_topo_node *it = NULL; // input terminal
-
-	/*WARNING: to_be_implement here, hard code no SELECTOR */
-	if (index)
-		return EINVAL;
+	struct uvc_topo_node *it; // input terminal
 
 	it = STAILQ_FIRST(&ctrl->topo_nodes);
-	if (!it)
+	for (int i = 0; it && i < index; ++i)
+		it = STAILQ_NEXT(it, link);
+
+	if (it == NULL)
 		return EINVAL;
 
-	memset(input, 0, sizeof(*input));
+	bzero(input, sizeof(*input));
 	input->index = index;
 	strlcpy(input->name, it->node_name, sizeof(input->name));
 	input->type = V4L2_INPUT_TYPE_CAMERA;
@@ -323,22 +321,41 @@ uvc_v4l2_enum_input(struct uvc_drv_ctrl *ctrl, struct v4l2_input *input)
 	return 0;
 }
 
-static void
-uvc_v4l2_dtor(void *data)
+static int
+uvc_v4l2_get_input(struct uvc_drv_video *video __unused, int *input)
 {
-	struct uvc_v4l2_cdev_priv *priv = data;
-	struct uvc_drv_video *v;
+	// TODO(mneumann): Support multiple inputs.
+	*input = 0;
 
-	v = priv->v;
-	if (priv->work_pri == UVC_V4L2_PRI_ACTIVE) {
-		atomic_store_64(&v->pri, 0);
+	return 0;
+}
+
+static int
+uvc_v4l2_enum_fmt(struct uvc_drv_video *video, struct v4l2_fmtdesc *fmtdesc)
+{
+	if (fmtdesc->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
+		return EINVAL;
+
+	return uvc_drv_enum_v4l2_fmt(video, fmtdesc);
+}
+
+static int
+uvc_v4l2_set_fmt(struct uvc_drv_video *video, struct v4l2_format *fmt)
+{
+	struct uvc_data_frame *rfrm;
+	struct uvc_data_format *rfmt;
+	struct uvc_data_request req;
+	int ret;
+
+	if (fmt->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
+		return EINVAL;
+
+	ret = uvc_drv_try_v4l2_fmt(video, fmt, &req, &rfmt, &rfrm);
+	if (!ret) {
+		ret = uvc_drv_set_video(video, &req, rfmt, rfrm);
 	}
 
-	atomic_subtract_64(&v->users, 1);
-
-	kfree(data, M_UVC);
-
-	DPRINTF("%s\n", __func__);
+	return ret;
 }
 
 static int
@@ -365,18 +382,37 @@ uvc_v4l2_querymenu(struct uvc_drv_video *v, struct v4l2_querymenu *qm)
 	return ret;
 }
 
+static void
+uvc_v4l2_dtor(void *data)
+{
+	struct uvc_v4l2_cdev_priv *priv = data;
+	struct uvc_drv_video *v;
+
+	v = priv->v;
+	if (priv->work_pri == UVC_V4L2_PRI_ACTIVE) {
+		atomic_store_64(&v->pri, 0);
+	}
+
+	atomic_subtract_64(&v->users, 1);
+
+	kfree(data, M_UVC);
+
+	DPRINTF("%s\n", __func__);
+}
+
 static int
 uvc_v4l2_open(struct dev_open_args *ap)
 {
 	cdev_t dev = ap->a_head.a_dev;
 	struct uvc_v4l2_cdev_priv *priv;
 	struct uvc_drv_video *v = dev->si_drv1;
+	uint64_t num_users;
 
 	if (v4l2_not_allowed != 0) {
 		return ENXIO;			/* failure */
 	}
 
-	atomic_add_64(&v->users, 1);
+	num_users = atomic_fetchadd_64(&v->users, 1);
 
 	DPRINTF("===v4l2 open %s-%s %d-%d mem:%lu pri:%lu===\n",
 		curthread->td_proc->p_comm, curthread->td_proc->p_pptr->p_comm,
@@ -399,7 +435,7 @@ uvc_v4l2_open(struct dev_open_args *ap)
 	priv->work_mode = UVC_V4L2_MODE_READ;
 	priv->work_pri = UVC_V4L2_PRI_PASSIVE;
 	priv->v = v;
-	priv->num = v->users;
+	priv->num = num_users + 1;
 	(void)devfs_set_cdevpriv(ap->a_fpp ? *ap->a_fpp : NULL, priv, uvc_v4l2_dtor);
 	return 0;
 }
@@ -422,19 +458,94 @@ uvc_v4l2_close(struct dev_close_args *ap)
 		curthread->td_proc->p_comm, curthread->td_proc->p_pptr->p_comm,
 		curthread->td_proc->p_pid, curthread->td_proc->p_pptr->p_pid,
 		priv->num, v->users);
-	DPRINTF("=vedio device pri:%lu--thispri:%lu\n", v->pri, priv->work_pri);
+	DPRINTF("=video device pri:%lu--thispri:%lu\n", v->pri, priv->work_pri);
 	DPRINTF("----%s----\n", __func__);
 
 	if (uvc_v4l2_has_pri(priv)) {
 		ret = uvc_drv_stop_video(v, 1);
-		if (ret)
+		if (ret) {
 			DPRINTF("close stop video fault\n");
+		}
 		uvc_buf_queue_free_bufs(&v->bq);
 		uvc_v4l2_dismiss_pri(priv);
 	}
 	//atomic_subtract_64(&v->users, 1);
 
 	return 0;
+}
+
+static const char*
+uvc_v4l2_ioctl_to_string(u_long cmd)
+{
+	#define _CASE(i) case i: return #i
+
+	switch (cmd) {
+	_CASE(VIDIOC_QUERYCAP);
+	_CASE(VIDIOC_ENUM_FMT);
+	_CASE(VIDIOC_G_FMT);
+	_CASE(VIDIOC_S_FMT);
+	_CASE(VIDIOC_REQBUFS);
+	_CASE(VIDIOC_QUERYBUF);
+	_CASE(VIDIOC_G_FBUF);
+	_CASE(VIDIOC_S_FBUF);
+	_CASE(VIDIOC_OVERLAY);
+	_CASE(VIDIOC_QBUF);
+	_CASE(VIDIOC_EXPBUF);
+	_CASE(VIDIOC_DQBUF);
+	_CASE(VIDIOC_STREAMON);
+	_CASE(VIDIOC_STREAMOFF);
+	_CASE(VIDIOC_G_PARM);
+	_CASE(VIDIOC_S_PARM);
+	_CASE(VIDIOC_G_STD);
+	_CASE(VIDIOC_S_STD);
+	_CASE(VIDIOC_ENUMSTD);
+	_CASE(VIDIOC_ENUMINPUT);
+	_CASE(VIDIOC_G_CTRL);
+	_CASE(VIDIOC_S_CTRL);
+	_CASE(VIDIOC_G_TUNER);
+	_CASE(VIDIOC_S_TUNER);
+	_CASE(VIDIOC_G_AUDIO);
+	_CASE(VIDIOC_S_AUDIO);
+	_CASE(VIDIOC_QUERYCTRL);
+	_CASE(VIDIOC_QUERYMENU);
+	_CASE(VIDIOC_G_INPUT);
+	_CASE(VIDIOC_S_INPUT);
+	_CASE(VIDIOC_G_OUTPUT);
+	_CASE(VIDIOC_S_OUTPUT);
+	_CASE(VIDIOC_ENUMOUTPUT);
+	_CASE(VIDIOC_G_AUDOUT);
+	_CASE(VIDIOC_S_AUDOUT);
+	_CASE(VIDIOC_G_MODULATOR);
+	_CASE(VIDIOC_S_MODULATOR);
+	_CASE(VIDIOC_G_FREQUENCY);
+	_CASE(VIDIOC_S_FREQUENCY);
+	_CASE(VIDIOC_CROPCAP);
+	_CASE(VIDIOC_G_CROP);
+	_CASE(VIDIOC_S_CROP);
+	_CASE(VIDIOC_G_JPEGCOMP);
+	_CASE(VIDIOC_S_JPEGCOMP);
+	_CASE(VIDIOC_QUERYSTD);
+	_CASE(VIDIOC_TRY_FMT);
+	_CASE(VIDIOC_ENUMAUDIO);
+	_CASE(VIDIOC_ENUMAUDOUT);
+	_CASE(VIDIOC_G_PRIORITY);
+	_CASE(VIDIOC_S_PRIORITY);
+	_CASE(VIDIOC_G_SLICED_VBI_CAP);
+	_CASE(VIDIOC_LOG_STATUS);
+	_CASE(VIDIOC_G_EXT_CTRLS);
+	_CASE(VIDIOC_S_EXT_CTRLS);
+	_CASE(VIDIOC_TRY_EXT_CTRLS);
+
+	_CASE(VIDIOC_ENUM_FRAMESIZES);
+	_CASE(VIDIOC_ENUM_FRAMEINTERVALS);
+	_CASE(VIDIOC_G_ENC_INDEX);
+	_CASE(VIDIOC_ENCODER_CMD);
+	_CASE(VIDIOC_TRY_ENCODER_CMD);
+	_CASE(VIDIOC_S_HW_FREQ_SEEK);
+	_CASE(VIDIOC_S_DV_TIMINGS);
+	_CASE(VIDIOC_G_DV_TIMINGS);
+	}
+	return "unknown VIDIOC";
 }
 
 static int
@@ -447,12 +558,9 @@ uvc_v4l2_ioctl(struct dev_ioctl_args *ap)
 	struct uvc_v4l2_cdev_priv *priv;
 	struct uvc_drv_video *v = dev->si_drv1;
 
-	struct v4l2_fmtdesc *f_d;
 	struct v4l2_format *fmt;
 	struct v4l2_streamparm *strp;
 
-	struct uvc_data_format *rfmt;
-	struct uvc_data_frame *rfrm;
 	struct uvc_data_request req;
 	struct v4l2_requestbuffers *rb;
 	struct v4l2_buffer *buf;
@@ -492,7 +600,7 @@ uvc_v4l2_ioctl(struct dev_ioctl_args *ap)
 	switch (cmd) {
 	case VIDIOC_QUERYCAP:
 		DPRINTF("VIDIOC_QUERYCAP\n");
-		ret = uvc_v4l2_query_cap(v, data);
+		ret = uvc_v4l2_query_cap(v, (struct v4l2_capability *)data);
 		break;
 
 	case VIDIOC_G_PARM:
@@ -510,16 +618,16 @@ uvc_v4l2_ioctl(struct dev_ioctl_args *ap)
 
 	case VIDIOC_ENUMINPUT:
 		DPRINTF("VIDIOC_ENUMINPUT\n");
-		ret = uvc_v4l2_enum_input(v->ctrl, (struct v4l2_input *)data);
+		ret = uvc_v4l2_enum_input(v, (struct v4l2_input *)data);
 		break;
 
 	case VIDIOC_G_INPUT:
-		kprintf("unsupport ioctl VIDIOC_G_INPUT.\n");
-		*(int *)data = 0;
+		DPRINTF("VIDIOC_G_INPUT\n");
+		ret = uvc_v4l2_get_input(v, (int*)data);
 		break;
+
 	case VIDIOC_ENUMSTD:
-		kprintf("unsupport ioctl VIDIOC_ENUMSTD\n");
-		ret = ENOTTY;
+		ret = uvc_v4l2_enumstd(v, (struct v4l2_standard *)data);
 		break;
 
 	case VIDIOC_QUERYCTRL:
@@ -536,21 +644,19 @@ uvc_v4l2_ioctl(struct dev_ioctl_args *ap)
 		kprintf("unsupport ioctl VIDIOC_G_CTRL.\n");
 		ret = EINVAL;
 		break;
+
 	case VIDIOC_G_STD:
 		kprintf("unsupport ioctl VIDIOC_G_STD.\n");
 		ret = ENOTTY;
 		break;
 
 	case VIDIOC_CROPCAP:
-		ret = uvc_v4l2_cropcap(v, data);
+		ret = uvc_v4l2_cropcap(v, (struct v4l2_cropcap *)data);
 		break;
 
 	case VIDIOC_ENUM_FMT:
 		DPRINTF("VIDIOC_ENUM_FMT\n");
-		f_d = (struct v4l2_fmtdesc *)data;
-		if (f_d->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
-			return EINVAL;
-		ret = uvc_drv_enum_v4l2_fmt(v, f_d);
+		ret = uvc_v4l2_enum_fmt(v, (struct v4l2_fmtdesc *)data);
 		break;
 
 	case VIDIOC_ENUM_FRAMESIZES:
@@ -583,14 +689,7 @@ uvc_v4l2_ioctl(struct dev_ioctl_args *ap)
 
 	case VIDIOC_S_FMT:
 		DPRINTF("VIDIOC_S_FMT\n");
-		fmt = (struct v4l2_format *)data;
-		if (fmt->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
-			return EINVAL;
-		ret = uvc_drv_try_v4l2_fmt(v, fmt, &req, &rfmt, &rfrm);
-		if (!ret) {
-			ret = uvc_drv_set_video(v, &req, rfmt, rfrm);
-		}
-
+		ret = uvc_v4l2_set_fmt(v, (struct v4l2_format *)data);
 		break;
 
 	case VIDIOC_STREAMON:
@@ -599,7 +698,6 @@ uvc_v4l2_ioctl(struct dev_ioctl_args *ap)
 			return EINVAL;
 
 		ret = uvc_drv_start_video(v);
-
 		break;
 
 	case VIDIOC_STREAMOFF:
@@ -653,7 +751,7 @@ uvc_v4l2_ioctl(struct dev_ioctl_args *ap)
 		ret = uvc_buf_queue_queue_buf(&v->bq, buf);
 		if (ret)
 			DPRINTF("return:%d\n", ret);
-		return ret;
+		break;
 
 	case VIDIOC_DQBUF:
 		//DPRINTF("VIDIOC_DQBUF\n");
@@ -667,7 +765,7 @@ uvc_v4l2_ioctl(struct dev_ioctl_args *ap)
 				(fflag & O_NONBLOCK)?1:0);
 		if (ret)
 			DPRINTF("return:%d\n", ret);
-		return ret;
+		break;
 
 	case UVCIOC_CTRL_MAP:
 		kprintf("unsupport ioctl UVCIOC_CTRL_MAP.\n");
@@ -688,8 +786,7 @@ uvc_v4l2_ioctl(struct dev_ioctl_args *ap)
 		break;
 
 	default:
-		kprintf("%lx-%s need to be implement\n", cmd, __func__);
-		//ret = EINVAL;
+		kprintf("unsupport ioctl: %s.\n", uvc_v4l2_ioctl_to_string(cmd));
 		ret = ENOTTY;
 		break;
 	}

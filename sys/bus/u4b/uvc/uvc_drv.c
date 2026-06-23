@@ -55,8 +55,7 @@
 #include <bus/u4b/usb_device.h>
 #include <bus/u4b/quirk/usb_quirk.h>
 
-#include <contrib/v4l/videodev.h>
-#include <contrib/v4l/videodev2.h>
+#include <sys/videoio.h>
 
 #include "uvc_drv.h"
 #include "uvc_buf.h"
@@ -168,7 +167,7 @@ usbd_iface_num_to_index(struct usb_device *udev, int num)
 	struct usb_idesc_parse_state ips;
 	uint8_t index = -1;
 
-	memset(&ips, 0x0, sizeof(ips));
+	bzero(&ips, sizeof(ips));
 	while ((id = usb_idesc_foreach(udev->cdesc, &ips))) {
 		iface = udev->ifaces + ips.iface_index;
 		if (iface->idesc->bInterfaceNumber == num &&
@@ -209,7 +208,7 @@ uvc_drv_do_request(struct usb_device *udev, uint8_t query, uint8_t unit,
 	int err;
 	uint8_t type = UT_CLASS | UT_INTERFACE;
 
-	memset(&req, 0x00, sizeof(req));
+	bzero(&req, sizeof(req));
 	req.bRequest = query;
 	type |= (query & 0x80) ? UT_READ : UT_WRITE;
 	req.bmRequestType = type;
@@ -226,13 +225,13 @@ uvc_drv_do_request(struct usb_device *udev, uint8_t query, uint8_t unit,
 static void
 uvc_drv_show_video_ctrl(struct uvc_data_request *req)
 {
-	DPRINTF("hint:%x formatindex:%u frameindex:%u itv:%u\n",
+	kprintf("hint:%x formatindex:%u frameindex:%u itv:%u\n",
 		UGETW(req->wHint), req->bFormatIndex, req->bFrameIndex,
 		UGETDW(req->dwFrameInterval));
-	DPRINTF("keyrate:%u prate:%u compq:%u compwinsize:%u\n",
+	kprintf("keyrate:%u prate:%u compq:%u compwinsize:%u\n",
 		UGETW(req->wKeyFrameRate), UGETW(req->wPFrameRate),
 		UGETW(req->wCompQuality), UGETW(req->wCompWindowSize));
-	DPRINTF("delay:%u framesize:%u payloadsize:%u framinginfo:%x\n", UGETW(req->wDelay),
+	kprintf("delay:%u framesize:%u payloadsize:%u framinginfo:%x\n", UGETW(req->wDelay),
 		UGETDW(req->dwMaxFrameSize), UGETDW(req->dwMaxPayloadSize), req->bFramingInfo);
 }
 
@@ -315,7 +314,7 @@ uvc_drv_get_video_ctrl(struct uvc_drv_video *video,
 	struct uvc_data_request tmp;
 	int size, ret;
 
-	memset(&tmp, 0x0, sizeof(tmp));
+	bzero(&tmp, sizeof(tmp));
 	size = uvc_drv_get_max_ctrl_size(video);
 
 	UVC_ASSERT_LOCKED(&video->mtx);
@@ -346,7 +345,12 @@ uvc_drv_xu_ctrl_query(struct uvc_drv_video *v, struct uvc_xu_control_query *q)
 	DPRINTF("%s query:%x unit:%d selector:%d size:%d\n",
 		__func__, q->query, q->unit, q->selector, q->size);
 
-	memset(tmp, 0, sizeof(tmp));
+	bzero(tmp, sizeof(tmp));
+
+	if (q->size > sizeof(tmp)) {
+		kprintf("BUG: %s\n", __func__);
+		return EINVAL;
+	}
 
 	if (!(q->query & 0x80))
 		ret = copyin(q->data, tmp, q->size);
@@ -471,7 +475,7 @@ uvc_drv_check_video_context(struct uvc_drv_video *v, unsigned char *data,
 	if (!v->cur_fmt || v->cur_fmt->fcc != V4L2_PIX_FMT_MJPEG || v->htsf)
 		return 0;
 
-	if (data[0] != 0xFF || data[1] != 0xD8)
+	if (len >= 2 && (data[0] != 0xFF || data[1] != 0xD8))
 		return 1;
 
 	return 0;
@@ -669,7 +673,7 @@ uvc_drv_try_v4l2_fmt(struct uvc_drv_video *video, struct v4l2_format *vfmt,
 	vfmt->fmt.pix.height = frm->height;
 
 	while (retry-- > 0) {
-		memset(req, 0, sizeof(*req));
+		bzero(req, sizeof(*req));
 		UVC_LOCK(&video->mtx);
 		ret = uvc_drv_get_video_ctrl(video, req, 1, GET_CUR);
 		UVC_UNLOCK(&video->mtx);
@@ -873,11 +877,10 @@ uvc_drv_bulkfill_buf(struct uvc_drv_video *v, struct usb_page_cache *pc,
 }
 
 static int
-uvc_drv_fill_buf(struct uvc_drv_video *v, struct usb_page_cache *pc, int i,
-	usb_frlength_t size, usb_frlength_t len)
+uvc_drv_fill_buf(struct uvc_drv_video *v, struct usb_page_cache *pc,
+	usb_frlength_t offset, usb_frlength_t len)
 {
 	struct uvc_data_payload_header h;
-	usb_frlength_t offset = i * size;
 
 	if (len < sizeof(h))
 		return EINVAL;
@@ -906,7 +909,7 @@ uvc_drv_fill_buf(struct uvc_drv_video *v, struct usb_page_cache *pc, int i,
 }
 
 static void
-uvc_drv_bulkdata_clear_stall_callback(struct usb_xfer *xfer, usb_error_t error)
+uvc_drv_bulkdata_clear_stall_callback(struct usb_xfer *xfer, usb_error_t error __unused)
 {
 	struct uvc_softc *sc = usbd_xfer_softc(xfer);
 	struct usb_xfer *xfer_other = sc->video->data->xfer[2];
@@ -924,8 +927,9 @@ uvc_drv_bulkdata_callback(struct usb_xfer *xfer, usb_error_t error)
 	int dir = UE_GET_DIR(xfer->endpoint->edesc->bEndpointAddress);
 	int actlen, sumlen;
 
-	if (xfer->endpoint == NULL || xfer->endpoint->edesc == NULL)
+	if (xfer->endpoint == NULL || xfer->endpoint->edesc == NULL) {
 		return;
+	}
 	dir = UE_GET_DIR(xfer->endpoint->edesc->bEndpointAddress);
 	usbd_xfer_status(xfer, &actlen, &sumlen, NULL, NULL);
 	switch (USB_GET_STATE(xfer)) {
@@ -941,7 +945,7 @@ uvc_drv_bulkdata_callback(struct usb_xfer *xfer, usb_error_t error)
 		break;
 	default:
 		DPRINTF("error=%s\n", usbd_errstr(error));
-
+		(void)error;
 		break;
 	}
 }
@@ -950,7 +954,7 @@ static void
 uvc_drv_data_callback(struct usb_xfer *xfer, usb_error_t error)
 {
 	struct uvc_softc *sc = usbd_xfer_softc(xfer);
-	int actlen, nframes, i, size;
+	int actlen, nframes, i;
 	struct usb_page_cache *pc;
 
 	usbd_xfer_status(xfer, &actlen, NULL, NULL, &nframes);
@@ -959,9 +963,10 @@ uvc_drv_data_callback(struct usb_xfer *xfer, usb_error_t error)
 	case USB_ST_TRANSFERRED:
 		pc = usbd_xfer_get_frame(xfer, 0);
 		for (i = 0; i < nframes; i++) {
-			size = usbd_xfer_frame_len(xfer, i);
-			uvc_drv_fill_buf(sc->video, pc, i,
-				usbd_xfer_max_framelen(xfer), size);
+			uvc_drv_fill_buf(sc->video,
+				pc,
+				i * usbd_xfer_max_framelen(xfer),
+				usbd_xfer_frame_len(xfer, i));
 		}
 
 	case USB_ST_SETUP:
@@ -1172,7 +1177,7 @@ uvc_drv_start_video(struct uvc_drv_video *video)
 		uvc_drv_get_video_ctrl(video, &video->req, 1, GET_CUR);
 		ret = uvc_drv_set_video_ctrl(video, &video->req, 0);
 		if (ret) {
-			suspend_kproc(curthread, 300);
+			usb_pause_mtx(NULL, USB_MS_TO_TICKS(300));
 			ret = uvc_drv_set_video_ctrl(video, &video->req, 0);
 		}
 		mps = UGETDW(video->req.dwMaxPayloadSize);
@@ -1190,6 +1195,7 @@ uvc_drv_start_video(struct uvc_drv_video *video)
 			uvc_bulk_config[1].bufsize = 125 * 1024;
 		}
 		UVC_UNLOCK(&video->mtx);
+
 		ret = usbd_transfer_setup(sc->udev, &video->data->iface_index,
 			video->data->xfer, uvc_bulk_config,
 			UVC_N_BULKTRANSFER, sc, &video->mtx);
@@ -1198,8 +1204,13 @@ uvc_drv_start_video(struct uvc_drv_video *video)
 		/* start xfer */
 		for (i = 0; i < UVC_N_TRANSFER; i++)
 			usbd_transfer_start(video->data->xfer[i]);
-		goto done;
+
+		video->enable = 1;
+		UVC_UNLOCK(&video->mtx);
+		return 0;
 	}
+
+	KKASSERT(video->data->num_altsettings > 1);
 
 	/* choose setting */
 	/* 1. check */
@@ -1263,47 +1274,40 @@ uvc_drv_start_video(struct uvc_drv_video *video)
 		ret = uvc_drv_set_video_ctrl(video, &video->req, 0);
 		DPRINTF("uvc_drv_set_video_ctrl ret:%d\n", ret);
 	} else {
-		if (!(sc->quirks & UVC_COMMIT_IN_ADVANCE))
-			uvc_drv_set_video_ctrl(video, &video->req, 0);
+		if (!(sc->quirks & UVC_COMMIT_IN_ADVANCE)) {
+			ret = uvc_drv_set_video_ctrl(video, &video->req, 0);
+			if (ret) {
+				usb_pause_mtx(NULL, USB_MS_TO_TICKS(300));
+				ret = uvc_drv_set_video_ctrl(video, &video->req, 0);
+			}
+			if (ret) {
+				DPRINTF("uvc_drv_set_video_ctrl ret:%d\n", ret);
+			}
+		}
 	}
 	DPRINTF("streaming interface setting:%u\n", num);
 
 	UVC_UNLOCK(&video->mtx);
 
+	usb_pause_mtx(NULL, USB_MS_TO_TICKS(300));
 	usbd_set_alt_interface_index(sc->udev, video->data->iface_index, num);
 
 	/* setup xfer */
 	ret = usbd_transfer_setup(sc->udev, &video->data->iface_index,
 	    video->data->xfer, uvc_config, UVC_N_TRANSFER, sc, &video->mtx);
 
+	if (ret) {
+		DPRINTF("uvc_drv_set_video_ctrl ret:%d\n", ret);
+	}
+
 	UVC_LOCK(&video->mtx);
 	/* start xfer */
 	for (i = 0; i < UVC_N_TRANSFER; i++)
 		usbd_transfer_start(video->data->xfer[i]);
-done:
+
 	video->enable = 1;
 	UVC_UNLOCK(&video->mtx);
 	return 0;
-}
-
-__unused static int
-uvc_drv_halt_ep_request(struct usb_device *udev, uint8_t epaddr, int timeout)
-{
-	struct usb_device_request req;
-	int err;
-
-	memset(&req, 0x00, sizeof(req));
-	req.bRequest = UR_CLEAR_FEATURE;
-	req.bmRequestType = UT_WRITE_ENDPOINT;
-	USETW(req.wValue, UF_ENDPOINT_HALT);
-	USETW(req.wIndex, epaddr);
-	USETW(req.wLength, 0);
-
-	err = usbd_do_request_flags(udev, NULL, &req, NULL, 0, NULL, timeout);
-	if (err)
-		kprintf("%s-%s\n", __func__, usbd_errstr(err));
-	return err;
-
 }
 
 int
@@ -1313,6 +1317,11 @@ uvc_drv_stop_video(struct uvc_drv_video *video, int close)
 	struct usb_endpoint *pep = NULL;
 
 	DPRINTF("uvc_drv_stop_video\n");
+
+	if (!video->enable) {
+		DPRINTF("Video is not enabled!!!!\n");
+		return EINVAL;
+	}
 
 	if (video->data->num_altsetting > 1) {
 		usbd_transfer_unsetup(video->data->xfer, UVC_N_TRANSFER);
@@ -1340,8 +1349,9 @@ uvc_drv_stop_video(struct uvc_drv_video *video, int close)
 	UVC_LOCK(&video->mtx);
 	uvc_buf_queue_disable(&video->bq);
 	video->enable = 0;
-	if (close)
+	if (close) {
 		video->htsf = 0;
+	}
 	UVC_UNLOCK(&video->mtx);
 
 	return 0;
@@ -1390,6 +1400,7 @@ uvc_drv_set_streampar(struct uvc_drv_video *v, struct v4l2_streamparm *p)
 	if (ret < 0) {
 		return ret;
 	}
+
 	v->req = probe;
 	timeperframe.numerator = UGETDW(probe.dwFrameInterval);
 	timeperframe.denominator = 10000000;
@@ -1601,7 +1612,7 @@ uvc_drv_destroy_video(struct uvc_drv_video *v)
 	if (v) {
 		/* thread stop */
 		if (v->data)
-			usbd_transfer_unsetup(v->data->xfer, UVC_N_TRANSFER);
+			usbd_transfer_unsetup(v->data->xfer, UVC_N_BULKTRANSFER);
 
 		uvc_buf_queue_disable(&v->bq);
 		uvc_buf_queue_free_bufs(&v->bq);
@@ -1609,36 +1620,36 @@ uvc_drv_destroy_video(struct uvc_drv_video *v)
 }
 
 static void
-uvc_drv_show_interval(struct uvc_data_interval *itv)
+uvc_drv_show_interval(const struct uvc_data_interval *itv)
 {
-	DPRINTF("%u	\n", itv->val);
+	kprintf("%u	\n", itv->val);
 }
 
 static void
-uvc_drv_show_frame(struct uvc_data_frame *frm)
+uvc_drv_show_frame(const struct uvc_data_frame *frm)
 {
-	struct uvc_data_interval *itv;
+	const struct uvc_data_interval *itv;
 	int i;
 
-	DPRINTF("interval num:%u\n", frm->interval_type);
-	DPRINTF("frm index:%u width:%u height:%u\n", frm->index,
+	kprintf("interval num:%u\n", frm->interval_type);
+	kprintf("frm index:%u width:%u height:%u\n", frm->index,
 		frm->width, frm->height);
 
 	for (i = 0; i < frm->interval_type; i++) {
 		itv = frm->interval + i;
 		uvc_drv_show_interval(itv);
 	}
-	DPRINTF("\n");
+	kprintf("\n");
 }
 
 static void
-uvc_drv_show_format(struct uvc_data_format *fmt)
+uvc_drv_show_format(const struct uvc_data_format *fmt)
 {
-	struct uvc_data_frame *frm;
+	const struct uvc_data_frame *frm;
 	int i;
 
-	DPRINTF("frame num:%lu flags:0x%lx\n", fmt->nfrm, fmt->flags);
-	DPRINTF("format index:%u name:%s fcc:%u bpp:%u colorspace:%u\n",
+	kprintf("frame num:%lu flags:0x%lx\n", fmt->nfrm, fmt->flags);
+	kprintf("format index:%u name:%s fcc:%u bpp:%u colorspace:%u\n",
 		fmt->index, fmt->name, fmt->fcc, fmt->bpp, fmt->colorspace);
 
 	for (i = 0; i < fmt->nfrm; i++) {
@@ -1648,12 +1659,12 @@ uvc_drv_show_format(struct uvc_data_format *fmt)
 }
 
 static void
-uvc_drv_show_data(struct uvc_drv_data *data)
+uvc_drv_show_data(const struct uvc_drv_data *data)
 {
-	struct uvc_data_format *fmt;
+	const struct uvc_data_format *fmt;
 	int i;
 
-	DPRINTF("streaming interface index:%u num:%u\n"
+	kprintf("streaming interface index:%u num:%u\n"
 		"format num:%u frame num:%d interval:%d\n",
 		data->iface_index, data->iface_num,
 		data->nfmt, data->nfrm, data->nitv);
@@ -2396,7 +2407,7 @@ uvc_drv_show_ctrl(struct uvc_drv_ctrl *ctrl)
 
 static int
 uvc_drv_parse_vendor_ctrl(struct uvc_softc *sc, struct usb_descriptor *desc,
-	struct uvc_drv_ctrl *ctrl)
+	struct uvc_drv_ctrl *ctrl __unused)
 {
 	switch (UGETW(sc->udev->ddesc.idVendor)) {
 	case USB_VENDOR_ID_LOGITECH:

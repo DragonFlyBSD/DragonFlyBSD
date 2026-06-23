@@ -72,8 +72,7 @@
 #include <vm/vm.h>
 #include <vm/pmap.h>
 
-#include <contrib/v4l/videodev.h>
-#include <contrib/v4l/videodev2.h>
+#include <sys/videoio.h>
 
 #include "uvc_drv.h"
 #include "uvc_buf.h"
@@ -81,11 +80,6 @@
 
 #define UVC_LOCK(lkp)   lockmgr(lkp, LK_EXCLUSIVE)
 #define UVC_UNLOCK(lkp) lockmgr(lkp, LK_RELEASE)
-
-#define FRAME_DUMP 0
-#if FRAME_DUMP
-static void uvc_writefile(char *path, void *data, int len);
-#endif
 
 static void
 uvc_buf_fill_v4l2(struct v4l2_buffer *buf, uint32_t index, uint32_t size,
@@ -101,10 +95,10 @@ uvc_buf_fill_v4l2(struct v4l2_buffer *buf, uint32_t index, uint32_t size,
 	buf->flags = 0;
 }
 
-static __inline int
-uvc_buf_queue_mmap_locked(struct uvc_buf_queue *bq, vm_paddr_t *paddr, vm_offset_t offset)
+static __always_inline int
+uvc_buf_queue_mmap_locked(const struct uvc_buf_queue *bq, vm_paddr_t *paddr, vm_offset_t offset)
 {
-	 uint64_t max_offset = (uint64_t)(bq->buf_size * bq->buf_count) - PAGE_SIZE;
+	 uint64_t max_offset = (bq->buf_size * bq->buf_count) - PAGE_SIZE;
 
 	if (bq->mem == NULL)
 		return EINVAL;
@@ -143,22 +137,22 @@ uvc_buf_queue_mmap(struct uvc_buf_queue *bq, vm_paddr_t *paddr, vm_offset_t offs
 }
 
 static void
-uvc_buf_queue_show_qbuf(struct uvc_buf *buf)
+uvc_buf_queue_show_qbuf(const struct uvc_buf *buf)
 {
-	DPRINTF("buf index:%lu status:%lu mem:%p offset:%lu\n",
+	kprintf("buf index:%lu status:%lu mem:%p offset:%lu\n",
 		buf->index, buf->status, buf->mem, buf->offset);
 }
 
 static void
-uvc_buf_queue_show(struct uvc_buf_queue *bq)
+uvc_buf_queue_show(const struct uvc_buf_queue *bq)
 {
 	int i;
 
-	DPRINTF("mem:%p status:%lx flags:%lx seq:%lu buf size:%lu count:%lu\n",
+	kprintf("mem:%p status:%lx flags:%lx seq:%lu buf size:%lu count:%lu\n",
 		bq->mem, bq->status, bq->flags, bq->seq,
 		bq->buf_size, bq->buf_count);
 	for (i = 0; i < UVC_BUF_MAX_BUFFERS; i++)
-		uvc_buf_queue_show_qbuf(bq->buf + i);
+		uvc_buf_queue_show_qbuf(&bq->buf[i]);
 }
 
 int
@@ -177,10 +171,10 @@ uvc_buf_reset_buf(struct uvc_buf_queue *bq)
 }
 
 static int
-uvc_buf_check_length(struct uvc_drv_video *v, struct uvc_buf *buf,
+uvc_buf_check_length(struct uvc_drv_video *v, const struct uvc_buf *buf,
 		     uint32_t len, uint32_t finish)
 {
-	struct v4l2_buffer *vbuf = &buf->vbuf;
+	const struct v4l2_buffer *vbuf = &buf->vbuf;
 
 	/*
 	 * guvcview enables video stream twice on ThinOS, first time it calls
@@ -217,6 +211,19 @@ uvc_buf_check_length(struct uvc_drv_video *v, struct uvc_buf *buf,
 	}
 
 	return 0;
+}
+
+static
+void uvc_buf_got_frame(struct uvc_buf_queue *bq, struct uvc_buf *buf)
+{
+	DPRINTF("%s Got frame %ld %4lu\n", __func__, (long)bq->video, bq->seq);
+
+	buf->vbuf.sequence = bq->seq++;
+	microtime(&buf->vbuf.timestamp);
+	buf->status = UVC_BUF_STATE_DONE;
+	STAILQ_INSERT_TAIL(&bq->consumer, buf, link);
+	cv_broadcast(&bq->io_cv);
+	KNOTE(&bq->sel.ki_note, 0);
 }
 
 int
@@ -292,12 +299,7 @@ uvc_bulkbuf_sell_buf(struct uvc_buf_queue *bq,
 finished:
 			if (buf->vbuf.bytesused > 0) {
 				STAILQ_REMOVE_HEAD(&bq->product, link);
-				buf->vbuf.sequence = bq->seq++;
-				microtime(&buf->vbuf.timestamp);
-				buf->status = UVC_BUF_STATE_DONE;
-				STAILQ_INSERT_TAIL(&bq->consumer, buf, link);
-				cv_broadcast(&bq->io_cv);
-				KNOTE(&bq->sel.ki_note, 0);
+				uvc_buf_got_frame(bq, buf);
 			}
 
 clean:
@@ -310,6 +312,7 @@ done:
 	UVC_UNLOCK(&bq->mtx);
 	return ret;
 }
+
 
 int
 uvc_buf_sell_buf(struct uvc_buf_queue *bq,
@@ -359,22 +362,8 @@ uvc_buf_sell_buf(struct uvc_buf_queue *bq,
 		}
 
 		if (buf->vbuf.bytesused > 0) {
-			DPRINTF("%s Got frame %ld %4lu\n", __func__, (long)bq->video, bq->seq);
-
-#if FRAME_DUMP
-			char path[PATH_MAX];
-			ksprintf(path, "/tmp/%x_%4lu.data", (short)bq->video, bq->seq);
-			uvc_writefile(path,
-				      (void *)((char *)buf->mem + buf->offset),
-				      buf->vbuf.bytesused);
-#endif
 			STAILQ_REMOVE_HEAD(&bq->product, link);
-			buf->vbuf.sequence = bq->seq++;
-			microtime(&buf->vbuf.timestamp);
-			buf->status = UVC_BUF_STATE_DONE;
-			STAILQ_INSERT_TAIL(&bq->consumer, buf, link);
-			cv_broadcast(&bq->io_cv);
-			KNOTE(&bq->sel.ki_note, 0);
+			uvc_buf_got_frame(bq, buf);
 		}
 	}
 
@@ -384,7 +373,7 @@ done:
 }
 
 static void
-uvc_buf_queue_query_buf_locked(struct uvc_buf *buf, struct v4l2_buffer *vbuf)
+uvc_buf_queue_query_buf_locked(const struct uvc_buf *buf, struct v4l2_buffer *vbuf)
 {
 	memcpy(vbuf, &buf->vbuf, sizeof(*vbuf));
 
@@ -457,7 +446,7 @@ uvc_buf_queue_dequeue_buf(struct uvc_buf_queue *bq,
 }
 
 int
-uvc_buf_queue_queue_buf(struct uvc_buf_queue *bq, struct v4l2_buffer *vbuf)
+uvc_buf_queue_queue_buf(struct uvc_buf_queue *bq, const struct v4l2_buffer *vbuf)
 {
 	struct uvc_buf *buf;
 	int ret = 0;
@@ -473,7 +462,7 @@ uvc_buf_queue_queue_buf(struct uvc_buf_queue *bq, struct v4l2_buffer *vbuf)
 		goto done;
 	}
 
-	buf = bq->buf + vbuf->index;
+	buf = &bq->buf[vbuf->index];
 	if (buf->status != UVC_BUF_STATE_IDLE) {
 		DPRINTF("%s wrong buf type %lu\n", __func__, buf->status);
 		ret = EINVAL;
@@ -502,7 +491,7 @@ uvc_buf_queue_query_buf(struct uvc_buf_queue *bq, struct v4l2_buffer *vbuf)
 		goto done;
 	}
 
-	uvc_buf_queue_query_buf_locked(bq->buf + vbuf->index, vbuf);
+	uvc_buf_queue_query_buf_locked(&bq->buf[vbuf->index], vbuf);
 done:
 	UVC_UNLOCK(&bq->mtx);
 	return ret;
@@ -514,10 +503,11 @@ uvc_buf_queue_set_drop_flag(struct uvc_buf_queue *bq)
 	bq->flags |= UVC_BUFFER_QUEUE_DROP_INCOMPLETE;
 }
 
-static void
+static __always_inline void
 uvc_buf_queue_free_bufs_locked(struct uvc_buf_queue *bq)
 {
 	if (bq->mem) {
+		bzero(bq->mem, bq->buf_count * bq->buf_size);
 		kfree(bq->mem, M_UVC);
 		bq->mem = NULL;
 		bq->buf_count = 0;
@@ -552,7 +542,7 @@ uvc_buf_queue_req_bufs(struct uvc_buf_queue *bq, uint32_t *count, uint32_t len)
 
 	UVC_LOCK(&bq->mtx);
 	uvc_buf_queue_free_bufs_locked(bq);
-	if (!num)
+	if (num == 0)
 		goto done;
 
 	for (; num > 0; num--) {
@@ -580,7 +570,8 @@ uvc_buf_queue_req_bufs(struct uvc_buf_queue *bq, uint32_t *count, uint32_t len)
 	bq->buf_size = rl;
 	*count = num;
 
-	uvc_buf_queue_show(bq);
+	if (uvc_debug)
+		uvc_buf_queue_show(bq);
 
 done:
 	UVC_UNLOCK(&bq->mtx);
@@ -590,10 +581,10 @@ done:
 
 
 static void
-uvc_buf_queue_init_qbuf(struct uvc_buf *buf, int ind)
+uvc_buf_queue_init_qbuf(struct uvc_buf *buf, int index)
 {
-	memset(buf, 0x0, sizeof(*buf));
-	buf->index = ind;
+	bzero(buf, sizeof(*buf));
+	buf->index = index;
 	buf->status = UVC_BUF_STATE_IDLE;
 }
 
@@ -658,7 +649,6 @@ uvc_buf_queue_kqfilter(struct uvc_buf_queue *queue, struct knote *kn)
 	}
 }
 
-
 int
 uvc_buf_queue_disable(struct uvc_buf_queue *queue)
 {
@@ -675,7 +665,7 @@ uvc_buf_queue_disable(struct uvc_buf_queue *queue)
 	STAILQ_INIT(&queue->consumer);
 	STAILQ_INIT(&queue->product);
 	for (i = 0; i < UVC_BUF_MAX_BUFFERS; i++)
-		uvc_buf_queue_init_qbuf(queue->buf + i, i);
+		uvc_buf_queue_init_qbuf(&queue->buf[i], i);
 
 	cv_broadcast(&queue->io_cv);
 	KNOTE(&queue->sel.ki_note, 0);
@@ -699,6 +689,7 @@ uvc_buf_queue_enable(struct uvc_buf_queue *queue)
 	queue->seq = 0;
 
 	queue->flags |= UVC_BUFFER_QUEUE_WORKING;
+
 	UVC_UNLOCK(&queue->mtx);
 	return 0;
 }
@@ -719,44 +710,4 @@ uvc_buf_queue_init(struct uvc_drv_video *v, struct uvc_buf_queue *bq)
 
 	for (i = 0; i < UVC_BUF_MAX_BUFFERS; i++)
 		uvc_buf_queue_init_qbuf(bq->buf + i, i);
-
-	return;
 }
-
-#if FRAME_DUMP
-static void
-uvc_writefile(char *path, void *data, int len)
-{
-	struct thread *td;
-	struct uio auio;
-	struct iovec aiov;
-	int error, fd = -1;
-
-	td = curthread;
-
-	pwd_ensure_dirs();
-
-	KLG("write: %s; %p; %d\n", path, data, len);
-	error = kern_openat(td, AT_FDCWD, path, UIO_SYSSPACE, O_CREAT | O_RDWR, 0666);
-	if (error) {
-		KLG("open %s error: %d\n", path, error);
-		goto out;
-	}
-	fd = td->td_retval[0];
-
-	aiov.iov_base = data;
-	aiov.iov_len = len;
-	auio.uio_iov = &aiov;
-	auio.uio_iovcnt = 1;
-	auio.uio_resid = len;
-	auio.uio_segflg = UIO_SYSSPACE;
-	error = kern_writev(td, fd, &auio);
-	if (error) {
-		KLG("write %s error: %d\n", path, error);
-		goto out;
-	}
-out:
-	if (fd >= 0)
-		kern_close(td, fd);
-}
-#endif
