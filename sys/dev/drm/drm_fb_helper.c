@@ -2748,7 +2748,7 @@ __drm_fb_helper_initial_config_and_unlock(struct drm_fb_helper *fb_helper,
 
 DRM_DEBUG("dfly: registering framebuffer\n");
 	ret = register_framebuffer(info);
-	if (ret < 0) {
+	if (ret != 0) {
 		DRM_ERROR("framebuffer registration failed: %d\n", ret);
 	}
 #if 0
