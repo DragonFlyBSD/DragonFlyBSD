@@ -72,6 +72,7 @@ SUBDIR=	adjkerntz \
 	newfs_hammer \
 	newfs_hammer2 \
 	newfs_msdos \
+	nextboot \
 	nfsd \
 	nfsiod \
 	nologin \
