@@ -229,6 +229,8 @@ command_loadall(int ac, char **av)
 	int res;
 	int tmp;
 
+	nextboot_check();
+
 	argv[0] = "unload";
 	(void)perform(1, argv);
 
@@ -478,7 +480,14 @@ command_menu(int ac, char **av)
 			}
 		}
 	}
+	/*
+	 * Only Enter or an expired countdown gets here, so this boot counts
+	 * as unattended and the one-shot settings may be applied.  An item
+	 * selected by its key was run above, with the flag clear.
+	 */
+	nextboot_autoboot = 1;
 	res = menu_execute(c);
+	nextboot_autoboot = 0;
 	if (res != CMD_OK)
 		setenv("autoboot_delay", "NO", 1);
 	return (res);

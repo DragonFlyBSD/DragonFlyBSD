@@ -25,7 +25,7 @@
 .\"
 .\" $FreeBSD: src/sys/boot/common/loader.8,v 1.57 2003/06/29 20:57:55 brueffer Exp $
 .\"
-.Dd December 7, 2026
+.Dd December 23, 2026
 .Dt LOADER 8
 .Os
 .Sh NAME
@@ -71,6 +71,11 @@ are located in
 on the boot file system, which is mounted as
 .Pa /boot
 on the root file system when the kernel is running.
+.Pp
+In BIOS boots, a valid
+.Pa nextboot.conf
+is consumed and its settings are applied to this boot only.
+An entry that is invalid or cannot be marked as used is not applied.
 .Pp
 During initialization,
 .Nm
@@ -909,6 +914,8 @@ configuration files, see
 help messages, used by the
 .Ic help
 command
+.It Pa /boot/nextboot.conf
+one-shot boot configuration
 .El
 .Sh EXAMPLES
 Boot in single user mode:
