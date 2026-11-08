@@ -269,9 +269,10 @@
  * 600520 - remove DIOCGSLICEINFO and DIOCSYNCSLICEINFO
  * 600521 - libthread_xu merged into libc, -lpthread no longer needed
  * 600522 - tun(4) /dev/tunN access governed by file permissions
+ * 600523 - add MNTK_NOMMAP to <sys/mount.h>
  */
 #undef __DragonFly_version
-#define __DragonFly_version 600522	/* propagated to newvers */
+#define __DragonFly_version 600523	/* propagated to newvers */
 
 #include <sys/_null.h>
 

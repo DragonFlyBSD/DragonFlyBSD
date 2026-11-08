@@ -54,6 +54,7 @@
 #include <sys/resource.h>
 #include <sys/resourcevar.h>
 #include <sys/vnode.h>
+#include <sys/mount.h>
 #include <sys/fcntl.h>
 #include <sys/file.h>
 #include <sys/mman.h>
@@ -1420,6 +1421,13 @@ vm_mmap(vm_map_t map, vm_offset_t *addr, vm_size_t size, vm_prot_t prot,
 			struct vattr vat;
 			int error;
 
+			if (vp->v_type == VREG &&
+			    vp->v_mount != NULL &&
+			    (vp->v_mount->mnt_kern_flag & MNTK_NOMMAP))
+			{
+				lwkt_reltoken(&map->token);
+				return (EOPNOTSUPP);
+			}
 			error = VOP_GETATTR(vp, &vat);
 			if (error) {
 				lwkt_reltoken(&map->token);

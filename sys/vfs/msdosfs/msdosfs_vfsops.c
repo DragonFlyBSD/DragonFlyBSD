@@ -516,6 +516,12 @@ mountmsdosfs(struct vnode *devvp, struct mount *mp, struct msdosfs_args *argp)
 	}
 
 	/*
+	 * Refuse mmap() of files if the cluster size is too small.
+	 */
+	if (pmp->pm_bpcluster < PAGE_SIZE)
+		mp->mnt_kern_flag |= MNTK_NOMMAP;
+
+	/*
 	 * Release the bootsector buffer.
 	 */
 	bp->b_flags |= B_RELBUF;

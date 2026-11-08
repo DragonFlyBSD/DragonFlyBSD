@@ -346,6 +346,12 @@ ntfs_mountfs(struct vnode *devvp, struct mount *mp, struct ntfs_args *argsp,
 		goto out;
 	}
 
+	/*
+	 * Refuse mmap() of files if the cluster size is too small.
+	 */
+	if (ntfs_cntob(1) < PAGE_SIZE)
+		mp->mnt_kern_flag |= MNTK_NOMMAP;
+
 	{
 		int8_t cpr = ntmp->ntm_mftrecsz;
 		if( cpr > 0 )
