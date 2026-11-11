@@ -56,4 +56,5 @@ void dvar_free(dvar_t *lastp);
 int perform(int ac, char **av);
 
 extern int nextboot_autoboot;
-void nextboot_check(void);
+void nextboot_reserve(void);
+void nextboot_apply(void);
