@@ -32,6 +32,7 @@
  * SUCH DAMAGE.
  */
 
+#include <sys/param.h>
 #include <stand.h>
 #include <string.h>
 #include "bootstrap.h"
@@ -243,7 +244,7 @@ command_loadall(int ac, char **av)
 	int res;
 	int tmp;
 
-	nextboot_check();
+	nextboot_apply();
 
 	argv[0] = "unload";
 	(void)perform(1, argv);

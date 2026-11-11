@@ -313,6 +313,16 @@ struct arch_switch
     /* Perform ISA byte port I/O (only for systems with ISA) */
     int		(*arch_isainb)(int port);
     void	(*arch_isaoutb)(int port, int value);
+    /* buf holds bufsz + 1 bytes and is NUL-terminated on success. */
+    int		(*arch_nextboot_read)(const char *base, char *buf,
+			       size_t bufsz, size_t *lenp, int *truncp,
+			       const char **srcp);
+    int		(*arch_nextboot_consume)(size_t len_first);
+    /*
+     * Identifier of the partition this boot is bound to, or NULL when the
+     * boot device has none.  It is also exported for the running system.
+     */
+    const char	*(*arch_nextboot_partition)(void);
 };
 extern struct arch_switch archsw;
 
