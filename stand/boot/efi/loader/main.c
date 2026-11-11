@@ -253,6 +253,9 @@ main(int argc, CHAR16 *argv[])
 	archsw.arch_copyin = efi_copyin;
 	archsw.arch_copyout = efi_copyout;
 	archsw.arch_readin = efi_readin;
+	archsw.arch_nextboot_read = efi_nextboot_read;
+	archsw.arch_nextboot_consume = efi_nextboot_consume;
+	archsw.arch_nextboot_partition = efi_nextboot_partition;
 
 	has_kbd = has_keyboard();
 
