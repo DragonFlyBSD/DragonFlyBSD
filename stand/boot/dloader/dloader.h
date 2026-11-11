@@ -58,4 +58,6 @@ int perform(int ac, char **av);
 void dloader_set_var(char *assign);
 
 extern int nextboot_autoboot;
-void nextboot_check(void);
+void nextboot_reserve(void);
+void nextboot_apply(void);
+int nextboot_file_armed(const char *base, char *path, size_t pathsz);
