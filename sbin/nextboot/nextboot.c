@@ -53,6 +53,7 @@
 
 static void usage(void) __dead2;
 static int read_nextboot(const char *, char *, size_t, size_t *, bool);
+static bool nextboot_enabled(const char *);
 static char *build_nextboot(const char *, const char *, size_t *);
 static void write_nextboot_file(const char *, const char *, size_t, bool);
 static void write_nextboot(const char *, const char *, bool, bool);
@@ -200,6 +201,56 @@ read_nextboot(const char *fn, char *buf, size_t bufsz, size_t *lenp,
 	return (0);
 }
 
+static bool
+nv_enable_line(const char *text, size_t len)
+{
+	const char *end, *eq, *nl, *p, *value;
+	size_t nlen;
+
+	p = text;
+	while (len > 0 && (*p == ' ' || *p == '\t')) {
+		++p;
+		--len;
+	}
+	if (len == 0 || *p == '#')
+		return (false);
+	end = p + len;
+	eq = memchr(p, '=', len);
+	if (eq == NULL)
+		return (false);
+	nlen = eq - p;
+	while (nlen > 0 && (p[nlen - 1] == ' ' || p[nlen - 1] == '\t'))
+		--nlen;
+	if (nlen != 15 || strncmp(p, "nextboot_enable", 15) != 0)
+		return (false);
+	value = eq + 1;
+	while (value < end && (*value == ' ' || *value == '\t'))
+		++value;
+	nl = memchr(value, '\n', end - value);
+	if (nl != NULL)
+		end = nl;
+	while (end > value && (end[-1] == '\n' || end[-1] == '\r' ||
+	    end[-1] == ' ' || end[-1] == '\t')) {
+		--end;
+	}
+	nlen = end - value;
+	if (*value == '"' && nlen >= 2 && end[-1] == '"') {
+		++value;
+		nlen -= 2;
+	}
+	return (nlen == 3 && strncasecmp(value, "YES", 3) == 0);
+}
+
+static bool
+nextboot_enabled(const char *text)
+{
+	const char *nl;
+
+	nl = strchr(text, '\n');
+	return (nv_enable_line(text, nl != NULL ? (size_t)(nl - text) :
+	    strlen(text)));
+}
+
 static char *
 build_nextboot(const char *old, const char *env, size_t *lenp)
 {
@@ -211,13 +262,14 @@ build_nextboot(const char *old, const char *env, size_t *lenp)
 		err(1, NULL);
 	len = strlen(buf);
 
+	if (old != NULL && !nextboot_enabled(old))
+		old = NULL;
 	for (p = old; p != NULL && *p != '\0'; p = nl + 1) {
 		nl = strchr(p, '\n');
 		if (nl == NULL)
 			nl = p + strlen(p);
 		linelen = nl - p;
-		if (linelen >= 15 &&
-		    strncmp(p, "nextboot_enable", 15) == 0) {
+		if (nv_enable_line(p, linelen)) {
 			if (*nl == '\0')
 				break;
 			continue;
