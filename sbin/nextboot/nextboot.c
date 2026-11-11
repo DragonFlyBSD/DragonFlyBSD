@@ -34,9 +34,11 @@
 #include <sys/types.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <ctype.h>
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <kenv.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -44,18 +46,18 @@
 #include <string.h>
 #include <unistd.h>
 
-#define PATH_NEXTBOOT "/boot/nextboot.conf"
+#include "nextboot_efi.h"
 
-/*
- * The loader reads at most this many bytes of nextboot.conf.
- */
-#define NEXTBOOT_MAX_SIZE	1024
+#define PATH_NEXTBOOT "/boot/nextboot.conf"
 
 static void usage(void) __dead2;
 static int read_nextboot(const char *, char *, size_t, size_t *, bool);
 static bool nextboot_enabled(const char *);
-static char *build_nextboot(const char *, const char *, size_t *);
+static int armed_file_status(void);
+static char *build_nextboot(const char *, const char *, const char *,
+    size_t *);
 static void write_nextboot_file(const char *, const char *, size_t, bool);
+static int boot_partition(char *, size_t);
 static void write_nextboot(const char *, const char *, bool, bool);
 static char *split_kv(char *);
 static void add_env(char **, const char *, const char *);
@@ -201,6 +203,27 @@ read_nextboot(const char *fn, char *buf, size_t bufsz, size_t *lenp,
 	return (0);
 }
 
+/*
+ * A kernel directory name: it is appended to /boot and used only as a
+ * directory name, so keep it to what a directory name can contain.
+ */
+static bool
+kernel_name_ok(const char *name)
+{
+	if (*name == '\0')
+		return (false);
+	for (; *name != '\0'; ++name) {
+		if ((*name >= 'A' && *name <= 'Z') ||
+		    (*name >= 'a' && *name <= 'z') ||
+		    (*name >= '0' && *name <= '9') ||
+		    *name == '.' || *name == '_' || *name == '-') {
+			continue;
+		}
+		return (false);
+	}
+	return (true);
+}
+
 static bool
 nv_enable_line(const char *text, size_t len)
 {
@@ -251,8 +274,34 @@ nextboot_enabled(const char *text)
 	    strlen(text)));
 }
 
+/*
+ * True if the line is "name=..." with optional white space around it.
+ */
+static bool
+nv_named_line(const char *text, size_t len, const char *name)
+{
+	const char *eq, *p;
+	size_t nlen;
+
+	p = text;
+	while (len > 0 && (*p == ' ' || *p == '\t')) {
+		++p;
+		--len;
+	}
+	if (len == 0 || *p == '#')
+		return (false);
+	eq = memchr(p, '=', len);
+	if (eq == NULL)
+		return (false);
+	nlen = eq - p;
+	while (nlen > 0 && (p[nlen - 1] == ' ' || p[nlen - 1] == '\t'))
+		--nlen;
+	return (nlen == strlen(name) && strncmp(p, name, nlen) == 0);
+}
+
 static char *
-build_nextboot(const char *old, const char *env, size_t *lenp)
+build_nextboot(const char *old, const char *env, const char *part,
+    size_t *lenp)
 {
 	const char *nl, *p;
 	char *buf;
@@ -261,6 +310,12 @@ build_nextboot(const char *old, const char *env, size_t *lenp)
 	if (asprintf(&buf, "nextboot_enable=\"YES\"\n") == -1)
 		err(1, NULL);
 	len = strlen(buf);
+	if (part != NULL) {
+		buf = realloc(buf, len + strlen(part) + 14);
+		if (buf == NULL)
+			err(1, NULL);
+		len += sprintf(buf + len, "partition=\"%s\"\n", part);
+	}
 
 	if (old != NULL && !nextboot_enabled(old))
 		old = NULL;
@@ -269,7 +324,8 @@ build_nextboot(const char *old, const char *env, size_t *lenp)
 		if (nl == NULL)
 			nl = p + strlen(p);
 		linelen = nl - p;
-		if (nv_enable_line(p, linelen)) {
+		if (nv_enable_line(p, linelen) ||
+		    nv_named_line(p, linelen, "partition")) {
 			if (*nl == '\0')
 				break;
 			continue;
@@ -294,6 +350,34 @@ build_nextboot(const char *old, const char *env, size_t *lenp)
 	}
 	*lenp = len;
 	return (buf);
+}
+
+/*
+ * Returns 1 if the file holds an unused entry, 0 if not, and -1 if it
+ * cannot be read.
+ */
+static int
+armed_file_status(void)
+{
+	char buf[NEXTBOOT_MAX_SIZE + 1];
+	int fd, n;
+
+	fd = open(PATH_NEXTBOOT, O_RDONLY);
+	if (fd < 0) {
+		n = errno;
+		if (n != ENOENT)
+			warn("open " PATH_NEXTBOOT);
+		return (n == ENOENT ? 0 : -1);
+	}
+	/* The loader reads this many bytes and asks for the first line. */
+	n = read(fd, buf, NEXTBOOT_MAX_SIZE);
+	close(fd);
+	if (n < 0) {
+		warn("read " PATH_NEXTBOOT);
+		return (-1);
+	}
+	buf[n] = '\0';
+	return (nextboot_enabled(buf) ? 1 : 0);
 }
 
 static void
@@ -345,20 +429,95 @@ write_nextboot_file(const char *fn, const char *text, size_t len, bool force)
 		NEXTBOOT_E("Can't rename %s to %s", tmp, fn);
 }
 
+/*
+ * The loader exports the GPT partition GUID of the boot filesystem as
+ * boot.partition_guid.  Without it an entry would be machine-wide, so
+ * refuse to write one instead.
+ */
+static int
+boot_partition(char *buf, size_t bufsz)
+{
+	size_t i;
+
+	if (kenv(KENV_GET, "boot.partition_guid", buf, bufsz) <= 0)
+		return (-1);
+	if (strlen(buf) != 36)
+		return (-1);
+	for (i = 0; i < 36; ++i) {
+		if (i == 8 || i == 13 || i == 18 || i == 23) {
+			if (buf[i] != '-')
+				return (-1);
+		} else if (!isxdigit((unsigned char)buf[i])) {
+			return (-1);
+		}
+	}
+	buf[36] = '\0';
+	return (0);
+}
+
 static void
 write_nextboot(const char *fn, const char *env, bool append, bool force)
 {
 	char old[NEXTBOOT_MAX_SIZE + 1];
 	size_t len, oldlen;
-	char *text;
+	char part[40], *text;
 
 	oldlen = 0;
+	if (booted_uefi()) {
+		if (geteuid() != 0) {
+			if (!force)
+				errx(1, "must be root to write EFI variables");
+			warnx("must be root to write EFI variables");
+			return;
+		}
+		if (boot_partition(part, sizeof(part)) != 0)
+			errx(1, "the loader did not report a boot "
+			    "partition GUID (kenv boot.partition_guid): it is "
+			    "not the current loader.efi, or the boot device "
+			    "is an EFI system partition or not a GPT disk, "
+			    "where nextboot is not supported");
+		if (append) {
+			if (nextboot_efi_read(old, NEXTBOOT_MAX_SIZE,
+			    &oldlen, force) == -1)
+				return;
+		}
+		text = build_nextboot(oldlen != 0 ? old : NULL, env, part,
+		    &len);
+		if (len > NEXTBOOT_MAX_SIZE)
+			errx(1, "the entry is larger than %d bytes",
+			    NEXTBOOT_MAX_SIZE);
+		if (nextboot_efi_write(text, len, force) == 0) {
+			switch (armed_file_status()) {
+			case 1:
+				if (unlink(PATH_NEXTBOOT) != 0) {
+					warn("unlink " PATH_NEXTBOOT);
+					warnx("an armed " PATH_NEXTBOOT
+					    " remains and would be applied "
+					    "by a BIOS boot");
+				} else {
+					warnx("removed an armed "
+					    PATH_NEXTBOOT ", which would "
+					    "have been applied by a BIOS "
+					    "boot");
+				}
+				break;
+			case -1:
+				warnx("if " PATH_NEXTBOOT " is armed, a "
+				    "BIOS boot of this disk would apply "
+				    "it");
+				break;
+			}
+		}
+		free(text);
+		return;
+	}
+
 	if (append) {
 		if (read_nextboot(fn, old, sizeof(old) - 1, &oldlen,
 		    force) == -1)
 			return;
 	}
-	text = build_nextboot(oldlen != 0 ? old : NULL, env, &len);
+	text = build_nextboot(oldlen != 0 ? old : NULL, env, NULL, &len);
 	write_nextboot_file(fn, text, len, force);
 	free(text);
 }
@@ -388,6 +547,10 @@ main(int argc, char *argv[])
 			fflag = true;
 			break;
 		case 'k':
+			if (!kernel_name_ok(optarg))
+				errx(1, "invalid kernel directory %s; use "
+				    "letters, digits, '.', '_' and '-'",
+				    optarg);
 			kernel = optarg;
 			break;
 		case 'o':
@@ -408,17 +571,22 @@ main(int argc, char *argv[])
 	}
 
 	if (Dflag) {
-		struct stat sb;
+		int error = 0;
 
-		if (stat(PATH_NEXTBOOT, &sb) != 0 && errno == ENOENT)
-			exit(0);
-		if (unlink(PATH_NEXTBOOT) != 0) {
-			if (errno == ENOENT)
-				exit(0);
-			warn("unlink " PATH_NEXTBOOT);
-			exit(1);
+		if (booted_uefi()) {
+			if (geteuid() != 0) {
+				warnx("must be root to remove the EFI "
+				    "variable; the entry stays in place");
+				error = 1;
+			} else if (nextboot_efi_clear() != 0) {
+				error = 1;
+			}
 		}
-		exit(0);
+		if (unlink(PATH_NEXTBOOT) != 0 && errno != ENOENT) {
+			warn("unlink " PATH_NEXTBOOT);
+			error = 1;
+		}
+		exit(error);
 	}
 
 	if (kernel != NULL) {

@@ -25,7 +25,7 @@
 .\"
 .\" $FreeBSD: src/sys/boot/common/loader.8,v 1.57 2003/06/29 20:57:55 brueffer Exp $
 .\"
-.Dd December 23, 2026
+.Dd December 25, 2026
 .Dt LOADER 8
 .Os
 .Sh NAME
@@ -72,12 +72,24 @@ on the boot file system, which is mounted as
 .Pa /boot
 on the root file system when the kernel is running.
 .Pp
-In BIOS boots, a valid
-.Pa nextboot.conf
+One-shot boot entries are set up by
+.Xr nextboot 8 .
+.Bl -tag -width "BIOS boots"
+.It BIOS boots
+A valid
+.Pa /boot/nextboot.conf
 is consumed and its settings are applied to this boot only.
 An entry that is invalid or cannot be marked as used is not applied.
-See
-.Xr nextboot 8 .
+.It UEFI boots
+The entry is stored in the
+.Va NextBootConf
+EFI variable, and
+.Pa nextboot.conf
+is not used.
+The loader deletes the variable before applying its settings.
+The entry is bound to the GPT partition that the boot files are on and
+is ignored on another partition.
+.El
 .Pp
 During initialization,
 .Nm
@@ -917,7 +929,8 @@ help messages, used by the
 .Ic help
 command
 .It Pa /boot/nextboot.conf
-one-shot boot configuration
+one-shot boot configuration, see
+.Xr nextboot 8
 .El
 .Sh EXAMPLES
 Boot in single user mode:
