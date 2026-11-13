@@ -454,12 +454,12 @@ sys_getcpuclockid(struct sysmsg *sysmsg, const struct getcpuclockid_args *uap)
  *	This is a general helper function for clock_nanosleep() and
  *	nanosleep() (aka sleep(), aka usleep()).
  *
- *	If there is less than one tick's worth of time left and
- *	we haven't done a yield, or the remaining microseconds is
- *	ridiculously low, do a yield.  This avoids having
- *	to deal with systimer overheads when the system is under
- *	heavy loads.  If we have done a yield already then use
- *	a systimer and an uninterruptable thread wait.
+ *	If there is less than one tick's worth of time left and the
+ *	remaining microseconds is ridiculously low, do a yield.  This
+ *	avoids having to deal with systimer overheads when the system
+ *	is under heavy loads.  Otherwise sleep on a one-shot systimer,
+ *	interruptably, so that a signal ends the sleep as it does a
+ *	longer one.
  *
  *	If there is more than a tick's worth of time left,
  *	calculate the baseline ticks and use an interruptable
@@ -471,7 +471,7 @@ static void
 ns1_systimer(systimer_t info, int in_ipi __unused,
     struct intrframe *frame __unused)
 {
-	lwkt_schedule(info->data);
+	wakeup(info);		/* the thread sleeps on its systimer */
 }
 
 int
@@ -544,16 +544,20 @@ clock_nanosleep1(clockid_t clock_id, int flags,
 			if (tv.tv_usec < nanosleep_hard_us) {
 				lwkt_user_yield();
 				cpu_pause();
+				error = iscaught(td->td_lwp);
 			} else {
-				crit_enter_quick(td);
+				/*
+				 * As precise_sleep() in kern_event.c does.
+				 * The interlock keeps a systimer that fires
+				 * before we sleep from being missed.
+				 */
+				tsleep_interlock(&info, PCATCH);
 				systimer_init_oneshot(&info, ns1_systimer,
-						      td, tv.tv_usec);
-				lwkt_deschedule_self(td);
-				crit_exit_quick(td);
-				lwkt_switch();
+						      NULL, tv.tv_usec);
+				error = tsleep(&info, PCATCH | PINTERLOCKED,
+					       "nanslp", 0);
 				systimer_del(&info); /* make sure it's gone */
 			}
-			error = iscaught(td->td_lwp);
 		} else if (tv.tv_sec == 0) {
 			error = tsleep(&nanowait, PCATCH, "nanslp", ticks);
 		} else {
