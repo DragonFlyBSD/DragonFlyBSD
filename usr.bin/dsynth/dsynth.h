@@ -189,6 +189,7 @@ typedef struct pkg {
 #define PKGF_MANUALSEL	0x00020000	/* manually specified */
 #define PKGF_META	0x00040000	/* USES contains 'metaport' */
 #define PKGF_DEBUGSTOP	0x00080000	/* freeze slot on completion */
+#define PKGF_OVERRIDE	0x00100000	/* -x kept the package (logged) */
 
 #define PKGF_ERROR	(PKGF_PLACEHOLD | PKGF_CORRUPT | PKGF_NOTFOUND | \
 			 PKGF_FAILURE)

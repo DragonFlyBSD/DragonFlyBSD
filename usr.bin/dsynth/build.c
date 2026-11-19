@@ -607,23 +607,35 @@ skip_to_flavor:
 		ddassert(pkg->pkgfile);
 		asprintf(&buf, "%s/%s", RepositoryPath, pkg->pkgfile);
 		if (OverridePkgDeleteOpt >= 1) {
+			/*
+			 * Keep the package.  Nothing changed, so do not set
+			 * *hasworkp: the caller would rescan right away
+			 * instead of waiting for (and reaping) the workers
+			 * building our dependencies, forever.  We get here
+			 * from every package above us on every pass, so
+			 * log it only once.
+			 */
 			pkg->flags |= PKGF_PACKAGED;
-			dlog(DLOG_ALL,
-			     "[XXX] %s DELETE-PACKAGE %s "
-			     "(OVERRIDE, NOT DELETED)\n",
-			     pkg->portdir, buf);
+			if ((pkg->flags & PKGF_OVERRIDE) == 0) {
+				pkg->flags |= PKGF_OVERRIDE;
+				dlog(DLOG_ALL,
+				     "[XXX] %s DELETE-PACKAGE %s "
+				     "(OVERRIDE, NOT DELETED)\n",
+				     pkg->portdir, buf);
+			}
 		} else if (remove(buf) < 0) {
 			dlog(DLOG_ALL,
 			     "[XXX] %s DELETE-PACKAGE %s (failed)\n",
 			     pkg->portdir, buf);
+			*hasworkp = 1;
 		} else {
 			dlog(DLOG_ALL,
 			     "[XXX] %s DELETE-PACKAGE %s "
 			     "(due to dependencies)\n",
 			     pkg->portdir, buf);
+			*hasworkp = 1;
 		}
 		freestrp(&buf);
-		*hasworkp = 1;
 	}
 
 	/*
