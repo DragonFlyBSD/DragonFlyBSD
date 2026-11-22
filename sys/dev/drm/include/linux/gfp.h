@@ -33,6 +33,7 @@
 
 #include <sys/malloc.h>
 #include <vm/vm_page.h>
+#include <vm/vm_page2.h>
 #include <machine/bus_dma.h>
 
 #define GFP_NOWAIT	(M_NOWAIT | M_CACHEALIGN)
@@ -58,14 +59,28 @@
 
 static inline void __free_page(struct page *page)
 {
-	if (page == NULL)
+	vm_page_t m = (vm_page_t)page;
+
+	if (m == NULL)
 		return;
 
 	/*
+	 * TTM maps its pages without entering them into a VM object.  Once
+	 * such a page has een mapped in two places (e.g., fork, a second
+	 * mmap) the pmap sets PG_MAPPEDMULTI and cannot clear PG_MAPPED when
+	 * the PTEs go, and vm_page_free() asserts that PG_MAPPED is clear.
+	 * As the VM does before freeing a page, clear the stale mapping state
+	 * first.
+	 *
 	 * vm_page_free_contig() frees ordinary pages like vm_page_freezwq()
 	 * and returns pages from the low DMA reserve to that reserve.
 	 */
-	vm_page_free_contig((vm_page_t)page, PAGE_SIZE);
+	if (m->flags & (PG_MAPPED | PG_WRITEABLE)) {
+		vm_page_busy_wait(m, FALSE, "pgzwq");
+		vm_page_protect(m, VM_PROT_NONE);
+		vm_page_wakeup(m);
+	}
+	vm_page_free_contig(m, PAGE_SIZE);
 }
 
 static inline struct page * alloc_page(int flags)
