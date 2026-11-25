@@ -2220,6 +2220,17 @@ hammer_vop_setattr(struct vop_setattr_args *ap)
 			kflags |= NOTE_ATTRIB;
 		}
 	}
+	/*
+	 * A truncate to the current size still marks mtime,
+	 * open(O_TRUNC) of an empty file relies on it.
+	 */
+	if (vap->va_size != VNOVAL && ip->ino_data.size == vap->va_size &&
+	    ap->a_vp->v_type == VREG) {
+		ip->ino_data.mtime = trans.time;
+		modflags |= HAMMER_INODE_MTIME;
+		vclrflags(ap->a_vp, VLASTWRITETS);
+		kflags |= NOTE_ATTRIB;
+	}
 	while (vap->va_size != VNOVAL && ip->ino_data.size != vap->va_size) {
 		switch(ap->a_vp->v_type) {
 		case VREG:

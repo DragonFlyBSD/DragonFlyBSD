@@ -507,21 +507,23 @@ hammer2_vop_setattr(struct vop_setattr_args *ap)
 	}
 
 	/*
-	 * Resize the file
+	 * Resize the file.  A truncate to the current size still marks
+	 * mtime and ctime, open(O_TRUNC) of an empty file relies on it.
 	 */
-	if (vap->va_size != VNOVAL && ip->meta.size != vap->va_size) {
+	if (vap->va_size != VNOVAL &&
+	    (ip->meta.size != vap->va_size || vp->v_type == VREG)) {
 		switch(vp->v_type) {
 		case VREG:
-			if (vap->va_size == ip->meta.size)
-				break;
 			if (vap->va_size < ip->meta.size) {
 				hammer2_mtx_ex(&ip->truncate_lock);
 				hammer2_truncate_file(ip, vap->va_size);
 				hammer2_mtx_unlock(&ip->truncate_lock);
 				kflags |= NOTE_WRITE;
-			} else {
+			} else if (vap->va_size > ip->meta.size) {
 				hammer2_extend_file(ip, vap->va_size);
 				kflags |= NOTE_WRITE | NOTE_EXTEND;
+			} else {
+				kflags |= NOTE_ATTRIB;
 			}
 			hammer2_inode_modify(ip);
 			ip->meta.ctime = ctime;

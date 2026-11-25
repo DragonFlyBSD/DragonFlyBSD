@@ -1403,7 +1403,12 @@ tmpfs_truncate(struct vnode *vp, off_t length)
 		goto out;
 	}
 
+	/*
+	 * A truncate to the current size still marks mtime and ctime,
+	 * open(O_TRUNC) of an empty file relies on it.
+	 */
 	if (node->tn_size == length) {
+		node->tn_status |= TMPFS_NODE_CHANGED | TMPFS_NODE_MODIFIED;
 		error = 0;
 		goto out;
 	}
