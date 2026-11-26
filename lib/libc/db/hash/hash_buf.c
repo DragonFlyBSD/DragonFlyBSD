@@ -130,9 +130,21 @@ __get_buf(HTAB *hashp, uint32_t addr,
 
 	if (!bp) {
 		bp = newbuf(hashp, addr, prev_bp);
-		if (!bp ||
-		    __get_page(hashp, bp->page, addr, !prev_bp, is_disk, 0))
+		if (!bp)
 			return (NULL);
+		if (__get_page(hashp, bp->page, addr, !prev_bp, is_disk, 0)) {
+			/*
+			 * Don't leave the unread or damaged page in the pool.
+			 * Otherwise, the next lookup of this overflow page
+			 * would take it from prev_bp, and evicting it would
+			 * read its corrupted entries.
+			 */
+			if (prev_bp)
+				prev_bp->ovfl = NULL;
+			((uint16_t *)bp->page)[0] = 0;
+			__reclaim_buf(hashp, bp);
+			return (NULL);
+		}
 		if (!prev_bp)
 			segp[segment_ndx] =
 			    (BUFHEAD *)((ptrdiff_t)bp | is_disk_mask);
