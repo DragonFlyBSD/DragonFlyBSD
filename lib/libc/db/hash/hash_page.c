@@ -47,6 +47,7 @@
  * Internal
  *	overflow_page
  *	open_temp
+ *	page_valid
  */
 
 #include "namespace.h"
@@ -74,6 +75,7 @@ static uint32_t	*fetch_bitmap(HTAB *, int);
 static uint32_t	 first_free(uint32_t);
 static int	 open_temp(HTAB *);
 static uint16_t	 overflow_page(HTAB *);
+static int	 page_valid(HTAB *, const uint16_t *);
 static void	 putpair(char *, const DBT *, const DBT *);
 static void	 squeeze_key(uint16_t *, const DBT *, const DBT *);
 static int	 ugly_split(HTAB *, uint32_t, BUFHEAD *, BUFHEAD *, int, int);
@@ -551,12 +553,70 @@ __get_page(HTAB *hashp, char *p, uint32_t bucket, int is_bucket, int is_disk,
 					M_32_SWAP(((int *)p)[i]);
 			} else {
 				M_16_SWAP(bp[0]);
+				if (PAGE_META(bp[0]) > (size_t)hashp->BSIZE)
+					goto bad;
 				max = bp[0] + 2;
 				for (i = 1; i <= max; i++)
 					M_16_SWAP(bp[i]);
 			}
 		}
+	if (!is_bitmap && !page_valid(hashp, bp))
+		goto bad;
 	return (0);
+
+bad:
+	errno = EFTYPE;
+	hashp->error = errno;
+	return (-1);
+}
+
+/*
+ * The hash code follows the offsets stored in a page (see page.h) without
+ * checking them, so a page read from disk must not send it off the page.
+ * The entry table, FREESPACE and OFFSET must fit and the data area must
+ * start after them.  On a page of key/data pairs each pair lies below the
+ * one before it; an OVFLPAGE entry holds an overflow page address.  A big
+ * key/data page (hash_bigkey.c) has a piece of key or data at bp[1] and,
+ * on the page where the data ends, the data's offset in the last entry.
+ *
+ * Returns 1 if the page is usable, 0 if not.
+ */
+static int
+page_valid(HTAB *hashp, const uint16_t *bp)
+{
+	int i, n, off, prev;
+
+	n = bp[0];
+	if ((n & 1) || PAGE_META(n) > (size_t)hashp->BSIZE)
+		return (0);
+	off = OFFSET(bp);
+	if (off < (int)PAGE_META(n) || off > hashp->BSIZE ||
+	    FREESPACE(bp) > off - (int)PAGE_META(n))
+		return (0);
+	if (n == 0)
+		return (1);
+
+	if (bp[2] != OVFLPAGE && bp[2] < REAL_KEY) {
+		/* Big key/data page */
+		if (bp[1] < off || bp[1] > hashp->BSIZE)
+			return (0);
+		if (n >= 4 && bp[n] >= REAL_KEY &&
+		    (bp[n] < off || bp[n] > bp[1]))
+			return (0);
+		return (1);
+	}
+
+	prev = hashp->BSIZE;
+	for (i = 1; i < n; i += 2) {
+		if (bp[i + 1] == OVFLPAGE)
+			continue;
+		if (bp[i + 1] < REAL_KEY) /* big pair, key piece at bp[i] */
+			return (bp[i] >= off && bp[i] <= prev);
+		if (bp[i] > prev || bp[i + 1] > bp[i] || bp[i + 1] < off)
+			return (0);
+		prev = bp[i + 1];
+	}
+	return (1);
 }
 
 /*
