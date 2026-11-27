@@ -2246,6 +2246,16 @@ readrest:
 			switch(rv) {
 			case VM_PAGER_ERROR:
 				return (KERN_FAILURE);
+			case VM_PAGER_AGAIN:
+				/*
+				 * vm_fault() and vm_fault_page() unlocked the
+				 * map above; pace the retry of the pager.
+				 */
+				KKASSERT(fs->lookup_still_valid == 0);
+				if (allow_nofault == 0 ||
+				    (curthread->td_flags & TDF_NOFAULT) == 0)
+					tsleep(&rv, 0, "vmagain", 1);
+				return (KERN_TRY_AGAIN);
 			case VM_PAGER_BAD:
 				return (KERN_PROTECTION_FAILURE);
 			default:
