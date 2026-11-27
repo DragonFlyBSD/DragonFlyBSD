@@ -369,6 +369,8 @@ nvmm_vcpu_create(struct nvmm_owner *owner, struct nvmm_ioc_vcpu_create *args)
 
 	error = (*nvmm_impl->vcpu_create)(mach, vcpu);
 	if (error) {
+		os_vmobj_unmap(os_curproc_map, (vaddr_t)args->comm,
+		    (vaddr_t)args->comm + NVMM_COMM_PAGE_SIZE, false);
 		nvmm_vcpu_free(mach, vcpu);
 		nvmm_vcpu_put(vcpu);
 		goto out;
