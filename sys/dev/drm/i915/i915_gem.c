@@ -2171,12 +2171,11 @@ static void __i915_gem_object_release_mmap(struct drm_i915_gem_object *obj)
  * This is a OBJT_MGTDEVICE object, *mres will be NULL and should be set
  * to the desired vm_page.  The page is not indexed into the vm_obj.
  *
- * XXX Most GEM calls appear to be interruptable, but we can't hard loop
- * in that case.  Release all resources and wait 1 tick before retrying.
- * This is a huge problem which needs to be fixed by getting rid of most
- * of the interruptability.  The linux code does not retry but does appear
- * to have some sort of mechanism (VM_FAULT_NOPAGE ?) for the higher level
- * to be able to retry.
+ * Take struct_mutex with a trylock: a struct_mutex holder can fault on user
+ * memory and need the map lock that this fault holds.  If it is busy, a GPU
+ * reset is in progress or the object wait is interrupted, return
+ * VM_PAGER_AGAIN: vm_fault_object() drops the map lock, waits one tick and
+ * the fault is retried.
  *
  * --
  * @vma: VMA in question
@@ -2248,7 +2247,6 @@ int i915_gem_fault(vm_object_t vm_obj, vm_ooffset_t offset, int prot, vm_page_t 
 	KKASSERT(*mres == NULL);
 	m = NULL;
 
-retry:
 	trace_i915_gem_object_fault(obj, page_offset, true, write);
 
 	/* Try to flush the object off the GPU first without holding the lock.
@@ -2269,10 +2267,14 @@ retry:
 
 	intel_runtime_pm_get(dev_priv);
 
-	ret = i915_mutex_lock_interruptible(dev);
-	if (ret) {
-		if (ret != -EINTR)
-		    kprintf("i915: caught bug(%d) (mutex_lock_inter)\n", ret);
+	/* Do not sleep for a GPU reset while holding the map lock. */
+	if (i915_reset_backoff(&dev_priv->gpu_error)) {
+		ret = -EAGAIN;
+		goto err_rpm;
+	}
+
+	if (!mutex_trylock(&dev->struct_mutex)) {
+		ret = VM_PAGER_AGAIN;
 		goto err_rpm;
 	}
 
@@ -2441,24 +2443,16 @@ err:
 		}
 	case -EAGAIN:
 		/*
-		 * EAGAIN means the gpu is hung and we'll wait for the error
-		 * handler to reset everything when re-faulting in
-		 * i915_mutex_lock_interruptible.
+		 * EAGAIN means a GPU reset is in progress; the fault is
+		 * retried.
 		 */
 	case -ERESTARTSYS:
 	case -EINTR:
 #ifdef __DragonFly__
-		if (didref) {
-			kprintf("i915: caught bug(%d) (retry)\n", ret);
-			vm_object_pip_wakeup(vm_obj);
-			didref = 0;
-		}
-		VM_OBJECT_UNLOCK(vm_obj);
-		int dummy;
-		tsleep(&dummy, 0, "delay", 1); /* XXX */
-		VM_OBJECT_LOCK(vm_obj);
-		goto retry;
+		ret = VM_PAGER_AGAIN;
+		break;
 	case VM_PAGER_OK:
+	case VM_PAGER_AGAIN:
 		break;
 #endif
 	default:
@@ -2470,8 +2464,6 @@ err:
 #ifdef __DragonFly__
 	if (didref)
 		vm_object_pip_wakeup(vm_obj);
-	else
-		kprintf("i915: caught bug(%d)\n", ret);
 
 	up_read(&area->vm_mm->mmap_sem);
 #endif
