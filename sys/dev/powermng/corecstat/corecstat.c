@@ -467,10 +467,8 @@ corecstat_init_core_pkg(struct corecstat_softc *sc, int cpu)
 	    MSR_PKG_C3_RESIDENCY, 64);
 	corecstat_pkg_sens_init(sc, cpu, "node%d PC6 residency",
 	    MSR_PKG_C6_RESIDENCY, 64);
-	if (sc->sc_version != 3) {
-		corecstat_pkg_sens_init(sc, cpu, "node%d PC7 residency",
-		    MSR_PKG_C7_RESIDENCY, 64);
-	}
+	corecstat_pkg_sens_init(sc, cpu, "node%d PC7 residency",
+	    MSR_PKG_C7_RESIDENCY, 64);
 
 	if (sc->sc_version == 2) {
 		corecstat_pkg_sens_init(sc, cpu, "node%d PC8 residency",
