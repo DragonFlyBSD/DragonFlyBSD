@@ -64,11 +64,13 @@ static inline void __free_page(struct page *page)
 static inline struct page * alloc_page(int flags)
 {
 	vm_paddr_t high = BUS_SPACE_MAXADDR;
+	int vmflags = VM_ALLOC_NORMAL | VM_ALLOC_SYSTEM | VM_ALLOC_INTERRUPT;
 
 	if (flags & GFP_DMA32)
 		high = BUS_SPACE_MAXADDR_32BIT;
-	return (struct page *)vm_page_alloczwq(0, VM_ALLOC_NORMAL | VM_ALLOC_SYSTEM |
-				  VM_ALLOC_INTERRUPT);
+	if (flags & __GFP_ZERO)
+		vmflags |= VM_ALLOC_ZERO;
+	return (struct page *)vm_page_alloczwq(0, vmflags);
 }
 
 static inline bool
@@ -87,9 +89,14 @@ alloc_pages(gfp_t gfp_mask, unsigned int order)
 {
 	size_t bytes = PAGE_SIZE << order;
 	struct vm_page *pgs;
+	unsigned long i;
 
 	pgs = vm_page_alloc_contig(0LLU, ~0LLU, bytes, bytes, bytes,
 				   VM_MEMATTR_DEFAULT);
+	if (pgs != NULL && (gfp_mask & __GFP_ZERO)) {
+		for (i = 0; i < (1UL << order); i++)
+			pmap_zero_page(VM_PAGE_TO_PHYS(&pgs[i]));
+	}
 
 	return (struct page*)pgs;
 }
