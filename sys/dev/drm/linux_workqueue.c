@@ -66,7 +66,6 @@ static inline void
 process_all_work(struct workqueue_worker *worker)
 {
 	struct work_struct *work;
-	bool didcan;
 
 	while (STAILQ_FIRST(&worker->ws_list_head)) {
 		work = STAILQ_FIRST(&worker->ws_list_head);
@@ -89,13 +88,12 @@ process_all_work(struct workqueue_worker *worker)
 		work->func(work);
 		lwkt_yield();
 		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
-		if (work->on_queue == false)
+		if (!work->on_queue)
 			work->worker = NULL;
-		didcan = work->canceled;
 		cpu_sfence();
 		work->running = false;
-		if (didcan == true)
-			wakeup(work);
+		/* Wake flushers and cancelers after ->running is cleared. */
+		wakeup(work);
 	}
 }
 
@@ -116,25 +114,20 @@ wq_worker_thread(void *arg)
  * Return false if work was already on a queue
  * Return true and queue it if this was not the case
  */
-int
-queue_work(struct workqueue_struct *wq, struct work_struct *work)
+static bool
+_queue_work_worker(struct workqueue_struct *wq, struct workqueue_worker *worker,
+    struct work_struct *work)
 {
-	struct workqueue_worker *worker;
-	int ret = false;
+	bool ret = false;
 
 	/* XXX: should we block instead ? */
 	if (wq->is_draining)
 		return false;
 
-	if (wq->num_workers > 1)
-		worker = &(*wq->workers)[mycpuid];
-	else
-		worker = &(*wq->workers)[0];
-
 	lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
 	work->canceled = false;
-	if (work->on_queue == false || work->running == false) {
-		if (work->on_queue == false) {
+	if (!work->on_queue || !work->running) {
+		if (!work->on_queue) {
 			STAILQ_INSERT_TAIL(&worker->ws_list_head, work,
 					   ws_entries);
 			work->on_queue = true;
@@ -146,6 +139,20 @@ queue_work(struct workqueue_struct *wq, struct work_struct *work)
 	lockmgr(&worker->worker_lock, LK_RELEASE);
 
 	return ret;
+}
+
+static struct workqueue_worker *
+_workqueue_worker(struct workqueue_struct *wq)
+{
+	if (wq->num_workers > 1)
+		return (&(*wq->workers)[mycpuid]);
+	return (&(*wq->workers)[0]);
+}
+
+bool
+queue_work(struct workqueue_struct *wq, struct work_struct *work)
+{
+	return (_queue_work_worker(wq, _workqueue_worker(wq), work));
 }
 
 static inline void
@@ -301,7 +308,6 @@ work_busy(struct work_struct *work)
 static inline void
 __flush_work_func(struct work_struct *work)
 {
-	wakeup_one(work);
 }
 
 /* XXX introduces latency ? */
@@ -309,12 +315,23 @@ void
 flush_workqueue(struct workqueue_struct *wq)
 {
 	struct work_struct __flush_work;
+	struct workqueue_worker *worker;
 
+	worker = _workqueue_worker(wq);
 	INIT_WORK(&__flush_work, __flush_work_func);
 
-	queue_work(wq, &__flush_work);
-	while (__flush_work.on_queue || __flush_work.running) {
-		tsleep(&__flush_work, 0, "flshwq", 0);
+	if (_queue_work_worker(wq, worker, &__flush_work) == 0)
+		return;
+
+	for (;;) {
+		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
+		if (!__flush_work.on_queue &&
+		    !__flush_work.running) {
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+			break;
+		}
+		lksleep(&__flush_work, &worker->worker_lock, 0, "flshwq", 0);
+		lockmgr(&worker->worker_lock, LK_RELEASE);
 	}
 }
 
@@ -351,7 +368,7 @@ _cancel_work(struct work_struct *work, bool sync_wait)
 			if (worker == NULL)
 				continue;
 			lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
-			if (worker != work->worker || work->on_queue == false) {
+			if (worker != work->worker || !work->on_queue) {
 				lockmgr(&worker->worker_lock, LK_RELEASE);
 				continue;
 			}
@@ -361,20 +378,20 @@ _cancel_work(struct work_struct *work, bool sync_wait)
 			ret = true;
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 		}
-		if (work->running == false)
+		if (!work->running)
 			break;
 
 		worker = work->worker;
 		if (worker == NULL)
 			continue;
 		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
-		if (worker != work->worker || work->running == false) {
+		if (worker != work->worker || !work->running) {
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			continue;
 		}
 		work->canceled = true;
 		ret = true;
-		if (sync_wait == false) {
+		if (!sync_wait) {
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			break;
 		}

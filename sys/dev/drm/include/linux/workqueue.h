@@ -112,7 +112,7 @@ extern struct workqueue_struct *system_power_efficient_wq;
 
 struct workqueue_struct *_create_workqueue_common(const char *name, int flags);
 
-int queue_work(struct workqueue_struct *wq, struct work_struct *work);
+bool queue_work(struct workqueue_struct *wq, struct work_struct *work);
 int queue_delayed_work(struct workqueue_struct *wq, struct delayed_work *work,
     unsigned long delay);
 
