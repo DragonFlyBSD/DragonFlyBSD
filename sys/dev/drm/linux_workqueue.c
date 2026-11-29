@@ -94,10 +94,11 @@ process_all_work(struct workqueue_worker *worker)
 		lwkt_yield();
 		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
 		worker->ws_current = NULL;
-		if (work->on_queue == false)
-			work->worker = NULL;
 		cpu_sfence();
 		work->running = false;
+		cpu_sfence();
+		if (work->on_queue == false)
+			work->worker = NULL;
 		/* Wake flushers and cancelers after ->running is cleared. */
 		wakeup(work);
 		wakeup(&worker->ws_current);
@@ -126,27 +127,39 @@ static int
 _queue_work_worker(struct workqueue_struct *wq, struct workqueue_worker *worker,
     struct work_struct *work)
 {
+	struct workqueue_worker *owner;
 	int ret = false;
 
 	/* XXX: should we block instead ? */
 	if (wq->is_draining)
 		return false;
 
-	lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
-	work->canceled = false;
-	if (work->on_queue == false || work->running == false) {
+	for (;;) {
+		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
+		owner = work->worker;
+		if (owner != NULL && owner != worker) {
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+			worker = owner;
+			continue;
+		}
+		if (owner == NULL &&
+		    atomic_cmpset_ptr((volatile uintptr_t *)&work->worker, 0,
+		    (uintptr_t)worker) == 0) {
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+			continue;
+		}
+		work->canceled = false;
 		if (work->on_queue == false) {
 			STAILQ_INSERT_TAIL(&worker->ws_list_head, work,
 					   ws_entries);
 			work->on_queue = true;
 			work->worker = worker;
 			wakeup_one(worker);
+			ret = true;
 		}
-		ret = true;
+		lockmgr(&worker->worker_lock, LK_RELEASE);
+		return (ret);
 	}
-	lockmgr(&worker->worker_lock, LK_RELEASE);
-
-	return ret;
 }
 
 static struct workqueue_worker *
@@ -160,7 +173,13 @@ _workqueue_worker(struct workqueue_struct *wq)
 int
 queue_work(struct workqueue_struct *wq, struct work_struct *work)
 {
-	return (_queue_work_worker(wq, _workqueue_worker(wq), work));
+	struct workqueue_worker *worker;
+
+	/* Keep an item on the worker that already owns it. */
+	worker = work->worker;
+	if (worker == NULL)
+		worker = _workqueue_worker(wq);
+	return (_queue_work_worker(wq, worker, work));
 }
 
 static inline void
