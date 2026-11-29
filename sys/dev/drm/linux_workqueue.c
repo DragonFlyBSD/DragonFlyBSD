@@ -80,6 +80,7 @@ process_all_work(struct workqueue_worker *worker)
 		if (work->canceled) {
 			/* XXX: should we allow canceled works to be reenabled ? */
 			work->canceled = false;
+			work->worker = NULL;
 			continue;
 		}
 
@@ -342,16 +343,32 @@ flush_workqueue(struct workqueue_struct *wq)
 bool
 flush_work(struct work_struct *work)
 {
-	int ret = false;
+	struct workqueue_worker *worker;
+	bool ret = false;
 
-	/* XXX: probably unreliable */
-	while (work->on_queue || work->running) {
+	for (;;) {
+		worker = work->worker;
+		if (worker != NULL) {
+			lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
+			if (work->on_queue == false && work->running == false) {
+				lockmgr(&worker->worker_lock, LK_RELEASE);
+				break;
+			}
+			ret = true;
+			if (work->worker == worker)
+				lksleep(work, &worker->worker_lock, 0,
+				    "flshwrk", 1);
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+			continue;
+		}
+		if (work->on_queue == false && work->running == false)
+			break;
+		/* a concurrent queue_work() is publishing ->worker */
 		ret = true;
-		/* XXX: use something more intelligent than tsleep() */
-		tsleep(&flush_work, 0, "flshwrk", 1);
+		tsleep(work, 0, "flshwrk", 1);
 	}
 
-	return ret;
+	return (ret);
 }
 
 static inline bool
@@ -375,6 +392,8 @@ _cancel_work(struct work_struct *work, bool sync_wait)
 			STAILQ_REMOVE(&worker->ws_list_head, work,
 				      work_struct, ws_entries);
 			work->on_queue = false;
+			if (work->running == false)
+				work->worker = NULL;
 			ret = true;
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 		}
