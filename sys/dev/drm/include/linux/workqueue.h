@@ -55,6 +55,7 @@ struct workqueue_worker {
 	STAILQ_HEAD(ws_list, work_struct) ws_list_head;
 	struct thread *worker_thread;
 	struct lock worker_lock;
+	struct work_struct *ws_current;
 };
 
 struct workqueue_struct {
