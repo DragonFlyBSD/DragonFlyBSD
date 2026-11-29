@@ -336,29 +336,37 @@ __flush_work_func(struct work_struct *work)
 {
 }
 
-/* XXX introduces latency ? */
 void
 flush_workqueue(struct workqueue_struct *wq)
 {
-	struct work_struct __flush_work;
 	struct workqueue_worker *worker;
+	struct work_struct *barrier;
+	int i;
 
-	worker = _workqueue_worker(wq);
-	INIT_WORK(&__flush_work, __flush_work_func);
+	barrier = kmalloc(sizeof(*barrier) * wq->num_workers, M_DRM,
+	    M_WAITOK | M_ZERO);
 
-	if (_queue_work_worker(wq, worker, &__flush_work) == 0)
-		return;
-
-	for (;;) {
-		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
-		if (__flush_work.on_queue == false &&
-		    __flush_work.running == false) {
-			lockmgr(&worker->worker_lock, LK_RELEASE);
-			break;
-		}
-		lksleep(&__flush_work, &worker->worker_lock, 0, "flshwq", 0);
-		lockmgr(&worker->worker_lock, LK_RELEASE);
+	for (i = 0; i < wq->num_workers; i++) {
+		INIT_WORK(&barrier[i], __flush_work_func);
+		_queue_work_worker(wq, &(*wq->workers)[i], &barrier[i]);
 	}
+
+	for (i = 0; i < wq->num_workers; i++) {
+		worker = &(*wq->workers)[i];
+		for (;;) {
+			lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
+			if (barrier[i].on_queue == false &&
+			    barrier[i].running == false) {
+				lockmgr(&worker->worker_lock, LK_RELEASE);
+				break;
+			}
+			lksleep(&barrier[i], &worker->worker_lock, 0,
+			    "flshwq", 1);
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+		}
+	}
+
+	kfree(barrier);
 }
 
 /*
