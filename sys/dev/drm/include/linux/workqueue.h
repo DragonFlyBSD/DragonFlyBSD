@@ -79,6 +79,7 @@ to_delayed_work(struct work_struct *work)
 do {						\
 	(work)->ws_entries.stqe_next = NULL;	\
 	(work)->func = (_func);			\
+	(work)->worker = NULL;			\
 	(work)->on_queue = false;		\
 	(work)->running = false;		\
 	(work)->canceled = false;		\
