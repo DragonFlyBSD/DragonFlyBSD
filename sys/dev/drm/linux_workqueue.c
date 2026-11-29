@@ -73,29 +73,36 @@ process_all_work(struct workqueue_worker *worker)
 		work->on_queue = false;
 
 		/* A work shouldn't be executed concurrently on a single cpu */
-		if (work->running)
+		if (work->running) {
+			wakeup(&worker->ws_current);
 			continue;
+		}
 
 		/* Do not run canceled works */
 		if (work->canceled) {
 			/* XXX: should we allow canceled works to be reenabled ? */
 			work->canceled = false;
 			work->worker = NULL;
+			wakeup(&worker->ws_current);
 			continue;
 		}
 
 		work->running = true;
+		worker->ws_current = work;
 		lockmgr(&worker->worker_lock, LK_RELEASE);
 		work->func(work);
 		lwkt_yield();
 		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
+		worker->ws_current = NULL;
 		if (!work->on_queue)
 			work->worker = NULL;
 		cpu_sfence();
 		work->running = false;
 		/* Wake flushers and cancelers after ->running is cleared. */
 		wakeup(work);
+		wakeup(&worker->ws_current);
 	}
+	wakeup(&worker->ws_current);
 }
 
 static void
@@ -282,15 +289,14 @@ drain_workqueue(struct workqueue_struct *wq)
 		worker = &(*wq->workers)[i];
 
 		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
-		while (!STAILQ_EMPTY(&worker->ws_list_head)) {
-		/* XXX: introduces latency */
-			tsleep(&drain_workqueue, 0, "wkdrain", 1);
-		}
+		while (!STAILQ_EMPTY(&worker->ws_list_head) ||
+		    worker->ws_current != NULL)
+			lksleep(&worker->ws_current, &worker->worker_lock, 0,
+			    "wkdrain", 1);
 		lockmgr(&worker->worker_lock, LK_RELEASE);
 	}
 
-	/* XXX: No more work will be queued. is that right ? */
-//	wq->is_draining = false;
+	wq->is_draining = false;
 }
 
 bool
