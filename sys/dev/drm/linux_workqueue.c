@@ -413,33 +413,29 @@ _cancel_work(struct work_struct *work, bool sync_wait)
 	ret = false;
 
 	for (;;) {
+		worker = work->worker;
+		if (worker == NULL) {
+			if (work->on_queue == false && work->running == false)
+				break;
+			tsleep(work, 0, "wqcan", 1);
+			continue;
+		}
+		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
+		if (work->worker != worker) {
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+			tsleep(work, 0, "wqcan", 1);
+			continue;
+		}
 		if (work->on_queue) {
-			worker = work->worker;
-			if (worker == NULL)
-				continue;
-			lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
-			if (worker != work->worker || work->on_queue == false) {
-				lockmgr(&worker->worker_lock, LK_RELEASE);
-				continue;
-			}
 			STAILQ_REMOVE(&worker->ws_list_head, work,
 				      work_struct, ws_entries);
 			work->on_queue = false;
-			if (work->running == false)
-				work->worker = NULL;
 			ret = true;
-			lockmgr(&worker->worker_lock, LK_RELEASE);
 		}
-		if (work->running == false)
-			break;
-
-		worker = work->worker;
-		if (worker == NULL)
-			continue;
-		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
-		if (worker != work->worker || work->running == false) {
+		if (work->running == false) {
+			work->worker = NULL;
 			lockmgr(&worker->worker_lock, LK_RELEASE);
-			continue;
+			break;
 		}
 		work->canceled = true;
 		ret = true;
@@ -447,10 +443,8 @@ _cancel_work(struct work_struct *work, bool sync_wait)
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			break;
 		}
-		/* XXX this races */
 		lksleep(work, &worker->worker_lock, 0, "wqcan", 1);
 		lockmgr(&worker->worker_lock, LK_RELEASE);
-		/* retest */
 	}
 
 	return ret;
