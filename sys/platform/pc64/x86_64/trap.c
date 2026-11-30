@@ -979,7 +979,13 @@ trap_pfault(struct trapframe *frame, int usermode)
 			panic("held tokens");
 		}
 	}
-	if (rv == KERN_SUCCESS)
+	/*
+	 * KERN_TRY_AGAIN_USER: the page was not mapped, the faulting
+	 * instruction has to be retried from userland after userret() has
+	 * handled the pending signal.
+	 */
+	if (rv == KERN_SUCCESS ||
+	    (rv == KERN_TRY_AGAIN_USER && usermode))
 		return (0);
 nogo:
 	if (!usermode) {
