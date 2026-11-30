@@ -72,12 +72,6 @@ process_all_work(struct workqueue_worker *worker)
 		STAILQ_REMOVE_HEAD(&worker->ws_list_head, ws_entries);
 		work->on_queue = false;
 
-		/* A work shouldn't be executed concurrently on a single cpu */
-		if (work->running) {
-			wakeup(&worker->ws_current);
-			continue;
-		}
-
 		/* Do not run canceled works */
 		if (work->canceled) {
 			/* XXX: should we allow canceled works to be reenabled ? */
@@ -87,20 +81,13 @@ process_all_work(struct workqueue_worker *worker)
 			continue;
 		}
 
-		work->running = true;
+		/* work->func() may free the item: only the worker is used */
 		worker->ws_current = work;
 		lockmgr(&worker->worker_lock, LK_RELEASE);
 		work->func(work);
 		lwkt_yield();
 		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
 		worker->ws_current = NULL;
-		cpu_sfence();
-		work->running = false;
-		cpu_sfence();
-		if (!work->on_queue)
-			work->worker = NULL;
-		/* Wake flushers and cancelers after ->running is cleared. */
-		wakeup(work);
 		wakeup(&worker->ws_current);
 	}
 	wakeup(&worker->ws_current);
@@ -327,7 +314,22 @@ work_pending(struct work_struct *work)
 unsigned int
 work_busy(struct work_struct *work)
 {
-	return (work->on_queue || work->running);
+	struct workqueue_worker *worker;
+	unsigned int busy;
+
+	for (;;) {
+		worker = work->worker;
+		if (worker == NULL)
+			return (work->on_queue);
+		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
+		if (work->worker != worker) {
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+			continue;
+		}
+		busy = (work->on_queue || worker->ws_current == work);
+		lockmgr(&worker->worker_lock, LK_RELEASE);
+		return (busy);
+	}
 }
 
 static inline void
@@ -355,10 +357,10 @@ flush_workqueue(struct workqueue_struct *wq)
 		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
 		for (;;) {
 			if (!barrier[i].on_queue &&
-			    !barrier[i].running) {
+			    worker->ws_current != &barrier[i]) {
 				break;
 			}
-			lksleep(&barrier[i], &worker->worker_lock, 0,
+			lksleep(&worker->ws_current, &worker->worker_lock, 0,
 			    "flshwq", 1);
 		}
 		lockmgr(&worker->worker_lock, LK_RELEASE);
@@ -379,24 +381,29 @@ flush_work(struct work_struct *work)
 
 	for (;;) {
 		worker = work->worker;
-		if (worker != NULL) {
-			lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
-			if (!work->on_queue && !work->running) {
-				lockmgr(&worker->worker_lock, LK_RELEASE);
+		if (worker == NULL) {
+			if (!work->on_queue)
 				break;
-			}
+			/* a concurrent queue_work() is publishing ->worker */
 			ret = true;
-			if (work->worker == worker)
-				lksleep(work, &worker->worker_lock, 0,
-				    "flshwrk", 1);
-			lockmgr(&worker->worker_lock, LK_RELEASE);
+			tsleep(work, 0, "flshwrk", 1);
 			continue;
 		}
-		if (!work->on_queue && !work->running)
+		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
+		if (work->worker != worker) {
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+			ret = true;
+			continue;
+		}
+		if (!work->on_queue &&
+		    worker->ws_current != work) {
+			lockmgr(&worker->worker_lock, LK_RELEASE);
 			break;
-		/* a concurrent queue_work() is publishing ->worker */
+		}
 		ret = true;
-		tsleep(work, 0, "flshwrk", 1);
+		lksleep(&worker->ws_current, &worker->worker_lock, 0,
+		    "flshwrk", 1);
+		lockmgr(&worker->worker_lock, LK_RELEASE);
 	}
 
 	return (ret);
@@ -413,12 +420,13 @@ _cancel_work(struct work_struct *work, bool sync_wait)
 	for (;;) {
 		worker = work->worker;
 		if (worker == NULL) {
-			if (!work->on_queue && !work->running)
+			if (!work->on_queue)
 				break;
 			tsleep(work, 0, "wqcan", 1);
 			continue;
 		}
 		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
+		/* The owner can be claimed by another worker after our read */
 		if (work->worker != worker) {
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			tsleep(work, 0, "wqcan", 1);
@@ -430,18 +438,18 @@ _cancel_work(struct work_struct *work, bool sync_wait)
 			work->on_queue = false;
 			ret = true;
 		}
-		if (!work->running) {
+		if (worker->ws_current != work) {
 			work->worker = NULL;
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			break;
 		}
 		work->canceled = true;
-		ret = true;
 		if (!sync_wait) {
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			break;
 		}
-		lksleep(work, &worker->worker_lock, 0, "wqcan", 1);
+		lksleep(&worker->ws_current, &worker->worker_lock, 0,
+		    "wqcan", 1);
 		lockmgr(&worker->worker_lock, LK_RELEASE);
 	}
 
