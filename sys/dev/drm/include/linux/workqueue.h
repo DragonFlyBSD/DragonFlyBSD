@@ -47,7 +47,7 @@ struct work_struct {
 	void	(*func)(struct work_struct *);
 	struct workqueue_worker *worker;
 	bool	on_queue;
-	bool	canceled;
+	unsigned int canceling;	/* cancels in progress */
 };
 
 struct workqueue_worker {
@@ -65,7 +65,11 @@ struct workqueue_struct {
 
 struct delayed_work {
 	struct work_struct	work;
-	struct callout		timer;
+	struct callout		timer;		/* lock-aided on dw_lock */
+	struct lock		dw_lock;
+	struct workqueue_struct	*wq;
+	bool			pending;	/* an arm is logically outstanding */
+	int			expires;	/* absolute deadline of that arm */
 };
 
 static inline struct delayed_work *
@@ -81,7 +85,7 @@ do {						\
 	(work)->func = (_func);			\
 	(work)->worker = NULL;			\
 	(work)->on_queue = false;		\
-	(work)->canceled = false;		\
+	(work)->canceling = 0;			\
 } while (0)
 
 #define INIT_WORK_ONSTACK(work, _func)	INIT_WORK(work, _func)
@@ -89,7 +93,11 @@ do {						\
 #define INIT_DELAYED_WORK(_work, _func)					\
 do {									\
 	INIT_WORK(&(_work)->work, _func);				\
-	callout_init_mp(&(_work)->timer);				\
+	lockinit(&(_work)->dw_lock, "ldwq", 0, 0);			\
+	callout_init_lk(&(_work)->timer, &(_work)->dw_lock);		\
+	(_work)->wq = NULL;						\
+	(_work)->pending = false;					\
+	(_work)->expires = 0;						\
 } while (0)
 
 #define INIT_DELAYED_WORK_ONSTACK(work, _func)	INIT_DELAYED_WORK(work, _func)
@@ -132,14 +140,20 @@ bool cancel_work_sync(struct work_struct *work);
 bool cancel_delayed_work(struct delayed_work *dwork);
 bool cancel_delayed_work_sync(struct delayed_work *dwork);
 
-/* XXX: Return value not used in drm code */
+/*
+ * Returns true if the work was pending (armed or queued) before this call.
+ * The new delay is applied unless a concurrent cancel or arm wins; a caller
+ * must not rely on it being applied atomically.
+ */
 static inline bool
 mod_delayed_work(struct workqueue_struct *wq,
 		 struct delayed_work *dwork, unsigned long delay)
 {
-	cancel_delayed_work(dwork);
+	bool pending;
+
+	pending = cancel_delayed_work(dwork);
 	queue_delayed_work(wq, dwork, delay);
-	return false;
+	return (pending);
 }
 
 void drain_workqueue(struct workqueue_struct *wq);
