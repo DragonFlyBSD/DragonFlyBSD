@@ -103,19 +103,16 @@ wq_worker_thread(void *arg)
  */
 static bool
 _queue_work_worker(struct workqueue_struct *wq, struct workqueue_worker *worker,
-    struct work_struct *work)
+    struct work_struct *work, bool force)
 {
 	struct workqueue_worker *owner;
 	bool ret = false;
 
-	/* XXX: should we block instead ? */
-	if (wq->is_draining)
-		return false;
-
 	for (;;) {
 		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
-		/* Refuse while a cancel is in progress */
-		if (work->canceling != 0) {
+		/* Refuse while a cancel or a drain is in progress */
+		if (!force &&
+		    (work->canceling != 0 || wq->nr_drainers != 0)) {
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			return (false);
 		}
@@ -160,7 +157,7 @@ queue_work(struct workqueue_struct *wq, struct work_struct *work)
 	worker = work->worker;
 	if (worker == NULL)
 		worker = _workqueue_worker(wq);
-	return (_queue_work_worker(wq, worker, work));
+	return (_queue_work_worker(wq, worker, work, false));
 }
 
 /*
@@ -330,7 +327,8 @@ drain_workqueue(struct workqueue_struct *wq)
 {
 	struct workqueue_worker *worker;
 
-	wq->is_draining = true;
+	/* queue_work() is refused while any drain is in progress */
+	atomic_add_int(&wq->nr_drainers, 1);
 
 	for (int i=0;i < wq->num_workers; i++) {
 		worker = &(*wq->workers)[i];
@@ -343,7 +341,7 @@ drain_workqueue(struct workqueue_struct *wq)
 		lockmgr(&worker->worker_lock, LK_RELEASE);
 	}
 
-	wq->is_draining = false;
+	atomic_subtract_int(&wq->nr_drainers, 1);
 }
 
 bool
@@ -391,7 +389,8 @@ flush_workqueue(struct workqueue_struct *wq)
 
 	for (i = 0; i < wq->num_workers; i++) {
 		INIT_WORK(&barrier[i], __flush_work_func);
-		_queue_work_worker(wq, &(*wq->workers)[i], &barrier[i]);
+		/* The barrier must be queued even while a drain is active */
+		_queue_work_worker(wq, &(*wq->workers)[i], &barrier[i], true);
 	}
 
 	for (i = 0; i < wq->num_workers; i++) {
