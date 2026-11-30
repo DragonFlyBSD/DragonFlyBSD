@@ -1,6 +1,7 @@
-/*	$NetBSD: rbtree.h,v 1.5 2019/03/07 14:39:21 roy Exp $	*/
+/*	$NetBSD: rbtree.h,v 1.14 2025/10/29 08:08:44 roy Exp $	*/
 
 /*-
+ * SPDX-License-Identifier: BSD-2-Clause
  * Copyright (c) 2001 The NetBSD Foundation, Inc.
  * All rights reserved.
  *
@@ -32,27 +33,23 @@
 #ifndef _SYS_RBTREE_H_
 #define	_SYS_RBTREE_H_
 
-#include "config.h"
-#include "common.h"
-
-#if defined(_KERNEL) || defined(_STANDALONE)
+#if !defined(_KERNEL) && !defined(_STANDALONE)
+#include <stddef.h>
+#include <stdint.h>
+#else
 #include <sys/types.h>
-#else
-#include <stdbool.h>
-#include <inttypes.h>
-#endif
-#ifdef HAVE_SYS_QUEUE_H
-#include <sys/queue.h>
-#else
-#include "queue.h"
-#endif
-#if !defined(__linux__) && !defined(__QNX__) && !defined(__sun)
-#include <sys/endian.h>
-#else
-#include "endian.h"
 #endif
 
+#ifdef RBDEBUG
+#include <sys/queue.h>
+#if !defined(_KERNEL) && !defined(_STANDALONE)
+#include <stdbool.h>
+#endif
+#endif
+
+#ifdef __BEGIN_DECLS
 __BEGIN_DECLS
+#endif
 
 typedef struct rb_node {
 	struct rb_node *rb_nodes[2];
@@ -105,7 +102,7 @@ typedef struct rb_node {
     uintptr_t xorinfo = ((a)->rb_info ^ (b)->rb_info) & RB_FLAG_MASK; \
     (a)->rb_info ^= xorinfo; \
     (b)->rb_info ^= xorinfo; \
-  } while (/*CONSTCOND*/ 0)
+  } while (0)
 #ifdef RBDEBUG
 	TAILQ_ENTRY(rb_node) rb_link;
 #endif
@@ -136,12 +133,17 @@ TAILQ_HEAD(rb_node_qh, rb_node);
 #define	RB_TAILQ_INSERT_HEAD(a, b, c)		TAILQ_INSERT_HEAD(a, b, c)
 #define	RB_TAILQ_INSERT_BEFORE(a, b, c)		TAILQ_INSERT_BEFORE(a, b, c)
 #define	RB_TAILQ_INSERT_AFTER(a, b, c, d)	TAILQ_INSERT_AFTER(a, b, c, d)
+
+#define	RBDEBUG_TREE_INITIALIZER(t)					      \
+	.rbt_nodes = TAILQ_HEAD_INITIALIZER((t).rbt_nodes),
 #else
-#define	RB_TAILQ_REMOVE(a, b, c)		do { } while (/*CONSTCOND*/0)
-#define	RB_TAILQ_INIT(a)			do { } while (/*CONSTCOND*/0)
-#define	RB_TAILQ_INSERT_HEAD(a, b, c)		do { } while (/*CONSTCOND*/0)
-#define	RB_TAILQ_INSERT_BEFORE(a, b, c)		do { } while (/*CONSTCOND*/0)
-#define	RB_TAILQ_INSERT_AFTER(a, b, c, d)	do { } while (/*CONSTCOND*/0)
+#define	RB_TAILQ_REMOVE(a, b, c)		do { } while (0)
+#define	RB_TAILQ_INIT(a)			do { } while (0)
+#define	RB_TAILQ_INSERT_HEAD(a, b, c)		do { } while (0)
+#define	RB_TAILQ_INSERT_BEFORE(a, b, c)		do { } while (0)
+#define	RB_TAILQ_INSERT_AFTER(a, b, c, d)	do { } while (0)
+
+#define	RBDEBUG_TREE_INITIALIZER(t)		/* nothing */
 #endif /* RBDEBUG */
 
 /*
@@ -188,9 +190,18 @@ typedef struct rb_tree {
 #define	RBSTAT_INC(v)	((void)((v)++))
 #define	RBSTAT_DEC(v)	((void)((v)--))
 #else
-#define	RBSTAT_INC(v)	do { } while (/*CONSTCOND*/0)
-#define	RBSTAT_DEC(v)	do { } while (/*CONSTCOND*/0)
+#define	RBSTAT_INC(v)	do { } while (0)
+#define	RBSTAT_DEC(v)	do { } while (0)
 #endif
+
+#define	RB_TREE_INIT_TYPECHECK(t)					      \
+	0*sizeof(&(t) - (struct rb_tree *)0)
+
+#define	RB_TREE_INITIALIZER(t, ops)					      \
+{									      \
+	.rbt_ops = (ops) + RB_TREE_INIT_TYPECHECK(t),			      \
+	RBDEBUG_TREE_INITIALIZER(t)					      \
+}
 
 void	rb_tree_init(rb_tree_t *, const rb_tree_ops_t *);
 void *	rb_tree_insert_node(rb_tree_t *, void *);
@@ -206,6 +217,8 @@ void	rb_tree_check(const rb_tree_t *, bool);
 void	rb_tree_depths(const rb_tree_t *, size_t *);
 #endif
 
+#ifdef __END_DECLS
 __END_DECLS
+#endif
 
 #endif	/* _SYS_RBTREE_H_*/

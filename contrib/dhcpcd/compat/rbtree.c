@@ -1,6 +1,7 @@
-/*	$NetBSD: rb.c,v 1.16 2021/09/16 21:29:41 andvar Exp $	*/
+/*	$NetBSD: rbtree.c,v 1.2 2025/10/29 08:08:44 roy Exp $	*/
 
 /*-
+ * SPDX-License-Identifier: BSD-2-Clause
  * Copyright (c) 2001 The NetBSD Foundation, Inc.
  * All rights reserved.
  *
@@ -29,34 +30,40 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include "config.h"
-#include "common.h"
-
-#if HAVE_NBTOOL_CONFIG_H
+#if defined(HAVE_NBTOOL_CONFIG_H) && HAVE_NBTOOL_CONFIG_H
 #include "nbtool_config.h"
 #endif
 
 #if !defined(_KERNEL) && !defined(_STANDALONE)
 #include <sys/types.h>
-#include <stddef.h>
-#include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#ifndef __predict_false
+#define __predict_false(exp)	(exp)
+#endif
 #ifdef RBDEBUG
+#include <assert.h>
 #define	KASSERT(s)	assert(s)
-#define	__rbt_unused
 #else
-#define KASSERT(s)	do { } while (/*CONSTCOND*/ 0)
+#define	KASSERT(s)	do { } while (/*CONSTCOND*/ 0)
+#ifdef __unused
 #define	__rbt_unused	__unused
 #endif
-__RCSID("$NetBSD: rb.c,v 1.16 2021/09/16 21:29:41 andvar Exp $");
+#endif
+#ifdef __RCSID
+__RCSID("$NetBSD: rbtree.c,v 1.2 2025/10/29 08:08:44 roy Exp $");
+#endif
 #else
 #include <lib/libkern/libkern.h>
-__KERNEL_RCSID(0, "$NetBSD: rb.c,v 1.16 2021/09/16 21:29:41 andvar Exp $");
+__KERNEL_RCSID(0, "$NetBSD: rbtree.c,v 1.2 2025/10/29 08:08:44 roy Exp $");
 #ifndef DIAGNOSTIC
 #define	__rbt_unused	__unused
-#else
-#define	__rbt_unused
 #endif
+#endif
+
+#ifndef __rbt_unused
+#define	__rbt_unused
 #endif
 
 #ifdef _LIBC
@@ -75,7 +82,7 @@ __weak_alias(rb_tree_depths, _rb_tree_depths)
 #include "namespace.h"
 #endif
 
-#ifdef RBTEST
+#ifdef RBLOCAL
 #include "rbtree.h"
 #else
 #include <sys/rbtree.h>
