@@ -72,15 +72,6 @@ process_all_work(struct workqueue_worker *worker)
 		STAILQ_REMOVE_HEAD(&worker->ws_list_head, ws_entries);
 		work->on_queue = false;
 
-		/* Do not run canceled works */
-		if (work->canceled) {
-			/* XXX: should we allow canceled works to be reenabled ? */
-			work->canceled = false;
-			work->worker = NULL;
-			wakeup(&worker->ws_current);
-			continue;
-		}
-
 		/* work->func() may free the item: only the worker is used */
 		worker->ws_current = work;
 		lockmgr(&worker->worker_lock, LK_RELEASE);
@@ -135,7 +126,6 @@ _queue_work_worker(struct workqueue_struct *wq, struct workqueue_worker *worker,
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			continue;
 		}
-		work->canceled = false;
 		if (work->on_queue == false) {
 			STAILQ_INSERT_TAIL(&worker->ws_list_head, work,
 					   ws_entries);
@@ -169,26 +159,58 @@ queue_work(struct workqueue_struct *wq, struct work_struct *work)
 	return (_queue_work_worker(wq, worker, work));
 }
 
-static inline void
+/*
+ * The logical state of a delayed work lives under dw_lock; the callout is
+ * only a wake-up and is lock-aided on dw_lock, so softclock holds it around
+ * the callback and every callout_* call is made with it held.  Lock order:
+ * dw_lock before a worker lock (the callback queues the work under
+ * dw_lock), never the other way round.
+ */
+static void
 _delayed_work_fn(void *arg)
 {
 	struct delayed_work *dw = arg;
 
-	queue_work(system_wq, &dw->work);
+	/* dw_lock is held by softclock around this call (callout_init_lk) */
+	if (dw->pending == false) {
+		/* A stale invocation: a cancel or a flush took the arm */
+	} else if ((int)((u_int)ticks - (u_int)dw->expires) >= 0) {
+		dw->pending = false;
+		queue_work(dw->wq, &dw->work);
+	} else {
+		/* Fired before the logical deadline (deferred reset): re-arm */
+		callout_reset(&dw->timer,
+		    (int)((u_int)dw->expires - (u_int)ticks), _delayed_work_fn,
+		    dw);
+	}
 }
 
+/* Return true if the work was queued by this call */
 int
 queue_delayed_work(struct workqueue_struct *wq, struct delayed_work *work,
     unsigned long delay)
 {
-	int pending = work->work.on_queue; // XXX: running too ?
-	if (delay != 0) {
-		callout_reset(&work->timer, delay, _delayed_work_fn, work);
-	} else {
-		_delayed_work_fn((void *)work);
-	}
+	bool queued = false;
 
-	return (!pending);
+	if (delay > INT_MAX)
+		delay = INT_MAX;
+	lockmgr(&work->dw_lock, LK_EXCLUSIVE);
+	if (work->pending == false && work->work.on_queue == false &&
+	    work->work.canceling == 0) {
+		if (delay == 0) {
+			queued = (queue_work(wq, &work->work) != 0);
+		} else {
+			work->wq = wq;
+			work->expires = (int)((u_int)ticks + (u_int)delay);
+			work->pending = true;
+			callout_reset(&work->timer, (int)delay,
+			    _delayed_work_fn, work);
+			queued = true;
+		}
+	}
+	lockmgr(&work->dw_lock, LK_RELEASE);
+
+	return (queued);
 }
 
 static int
@@ -265,7 +287,6 @@ void
 destroy_workqueue(struct workqueue_struct *wq)
 {
 	drain_workqueue(wq);
-//	wq->is_draining = true;
 #if 0	/* XXX TODO */
 	kill_all_threads;
 	kfree(wq->wq_threads);
@@ -276,11 +297,19 @@ destroy_workqueue(struct workqueue_struct *wq)
 SYSINIT(linux_workqueue_init, SI_SUB_DRIVERS, SI_ORDER_MIDDLE, init_workqueues, NULL);
 SYSUNINIT(linux_workqueue_destroy, SI_SUB_DRIVERS, SI_ORDER_MIDDLE, destroy_workqueues, NULL);
 
+/* Run the pending arm now, then wait for the work */
 bool
 flush_delayed_work(struct delayed_work *dwork)
 {
-	callout_drain(&dwork->timer);
-	return flush_work(&dwork->work);
+	lockmgr(&dwork->dw_lock, LK_EXCLUSIVE);
+	if (dwork->pending) {
+		dwork->pending = false;
+		callout_cancel(&dwork->timer);
+		queue_work(dwork->wq, &dwork->work);
+	}
+	lockmgr(&dwork->dw_lock, LK_RELEASE);
+
+	return (flush_work(&dwork->work));
 }
 
 /* Wait until the wq becomes empty */
@@ -445,7 +474,6 @@ _cancel_work(struct work_struct *work, bool sync_wait)
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			break;
 		}
-		work->canceled = true;
 		if (sync_wait == false) {
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			break;
@@ -470,35 +498,64 @@ cancel_work_sync(struct work_struct *work)
 	return _cancel_work(work, true);
 }
 
-/* Return false if work wasn't pending
- * Return true if work was pending and canceled */
+/* Return true if the timer or the work was pending and was cancelled */
+static bool
+_cancel_delayed(struct delayed_work *dwork, bool sync_wait)
+{
+	struct work_struct *work = &dwork->work;
+	bool pending, ret;
+
+	atomic_add_int((volatile u_int *)&work->canceling, 1);
+	cpu_sfence();
+	lockmgr(&dwork->dw_lock, LK_EXCLUSIVE);
+	pending = dwork->pending;
+	dwork->pending = false;
+	/* Synchronous with the lock held: CANCEL aborts a waiting callback
+	 * and overrides a deferred reset. */
+	callout_cancel(&dwork->timer);
+	lockmgr(&dwork->dw_lock, LK_RELEASE);
+	ret = pending;
+	if (_cancel_work(work, sync_wait))
+		ret = true;
+	/*
+	 * A queuer that passed the counter check before it was taken can have
+	 * armed the timer in the meantime.
+	 */
+	lockmgr(&dwork->dw_lock, LK_EXCLUSIVE);
+	if (dwork->pending) {
+		dwork->pending = false;
+		callout_cancel(&dwork->timer);
+		ret = true;
+	}
+	lockmgr(&dwork->dw_lock, LK_RELEASE);
+	atomic_subtract_int((volatile u_int *)&work->canceling, 1);
+	cpu_sfence();
+
+	return (ret);
+}
+
 bool
 cancel_delayed_work(struct delayed_work *dwork)
 {
-	struct work_struct *work = &dwork->work;
-
-	work->canceled = true;
-	callout_cancel(&dwork->timer);
-
-	return _cancel_work(work, false);
+	return (_cancel_delayed(dwork, false));
 }
 
 bool
 cancel_delayed_work_sync(struct delayed_work *dwork)
 {
-	struct work_struct *work = &dwork->work;
-
-	work->canceled = true;
-	callout_cancel(&dwork->timer);
-
-	return _cancel_work(work, true);
+	return (_cancel_delayed(dwork, true));
 }
 
 bool
 delayed_work_pending(struct delayed_work *dw)
 {
-	/* XXX: possibly wrong if the timer hasn't yet fired */
-	return work_pending(&dw->work);
+	bool pending;
+
+	lockmgr(&dw->dw_lock, LK_EXCLUSIVE);
+	pending = dw->pending;
+	lockmgr(&dw->dw_lock, LK_RELEASE);
+
+	return (pending || work_pending(&dw->work));
 }
 
 void
