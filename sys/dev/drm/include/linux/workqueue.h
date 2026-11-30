@@ -58,7 +58,7 @@ struct workqueue_worker {
 };
 
 struct workqueue_struct {
-	bool	is_draining;
+	int	nr_drainers;
 	int	num_workers;
 	struct	workqueue_worker (*workers)[];
 };
