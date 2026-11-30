@@ -1,7 +1,7 @@
-/* SPDX-License-Identifier: BSD-2-Clause */
 /*
  * dhcpcd - IPv6 ND handling
- * Copyright (c) 2006-2023 Roy Marples <roy@marples.name>
+ * SPDX-License-Identifier: BSD-2-Clause
+ * Copyright (c) 2006-2025 Roy Marples <roy@marples.name>
  * All rights reserved
 
  * Redistribution and use in source and binary forms, with or without
@@ -26,9 +26,12 @@
  * SUCH DAMAGE.
  */
 
-#include <sys/ioctl.h>
+#define __APPLE_USE_RFC_3542
+
 #include <sys/param.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
+
 #include <net/if.h>
 #include <net/route.h>
 #include <netinet/in.h>
@@ -44,11 +47,11 @@
 #include <syslog.h>
 #include <unistd.h>
 
-#define ELOOP_QUEUE	ELOOP_IPV6ND
+#define ELOOP_QUEUE ELOOP_IPV6ND
 #include "common.h"
-#include "dhcpcd.h"
 #include "dhcp-common.h"
 #include "dhcp6.h"
+#include "dhcpcd.h"
 #include "eloop.h"
 #include "if.h"
 #include "ipv6.h"
@@ -59,25 +62,25 @@
 #include "script.h"
 
 /* Debugging Router Solicitations is a lot of spam, so disable it */
-//#define DEBUG_RS
+// #define DEBUG_RS
 
 #ifndef ND_RA_FLAG_HOME_AGENT
-#define	ND_RA_FLAG_HOME_AGENT	0x20	/* Home Agent flag in RA */
+#define ND_RA_FLAG_HOME_AGENT 0x20 /* Home Agent flag in RA */
 #endif
 #ifndef ND_RA_FLAG_PROXY
-#define	ND_RA_FLAG_PROXY	0x04	/* Proxy */
+#define ND_RA_FLAG_PROXY 0x04 /* Proxy */
 #endif
 #ifndef ND_OPT_PI_FLAG_ROUTER
-#define	ND_OPT_PI_FLAG_ROUTER	0x20	/* Router flag in PI */
+#define ND_OPT_PI_FLAG_ROUTER 0x20 /* Router flag in PI */
 #endif
 
 #ifndef ND_OPT_RI
-#define ND_OPT_RI	24
-struct nd_opt_ri {		/* Route Information option RFC4191 */
-	uint8_t	 nd_opt_ri_type;
-	uint8_t	 nd_opt_ri_len;
-	uint8_t	 nd_opt_ri_prefixlen;
-	uint8_t	 nd_opt_ri_flags_reserved;
+#define ND_OPT_RI 24
+struct nd_opt_ri { /* Route Information option RFC4191 */
+	uint8_t nd_opt_ri_type;
+	uint8_t nd_opt_ri_len;
+	uint8_t nd_opt_ri_prefixlen;
+	uint8_t nd_opt_ri_flags_reserved;
 	uint32_t nd_opt_ri_lifetime;
 	struct in6_addr nd_opt_ri_prefix;
 };
@@ -86,31 +89,31 @@ __CTASSERT(sizeof(struct nd_opt_ri) == 24);
 #endif
 
 #ifndef ND_OPT_RDNSS
-#define ND_OPT_RDNSS			25
-struct nd_opt_rdnss {           /* RDNSS option RFC 6106 */
-	uint8_t		nd_opt_rdnss_type;
-	uint8_t		nd_opt_rdnss_len;
-	uint16_t	nd_opt_rdnss_reserved;
-	uint32_t	nd_opt_rdnss_lifetime;
+#define ND_OPT_RDNSS 25
+struct nd_opt_rdnss { /* RDNSS option RFC 6106 */
+	uint8_t nd_opt_rdnss_type;
+	uint8_t nd_opt_rdnss_len;
+	uint16_t nd_opt_rdnss_reserved;
+	uint32_t nd_opt_rdnss_lifetime;
 	/* followed by list of IP prefixes */
 };
 __CTASSERT(sizeof(struct nd_opt_rdnss) == 8);
 #endif
 
 #ifndef ND_OPT_DNSSL
-#define ND_OPT_DNSSL			31
-struct nd_opt_dnssl {		/* DNSSL option RFC 6106 */
-	uint8_t		nd_opt_dnssl_type;
-	uint8_t		nd_opt_dnssl_len;
-	uint16_t	nd_opt_dnssl_reserved;
-	uint32_t	nd_opt_dnssl_lifetime;
+#define ND_OPT_DNSSL 31
+struct nd_opt_dnssl { /* DNSSL option RFC 6106 */
+	uint8_t nd_opt_dnssl_type;
+	uint8_t nd_opt_dnssl_len;
+	uint16_t nd_opt_dnssl_reserved;
+	uint32_t nd_opt_dnssl_lifetime;
 	/* followed by list of DNS servers */
 };
 __CTASSERT(sizeof(struct nd_opt_dnssl) == 8);
 #endif
 
 /* Impossible options, so we can easily add extras */
-#define _ND_OPT_PREFIX_ADDR	255 + 1
+#define _ND_OPT_PREFIX_ADDR 255 + 1
 
 /* Minimal IPv6 MTU */
 #ifndef IPV6_MMTU
@@ -118,35 +121,37 @@ __CTASSERT(sizeof(struct nd_opt_dnssl) == 8);
 #endif
 
 #ifndef ND_RA_FLAG_RTPREF_HIGH
-#define ND_RA_FLAG_RTPREF_MASK		0x18
-#define ND_RA_FLAG_RTPREF_HIGH		0x08
-#define ND_RA_FLAG_RTPREF_MEDIUM	0x00
-#define ND_RA_FLAG_RTPREF_LOW		0x18
-#define ND_RA_FLAG_RTPREF_RSV		0x10
+#define ND_RA_FLAG_RTPREF_MASK	 0x18
+#define ND_RA_FLAG_RTPREF_HIGH	 0x08
+#define ND_RA_FLAG_RTPREF_MEDIUM 0x00
+#define ND_RA_FLAG_RTPREF_LOW	 0x18
+#define ND_RA_FLAG_RTPREF_RSV	 0x10
 #endif
 
-#define	EXPIRED_MAX	5	/* Remember 5 expired routers to avoid
-				   logspam. */
+#define EXPIRED_MAX                              \
+	5 /* Remember 5 expired routers to avoid \
+	     logspam. */
 
-#define MIN_RANDOM_FACTOR	500				/* millisecs */
-#define MAX_RANDOM_FACTOR	1500				/* millisecs */
-#define MIN_RANDOM_FACTOR_U	MIN_RANDOM_FACTOR * 1000	/* usecs */
-#define MAX_RANDOM_FACTOR_U	MAX_RANDOM_FACTOR * 1000	/* usecs */
+#define MIN_RANDOM_FACTOR   500			     /* millisecs */
+#define MAX_RANDOM_FACTOR   1500		     /* millisecs */
+#define MIN_RANDOM_FACTOR_U MIN_RANDOM_FACTOR * 1000 /* usecs */
+#define MAX_RANDOM_FACTOR_U MAX_RANDOM_FACTOR * 1000 /* usecs */
 
 #if BYTE_ORDER == BIG_ENDIAN
-#define IPV6_ADDR_INT32_ONE     1
-#define IPV6_ADDR_INT16_MLL     0xff02
+#define IPV6_ADDR_INT32_ONE 1
+#define IPV6_ADDR_INT16_MLL 0xff02
 #elif BYTE_ORDER == LITTLE_ENDIAN
-#define IPV6_ADDR_INT32_ONE     0x01000000
-#define IPV6_ADDR_INT16_MLL     0x02ff
+#define IPV6_ADDR_INT32_ONE 0x01000000
+#define IPV6_ADDR_INT16_MLL 0x02ff
 #endif
 
 /* Debugging Neighbor Solicitations is a lot of spam, so disable it */
-//#define DEBUG_NS
+// #define DEBUG_NS
 //
 
 static void ipv6nd_handledata(void *, unsigned short);
-static struct routeinfo *routeinfo_findalloc(struct ra *, const struct in6_addr *, uint8_t);
+static struct routeinfo *routeinfo_findalloc(struct ra *,
+    const struct in6_addr *, uint8_t);
 static void routeinfohead_free(struct routeinfohead *);
 
 /*
@@ -170,7 +175,7 @@ static void routeinfohead_free(struct routeinfohead *);
 #define ICMP6_FILTER_SETPASS(type, filterp) \
 	((((filterp)->icmp6_filt[(type) >> 5]) &= ~(1 << ((type) & 31))))
 #define ICMP6_FILTER_SETBLOCK(type, filterp) \
-	((((filterp)->icmp6_filt[(type) >> 5]) |=  (1 << ((type) & 31))))
+	((((filterp)->icmp6_filt[(type) >> 5]) |= (1 << ((type) & 31))))
 #define ICMP6_FILTER_SETPASSALL(filterp) \
 	memset(filterp, 0, sizeof(struct icmp6_filter));
 #define ICMP6_FILTER_SETBLOCKALL(filterp) \
@@ -186,20 +191,23 @@ static void routeinfohead_free(struct routeinfohead *);
 #endif
 
 /* Handy defines */
-#define ipv6nd_free_ra(ra) ipv6nd_freedrop_ra((ra),  0)
-#define ipv6nd_drop_ra(ra) ipv6nd_freedrop_ra((ra),  1)
+#define ipv6nd_free_ra(ra) ipv6nd_freedrop_ra((ra), 0)
+#define ipv6nd_drop_ra(ra) ipv6nd_freedrop_ra((ra), 1)
+
+/* Clear these addrflags on receipt of a new RA before adding the new flags
+ * dervived from the RA. */
+#define RA_STALE_FLAGS \
+	(IPV6_AF_ONLINK | IPV6_AF_AUTOCONF | IPV6_AF_ROUTER | IPV6_AF_STALE)
 
 void
-ipv6nd_printoptions(const struct dhcpcd_ctx *ctx,
-    const struct dhcp_opt *opts, size_t opts_len)
+ipv6nd_printoptions(const struct dhcpcd_ctx *ctx, const struct dhcp_opt *opts,
+    size_t opts_len)
 {
 	size_t i, j;
 	const struct dhcp_opt *opt, *opt2;
 	int cols;
 
-	for (i = 0, opt = ctx->nd_opts;
-	    i < ctx->nd_opts_len; i++, opt++)
-	{
+	for (i = 0, opt = ctx->nd_opts; i < ctx->nd_opts_len; i++, opt++) {
 		for (j = 0, opt2 = opts; j < opts_len; j++, opt2++)
 			if (opt2->option == opt->option)
 				break;
@@ -228,33 +236,33 @@ ipv6nd_open(bool recv)
 
 	/* RFC4861 4.1 */
 	on = 255;
-	if (setsockopt(fd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS,
-	    &on, sizeof(on)) == -1)
+	if (setsockopt(fd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, &on,
+		sizeof(on)) == -1)
 		goto eexit;
 
 	if (recv) {
 		on = 1;
-		if (setsockopt(fd, IPPROTO_IPV6, IPV6_RECVPKTINFO,
-		    &on, sizeof(on)) == -1)
+		if (setsockopt(fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, &on,
+			sizeof(on)) == -1)
 			goto eexit;
 
 		on = 1;
-		if (setsockopt(fd, IPPROTO_IPV6, IPV6_RECVHOPLIMIT,
-		    &on, sizeof(on)) == -1)
+		if (setsockopt(fd, IPPROTO_IPV6, IPV6_RECVHOPLIMIT, &on,
+			sizeof(on)) == -1)
 			goto eexit;
 
 		ICMP6_FILTER_SETPASS(ND_ROUTER_ADVERT, &filt);
 
 #ifdef SO_RERROR
 		on = 1;
-		if (setsockopt(fd, SOL_SOCKET, SO_RERROR,
-		    &on, sizeof(on)) == -1)
+		if (setsockopt(fd, SOL_SOCKET, SO_RERROR, &on, sizeof(on)) ==
+		    -1)
 			goto eexit;
 #endif
 	}
 
-	if (setsockopt(fd, IPPROTO_ICMPV6, ICMP6_FILTER,
-	    &filt, sizeof(filt)) == -1)
+	if (setsockopt(fd, IPPROTO_ICMPV6, ICMP6_FILTER, &filt, sizeof(filt)) ==
+	    -1)
 		goto eexit;
 
 	return fd;
@@ -266,46 +274,31 @@ eexit:
 
 #ifdef __sun
 int
-ipv6nd_openif(struct interface *ifp)
+ipv6nd_openif(unsigned int ifindex)
 {
 	int fd;
 	struct ipv6_mreq mreq = {
-	    .ipv6mr_multiaddr = IN6ADDR_LINKLOCAL_ALLNODES_INIT,
-	    .ipv6mr_interface = ifp->index
+		.ipv6mr_multiaddr = IN6ADDR_LINKLOCAL_ALLNODES_INIT,
+		.ipv6mr_interface = ifindex,
 	};
-	struct rs_state *state = RS_STATE(ifp);
-	uint_t ifindex = ifp->index;
-
-	if (state->nd_fd != -1)
-		return state->nd_fd;
 
 	fd = ipv6nd_open(true);
 	if (fd == -1)
 		return -1;
 
-	if (setsockopt(fd, IPPROTO_IPV6, IPV6_BOUND_IF,
-	    &ifindex, sizeof(ifindex)) == -1)
-	{
-		close(fd);
-		return -1;
-	}
+	if (setsockopt(fd, IPPROTO_IPV6, IPV6_BOUND_IF, &ifindex,
+		sizeof(ifindex)) == -1)
+		goto err;
 
-	if (setsockopt(fd, IPPROTO_IPV6, IPV6_JOIN_GROUP,
-	    &mreq, sizeof(mreq)) == -1)
-	{
-		close(fd);
-		return -1;
-	}
+	if (setsockopt(fd, IPPROTO_IPV6, IPV6_JOIN_GROUP, &mreq,
+		sizeof(mreq)) == -1)
+		goto err;
 
-	if (eloop_event_add(ifp->ctx->eloop, fd, ELE_READ,
-	    ipv6nd_handledata, ifp) == -1)
-	{
-		close(fd);
-		return -1;
-	}
-
-	state->nd_fd = fd;
 	return fd;
+
+err:
+	close(fd);
+	return -1;
 }
 #endif
 
@@ -325,9 +318,9 @@ ipv6nd_makersprobe(struct interface *ifp)
 		return -1;
 	rs = state->rs;
 	rs->nd_rs_type = ND_ROUTER_SOLICIT;
-	//rs->nd_rs_code = 0;
-	//rs->nd_rs_cksum = 0;
-	//rs->nd_rs_reserved = 0;
+	// rs->nd_rs_code = 0;
+	// rs->nd_rs_cksum = 0;
+	// rs->nd_rs_reserved = 0;
 
 	if (ifp->hwlen != 0) {
 		struct nd_opt_hdr *nd;
@@ -356,9 +349,12 @@ ipv6nd_sendrsprobe(void *arg)
 		uint8_t buf[CMSG_SPACE(sizeof(struct in6_pktinfo))];
 	} cmsgbuf = { .buf = { 0 } };
 	struct msghdr msg = {
-	    .msg_name = &dst, .msg_namelen = sizeof(dst),
-	    .msg_iov = &iov, .msg_iovlen = 1,
-	    .msg_control = cmsgbuf.buf, .msg_controllen = sizeof(cmsgbuf.buf),
+		.msg_name = &dst,
+		.msg_namelen = sizeof(dst),
+		.msg_iov = &iov,
+		.msg_iovlen = 1,
+		.msg_control = cmsgbuf.buf,
+		.msg_controllen = sizeof(cmsgbuf.buf),
 	};
 	struct cmsghdr *cm;
 	struct in6_pktinfo pi = { .ipi6_ifindex = ifp->index };
@@ -397,8 +393,16 @@ ipv6nd_sendrsprobe(void *arg)
 #endif
 #ifdef __sun
 	if (state->nd_fd == -1) {
-		if (ipv6nd_openif(ifp) == -1) {
+		state->nd_fd = ipv6nd_openif(ifp->index);
+		if (state->nd_fd == -1) {
 			logerr(__func__);
+			return;
+		}
+		if (eloop_event_add(ifp->ctx->eloop, state->nd_fd, ELE_READ,
+			ipv6nd_handledata, ifp) == -1) {
+			logerr(__func__);
+			close(state->nd_fd);
+			state->nd_fd = -1;
 			return;
 		}
 	}
@@ -411,7 +415,7 @@ ipv6nd_sendrsprobe(void *arg)
 			return;
 		}
 		if (eloop_event_add(ctx->eloop, ctx->nd_fd, ELE_READ,
-		    ipv6nd_handledata, ctx) == -1)
+			ipv6nd_handledata, ctx) == -1)
 			logerr("%s: eloop_event_add", __func__);
 	}
 	s = ifp->ctx->nd_fd;
@@ -434,167 +438,6 @@ sent:
 		logwarnx("%s: no IPv6 Routers available", ifp->name);
 }
 
-#ifdef ND6_ADVERTISE
-static void
-ipv6nd_sendadvertisement(void *arg)
-{
-	struct ipv6_addr *ia = arg;
-	struct interface *ifp = ia->iface;
-	struct dhcpcd_ctx *ctx = ifp->ctx;
-	struct sockaddr_in6 dst = {
-	    .sin6_family = AF_INET6,
-	    .sin6_addr = IN6ADDR_LINKLOCAL_ALLNODES_INIT,
-	    .sin6_scope_id = ifp->index,
-	};
-	struct iovec iov = { .iov_base = ia->na, .iov_len = ia->na_len };
-	union {
-		struct cmsghdr hdr;
-		uint8_t buf[CMSG_SPACE(sizeof(struct in6_pktinfo))];
-	} cmsgbuf = { .buf = { 0 } };
-	struct msghdr msg = {
-	    .msg_name = &dst, .msg_namelen = sizeof(dst),
-	    .msg_iov = &iov, .msg_iovlen = 1,
-	    .msg_control = cmsgbuf.buf, .msg_controllen = sizeof(cmsgbuf.buf),
-	};
-	struct cmsghdr *cm;
-	struct in6_pktinfo pi = { .ipi6_ifindex = ifp->index };
-	const struct rs_state *state = RS_CSTATE(ifp);
-	int s;
-
-	if (state == NULL || !if_is_link_up(ifp))
-		goto freeit;
-
-#ifdef SIN6_LEN
-	dst.sin6_len = sizeof(dst);
-#endif
-
-	/* Set the outbound interface. */
-	cm = CMSG_FIRSTHDR(&msg);
-	assert(cm != NULL);
-	cm->cmsg_level = IPPROTO_IPV6;
-	cm->cmsg_type = IPV6_PKTINFO;
-	cm->cmsg_len = CMSG_LEN(sizeof(pi));
-	memcpy(CMSG_DATA(cm), &pi, sizeof(pi));
-	logdebugx("%s: sending NA for %s", ifp->name, ia->saddr);
-
-#ifdef PRIVSEP
-	if (IN_PRIVSEP(ifp->ctx)) {
-		if (ps_inet_sendnd(ifp, &msg) == -1)
-			logerr(__func__);
-		goto sent;
-	}
-#endif
-#ifdef __sun
-	s = state->nd_fd;
-#else
-	s = ctx->nd_fd;
-#endif
-	if (sendmsg(s, &msg, 0) == -1)
-		logerr(__func__);
-
-#ifdef PRIVSEP
-sent:
-#endif
-	if (++ia->na_count < MAX_NEIGHBOR_ADVERTISEMENT) {
-		eloop_timeout_add_sec(ctx->eloop,
-		    state->retrans / 1000, ipv6nd_sendadvertisement, ia);
-		return;
-	}
-
-freeit:
-	free(ia->na);
-	ia->na = NULL;
-	ia->na_count = 0;
-}
-
-void
-ipv6nd_advertise(struct ipv6_addr *ia)
-{
-	struct dhcpcd_ctx *ctx;
-	struct interface *ifp;
-	struct ipv6_state *state;
-	struct ipv6_addr *iap, *iaf;
-	struct nd_neighbor_advert *na;
-
-	if (IN6_IS_ADDR_MULTICAST(&ia->addr))
-		return;
-
-#ifdef __sun
-	if (!(ia->flags & IPV6_AF_AUTOCONF) && ia->flags & IPV6_AF_RAPFX)
-		return;
-#endif
-
-	ctx = ia->iface->ctx;
-	/* Find the most preferred address to advertise. */
-	iaf = NULL;
-	TAILQ_FOREACH(ifp, ctx->ifaces, next) {
-		state = IPV6_STATE(ifp);
-		if (state == NULL || !if_is_link_up(ifp))
-			continue;
-
-		TAILQ_FOREACH(iap, &state->addrs, next) {
-			if (!IN6_ARE_ADDR_EQUAL(&iap->addr, &ia->addr))
-				continue;
-
-			/* Cancel any current advertisement. */
-			eloop_timeout_delete(ctx->eloop,
-			    ipv6nd_sendadvertisement, iap);
-
-			/* Don't advertise what we can't use. */
-			if (iap->prefix_vltime == 0 ||
-			    iap->addr_flags & IN6_IFF_NOTUSEABLE)
-				continue;
-
-			if (iaf == NULL ||
-			    iaf->iface->metric > iap->iface->metric)
-				iaf = iap;
-		}
-	}
-	if (iaf == NULL)
-		return;
-
-	/* Make the packet. */
-	ifp = iaf->iface;
-	iaf->na_len = sizeof(*na);
-	if (ifp->hwlen != 0)
-		iaf->na_len += (size_t)ROUNDUP8(ifp->hwlen + 2);
-	na = calloc(1, iaf->na_len);
-	if (na == NULL) {
-		logerr(__func__);
-		return;
-	}
-
-	na->nd_na_type = ND_NEIGHBOR_ADVERT;
-	na->nd_na_flags_reserved = ND_NA_FLAG_OVERRIDE;
-#if defined(PRIVSEP) && (defined(__linux__) || defined(HAVE_PLEDGE))
-	if (IN_PRIVSEP(ctx)) {
-		if (ps_root_ip6forwarding(ctx, ifp->name) != 0)
-			na->nd_na_flags_reserved |= ND_NA_FLAG_ROUTER;
-	} else
-#endif
-	if (ip6_forwarding(ifp->name) != 0)
-		na->nd_na_flags_reserved |= ND_NA_FLAG_ROUTER;
-	na->nd_na_target = ia->addr;
-
-	if (ifp->hwlen != 0) {
-		struct nd_opt_hdr *opt;
-
-		opt = (struct nd_opt_hdr *)(na + 1);
-		opt->nd_opt_type = ND_OPT_TARGET_LINKADDR;
-		opt->nd_opt_len = (uint8_t)((ROUNDUP8(ifp->hwlen + 2)) >> 3);
-		memcpy(opt + 1, ifp->hwaddr, ifp->hwlen);
-	}
-
-	iaf->na_count = 0;
-	free(iaf->na);
-	iaf->na = na;
-	eloop_timeout_delete(ctx->eloop, ipv6nd_sendadvertisement, iaf);
-	ipv6nd_sendadvertisement(iaf);
-}
-#elif !defined(SMALL)
-#warning kernel does not support userland sending ND6 advertisements
-#endif /* ND6_ADVERTISE */
-
 static void
 ipv6nd_expire(void *arg)
 {
@@ -611,17 +454,31 @@ ipv6nd_expire(void *arg)
 	ipv6nd_expirera(ifp);
 }
 
+static void
+ipv6nd_cancelexpire(struct interface *ifp)
+{
+	eloop_q_timeout_delete(ifp->ctx->eloop, ELOOP_IPV6RA_EXPIRE,
+	    ipv6nd_expire, ifp);
+}
+
 void
 ipv6nd_startexpire(struct interface *ifp)
 {
 	struct ra *rap;
+	bool found = false;
 
 	if (ifp->ctx->ra_routers == NULL)
 		return;
 
 	TAILQ_FOREACH(rap, ifp->ctx->ra_routers, next) {
-		if (rap->iface == ifp)
+		if (rap->iface == ifp) {
 			rap->willexpire = true;
+			found = true;
+		}
+	}
+	if (!found) {
+		ipv6nd_cancelexpire(ifp);
+		return;
 	}
 	eloop_q_timeout_add_sec(ifp->ctx->eloop, ELOOP_IPV6RA_EXPIRE,
 	    RTR_CARRIER_EXPIRE, ipv6nd_expire, ifp);
@@ -630,7 +487,6 @@ ipv6nd_startexpire(struct interface *ifp)
 int
 ipv6nd_rtpref(uint8_t flags)
 {
-
 	switch (flags & ND_RA_FLAG_RTPREF_MASK) {
 	case ND_RA_FLAG_RTPREF_HIGH:
 		return RTPREF_HIGH;
@@ -663,9 +519,10 @@ ipv6nd_sortrouters(struct dhcpcd_ctx *ctx)
 				continue;
 			if (ra1->lifetime == 0 && ra2->lifetime != 0)
 				continue;
-			if (!ra1->isreachable && ra2->reachable)
+			if (!ra1->isreachable && ra2->isreachable)
 				continue;
-			if (ipv6nd_rtpref(ra1->flags) <= ipv6nd_rtpref(ra2->flags))
+			if (ipv6nd_rtpref(ra1->flags) <=
+			    ipv6nd_rtpref(ra2->flags))
 				continue;
 			/* All things being equal, prefer older routers. */
 			/* We don't need to check time, becase newer
@@ -688,7 +545,7 @@ ipv6nd_applyra(struct interface *ifp)
 	struct rs_state *state = RS_STATE(ifp);
 	struct ra defra = {
 		.iface = ifp,
-		.hoplimit = IPV6_DEFHLIM ,
+		.hoplimit = IPV6_DEFHLIM,
 		.reachable = REACHABLE_TIME,
 		.retrans = RETRANS_TIMER,
 	};
@@ -801,8 +658,7 @@ ipv6nd_findaddr(struct dhcpcd_ctx *ctx, const struct in6_addr *addr,
 }
 
 static struct ipv6_addr *
-ipv6nd_rapfindprefix(struct ra *rap,
-    const struct in6_addr *pfx, uint8_t pfxlen)
+ipv6nd_rapfindprefix(struct ra *rap, const struct in6_addr *pfx, uint8_t pfxlen)
 {
 	struct ipv6_addr *ia;
 
@@ -817,8 +673,8 @@ ipv6nd_rapfindprefix(struct ra *rap,
 }
 
 struct ipv6_addr *
-ipv6nd_iffindprefix(struct interface *ifp,
-    const struct in6_addr *pfx, uint8_t pfxlen)
+ipv6nd_iffindprefix(struct interface *ifp, const struct in6_addr *pfx,
+    uint8_t pfxlen)
 {
 	struct ra *rap;
 	struct ipv6_addr *ia;
@@ -837,12 +693,13 @@ ipv6nd_iffindprefix(struct interface *ifp,
 static void
 ipv6nd_removefreedrop_ra(struct ra *rap, int remove_ra, int drop_ra)
 {
+	struct dhcpcd_ctx *ctx = rap->iface->ctx;
 
-	eloop_timeout_delete(rap->iface->ctx->eloop, NULL, rap->iface);
-	eloop_timeout_delete(rap->iface->ctx->eloop, NULL, rap);
+	eloop_timeout_delete(ctx->eloop, NULL, rap->iface);
+	eloop_timeout_delete(ctx->eloop, NULL, rap);
 	if (remove_ra)
-		TAILQ_REMOVE(rap->iface->ctx->ra_routers, rap, next);
-	ipv6_freedrop_addrs(&rap->addrs, drop_ra, NULL);
+		TAILQ_REMOVE(ctx->ra_routers, rap, next);
+	ipv6_freedrop_addrs(&rap->addrs, drop_ra, 0, NULL);
 	routeinfohead_free(&rap->rinfos);
 	free(rap->data);
 	free(rap);
@@ -851,7 +708,6 @@ ipv6nd_removefreedrop_ra(struct ra *rap, int remove_ra, int drop_ra)
 static void
 ipv6nd_freedrop_ra(struct ra *rap, int drop)
 {
-
 	ipv6nd_removefreedrop_ra(rap, 1, drop);
 }
 
@@ -868,6 +724,7 @@ ipv6nd_free(struct interface *ifp)
 		return 0;
 
 	ctx = ifp->ctx;
+	ipv6nd_cancelexpire(ifp);
 #ifdef __sun
 	eloop_event_delete(ctx->eloop, state->nd_fd);
 	close(state->nd_fd);
@@ -912,16 +769,15 @@ ipv6nd_scriptrun(struct ra *rap)
 	/* If all addresses have completed DAD run the script */
 	TAILQ_FOREACH(ap, &rap->addrs, next) {
 		if ((ap->flags & (IPV6_AF_AUTOCONF | IPV6_AF_ADDED)) ==
-		    (IPV6_AF_AUTOCONF | IPV6_AF_ADDED))
-		{
+		    (IPV6_AF_AUTOCONF | IPV6_AF_ADDED)) {
 			hasaddress = 1;
 			if (!(ap->flags & IPV6_AF_DADCOMPLETED) &&
 			    ipv6_iffindaddr(ap->iface, &ap->addr,
-			    IN6_IFF_TENTATIVE))
+				IN6_IFF_TENTATIVE))
 				ap->flags |= IPV6_AF_DADCOMPLETED;
 			if ((ap->flags & IPV6_AF_DADCOMPLETED) == 0) {
 				logdebugx("%s: waiting for Router Advertisement"
-				    " DAD to complete",
+					  " DAD to complete",
 				    rap->iface->name);
 				return;
 			}
@@ -936,8 +792,9 @@ ipv6nd_scriptrun(struct ra *rap)
 	}
 
 	script_runreason(rap->iface, "ROUTERADVERT");
-	if (hasdns && (hasaddress ||
-	    !(rap->flags & (ND_RA_FLAG_MANAGED | ND_RA_FLAG_OTHER))))
+	if (hasdns &&
+	    (hasaddress ||
+		!(rap->flags & (ND_RA_FLAG_MANAGED | ND_RA_FLAG_OTHER))))
 		dhcpcd_daemonise(rap->iface->ctx);
 #if 0
 	else if (options & DHCPCD_DAEMONISE &&
@@ -998,26 +855,23 @@ ipv6nd_dadcallback(void *arg)
 		 * a different address is generated. */
 		/* XXX Cache DAD counter per prefix/id/ssid? */
 		if (ifp->options->options & DHCPCD_SLAACPRIVATE &&
-		    IA6_CANAUTOCONF(ia))
-		{
+		    IA6_CANAUTOCONF(ia)) {
 			unsigned int delay;
 
 			if (ia->dadcounter >= IDGEN_RETRIES) {
 				logerrx("%s: unable to obtain a"
-				    " stable private address",
+					" stable private address",
 				    ifp->name);
 				goto try_script;
 			}
-			loginfox("%s: deleting address %s",
-			    ifp->name, ia->saddr);
+			loginfox("%s: deleting address %s", ifp->name,
+			    ia->saddr);
 			if (if_address6(RTM_DELADDR, ia) == -1 &&
 			    errno != EADDRNOTAVAIL && errno != ENXIO)
 				logerr(__func__);
 			dadcounter = ia->dadcounter;
-			if (ipv6_makestableprivate(&ia->addr,
-			    &ia->prefix, ia->prefix_len,
-			    ifp, &dadcounter) == -1)
-			{
+			if (ipv6_makestableprivate(&ia->addr, &ia->prefix,
+				ia->prefix_len, ifp, &dadcounter) == -1) {
 				logerr("ipv6_makestableprivate");
 				return;
 			}
@@ -1026,9 +880,7 @@ ipv6nd_dadcallback(void *arg)
 			ia->flags |= IPV6_AF_NEW;
 			p = inet_ntop(AF_INET6, &ia->addr, buf, sizeof(buf));
 			if (p)
-				snprintf(ia->saddr,
-				    sizeof(ia->saddr),
-				    "%s/%d",
+				snprintf(ia->saddr, sizeof(ia->saddr), "%s/%d",
 				    p, ia->prefix_len);
 			else
 				ia->saddr[0] = '\0';
@@ -1049,8 +901,8 @@ try_script:
 			TAILQ_FOREACH(rapap, &rap->addrs, next) {
 				if (rapap->flags & IPV6_AF_AUTOCONF &&
 				    rapap->flags & IPV6_AF_ADDED &&
-				    (rapap->flags & IPV6_AF_DADCOMPLETED) == 0)
-				{
+				    (rapap->flags & IPV6_AF_DADCOMPLETED) ==
+					0) {
 					wascompleted = 0;
 					break;
 				}
@@ -1060,14 +912,11 @@ try_script:
 
 			if (wascompleted && found) {
 				logdebugx("%s: Router Advertisement DAD "
-				    "completed",
+					  "completed",
 				    rap->iface->name);
 				ipv6nd_scriptrun(rap);
 			}
 		}
-#ifdef ND6_ADVERTISE
-		ipv6nd_advertise(ia);
-#endif
 	}
 }
 
@@ -1079,9 +928,7 @@ ipv6nd_findmarkstale(struct ra *rap, struct ipv6_addr *ia, bool mark)
 	struct ipv6_addr *ia2;
 
 	TAILQ_FOREACH(rap2, ctx->ra_routers, next) {
-		if (rap2 == rap ||
-		    rap2->iface != rap->iface ||
-		    rap2->expired)
+		if (rap2 == rap || rap2->iface != rap->iface || rap2->expired)
 			continue;
 		TAILQ_FOREACH(ia2, &rap2->addrs, next) {
 			if (!IN6_ARE_ADDR_EQUAL(&ia->prefix, &ia2->prefix))
@@ -1105,38 +952,89 @@ enum DH6S {
 static int
 dhcp6_start(__unused struct interface *ifp, __unused enum DH6S init_state)
 {
-
 	errno = ENOTSUP;
 	return -1;
 }
 #endif
 
-static void
-ipv6nd_handlera(struct dhcpcd_ctx *ctx,
-    const struct sockaddr_in6 *from, const char *sfrom,
-    struct interface *ifp, struct icmp6_hdr *icp, size_t len, int hoplimit)
+struct nd_policy_ctx {
+	struct dhcpcd_ctx *ctx;
+	int loglevel;
+	const char *ifname;
+	const char *sfrom;
+	struct icmp6_hdr *icp;
+	size_t len;
+};
+
+static int
+nd_require(uint32_t option, void *arg)
 {
-	size_t i, olen;
+	struct nd_policy_ctx *nd_ctx = arg;
+	size_t len = nd_ctx->len, olen;
+	uint8_t *p;
+	struct nd_opt_hdr ndo;
+
+	struct dhcpcd_ctx *ctx = nd_ctx->ctx;
+	const char *soption;
+
+	len -= sizeof(struct nd_router_advert);
+	p = ((uint8_t *)nd_ctx->icp) + sizeof(struct nd_router_advert);
+	for (; len > 0; p += olen, len -= olen) {
+		if (len < sizeof(ndo))
+			break;
+		memcpy(&ndo, p, sizeof(ndo));
+		olen = (size_t)ndo.nd_opt_len * 8;
+		if (olen > len)
+			break;
+		if (ndo.nd_opt_type == option)
+			return 0;
+	}
+
+	soption = dhcp_option_string(ctx->nd_opts, ctx->nd_opts_len, option);
+	logmessage(nd_ctx->loglevel,
+	    "%s: reject RA (missing option %s) from %s", nd_ctx->ifname,
+	    soption, nd_ctx->sfrom);
+	return -1;
+}
+
+static void
+ipv6nd_handlera(struct dhcpcd_ctx *ctx, const struct sockaddr_in6 *from,
+    const char *sfrom, struct interface *ifp, struct icmp6_hdr *icp, size_t len,
+    int hoplimit)
+{
+	size_t olen, rlen;
 	struct nd_router_advert *nd_ra;
 	struct nd_opt_hdr ndo;
+	struct nd_policy_ctx policy = {
+		.ctx = ctx,
+		.icp = icp,
+		.len = len,
+		.sfrom = sfrom,
+	};
 	struct nd_opt_prefix_info pi;
 	struct nd_opt_mtu mtu;
 	struct nd_opt_rdnss rdnss;
 	struct nd_opt_ri ri;
 	struct routeinfo *rinfo;
+	struct if_options *ifo;
+	const struct dho_policy_group *pg;
 	uint8_t *p;
 	struct ra *rap;
 	struct in6_addr pi_prefix;
 	struct ipv6_addr *ia;
-	struct dhcp_opt *dho;
 	bool new_rap, new_data, has_address;
 	uint32_t old_lifetime;
-	int ifmtu;
-	int loglevel;
+	int err, ifmtu, loglevel;
 	unsigned int flags;
 #ifdef IPV6_MANAGETEMPADDR
 	bool new_ia;
 #endif
+
+#define FREE_RAP(rap)                                \
+	if (new_rap)                                 \
+		ipv6nd_removefreedrop_ra(rap, 0, 0); \
+	else                                         \
+		ipv6nd_free_ra(rap);
 
 	if (ifp == NULL || RS_STATE(ifp) == NULL) {
 #ifdef DEBUG_RS
@@ -1170,15 +1068,14 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 	/* We could receive a RA before we sent a RS*/
 	if (ipv6_linklocal(ifp) == NULL) {
 #ifdef DEBUG_RS
-		logdebugx("%s: received RA from %s (no link-local)",
-		    ifp->name, sfrom);
+		logdebugx("%s: received RA from %s (no link-local)", ifp->name,
+		    sfrom);
 #endif
 		return;
 	}
 
 	if (ipv6_iffindaddr(ifp, &from->sin6_addr, IN6_IFF_TENTATIVE)) {
-		logdebugx("%s: ignoring RA from ourself %s",
-		    ifp->name, sfrom);
+		logdebugx("%s: ignoring RA from ourself %s", ifp->name, sfrom);
 		return;
 	}
 
@@ -1203,11 +1100,60 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 
 	nd_ra = (struct nd_router_advert *)icp;
 
+	loglevel = rap == NULL || rap->willexpire || !rap->isreachable ?
+	    LOG_ERR :
+	    LOG_DEBUG;
+
+	policy.loglevel = loglevel;
+	policy.ifname = ifp->name;
+	ifo = ifp->options;
+	pg = &ifo->dhopg_nd;
+
+	/* Validate */
+	rlen = len;
+	len -= sizeof(struct nd_router_advert);
+	p = ((uint8_t *)icp) + sizeof(struct nd_router_advert);
+	for (; len > 0; p += olen, len -= olen) {
+		if (len < sizeof(ndo)) {
+			logmessage(loglevel, "%s: short RA option from %s",
+			    ifp->name, sfrom);
+			break;
+		}
+		memcpy(&ndo, p, sizeof(ndo));
+		olen = (size_t)ndo.nd_opt_len * 8;
+		if (olen == 0) {
+			/* RFC4681 4.6 says we MUST discard this ND packet. */
+			logmessage(loglevel, "%s: zero length RA option %s",
+			    ifp->name, sfrom);
+			return;
+		}
+		if (olen > len) {
+			logmessage(loglevel,
+			    "%s: RA option length exceeds message from %s",
+			    ifp->name, sfrom);
+			break;
+		}
+
+		if (dho_policy_has(&pg->dhop_reject, ndo.nd_opt_type)) {
+			const char *soption = dhcp_option_string(ctx->nd_opts,
+			    ctx->nd_opts_len, ndo.nd_opt_type);
+			logmessage(loglevel,
+			    "%s: reject RA (option %s) from %s", ifp->name,
+			    soption, sfrom);
+			return;
+		}
+	}
+	len = rlen;
+
+	err = dho_policy_check(&pg->dhop_require, nd_require, &policy);
+	if (err == -1)
+		return;
+
 	/* We don't want to spam the log with the fact we got an RA every
 	 * 30 seconds or so, so only spam the log if it's different. */
-	if (rap == NULL || (rap->data_len != len ||
-	     memcmp(rap->data, (unsigned char *)icp, rap->data_len) != 0))
-	{
+	if (rap == NULL ||
+	    (rap->data_len != len ||
+		memcmp(rap->data, (unsigned char *)icp, rap->data_len) != 0)) {
 		if (rap) {
 			free(rap->data);
 			rap->data_len = 0;
@@ -1248,10 +1194,10 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 	 * much needless log spam. */
 	if (rap->willexpire)
 		new_data = true;
-	loglevel = new_rap || rap->willexpire || !rap->isreachable ?
-	    LOG_INFO : LOG_DEBUG;
-	logmessage(loglevel, "%s: Router Advertisement from %s",
-	    ifp->name, rap->sfrom);
+	loglevel = new_rap || rap->willexpire || !rap->isreachable ? LOG_INFO :
+								     LOG_DEBUG;
+	logmessage(loglevel, "%s: Router Advertisement from %s", ifp->name,
+	    rap->sfrom);
 
 	clock_gettime(CLOCK_MONOTONIC, &rap->acquired);
 	rap->flags = nd_ra->nd_ra_flags_reserved;
@@ -1287,51 +1233,18 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 	len -= sizeof(struct nd_router_advert);
 	p = ((uint8_t *)icp) + sizeof(struct nd_router_advert);
 	for (; len > 0; p += olen, len -= olen) {
-		if (len < sizeof(ndo)) {
-			logerrx("%s: short option", ifp->name);
+		if (len < sizeof(ndo))
 			break;
-		}
 		memcpy(&ndo, p, sizeof(ndo));
 		olen = (size_t)ndo.nd_opt_len * 8;
-		if (olen == 0) {
-			logerrx("%s: zero length option", ifp->name);
+		if (olen > len)
 			break;
-		}
-		if (olen > len) {
-			logerrx("%s: option length exceeds message",
-			    ifp->name);
-			break;
-		}
 
-		if (has_option_mask(ifp->options->rejectmasknd,
-		    ndo.nd_opt_type))
-		{
-			for (i = 0, dho = ctx->nd_opts;
-			    i < ctx->nd_opts_len;
-			    i++, dho++)
-			{
-				if (dho->option == ndo.nd_opt_type)
-					break;
-			}
-			if (dho != NULL)
-				logwarnx("%s: reject RA (option %s) from %s",
-				    ifp->name, dho->var, rap->sfrom);
-			else
-				logwarnx("%s: reject RA (option %d) from %s",
-				    ifp->name, ndo.nd_opt_type, rap->sfrom);
-			if (new_rap)
-				ipv6nd_removefreedrop_ra(rap, 0, 0);
-			else
-				ipv6nd_free_ra(rap);
-			return;
-		}
-
-		if (has_option_mask(ifp->options->nomasknd, ndo.nd_opt_type))
+		if (!dho_policy_allowed(pg, ndo.nd_opt_type))
 			continue;
 
 		switch (ndo.nd_opt_type) {
-		case ND_OPT_PREFIX_INFORMATION:
-		{
+		case ND_OPT_PREFIX_INFORMATION: {
 			uint32_t vltime, pltime;
 
 			loglevel = new_data ? LOG_ERR : LOG_DEBUG;
@@ -1351,8 +1264,7 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 			memcpy(&pi_prefix, &pi.nd_opt_pi_prefix,
 			    sizeof(pi_prefix));
 			if (IN6_IS_ADDR_MULTICAST(&pi_prefix) ||
-			    IN6_IS_ADDR_LINKLOCAL(&pi_prefix))
-			{
+			    IN6_IS_ADDR_LINKLOCAL(&pi_prefix)) {
 				logmessage(loglevel, "%s: invalid prefix in RA",
 				    ifp->name);
 				continue;
@@ -1373,16 +1285,16 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 				flags |= IPV6_AF_ONLINK;
 			if (pi.nd_opt_pi_flags_reserved & ND_OPT_PI_FLAG_AUTO &&
 			    rap->iface->options->options &
-			    DHCPCD_IPV6RA_AUTOCONF)
+				DHCPCD_IPV6RA_AUTOCONF)
 				flags |= IPV6_AF_AUTOCONF;
 			if (pi.nd_opt_pi_flags_reserved & ND_OPT_PI_FLAG_ROUTER)
 				flags |= IPV6_AF_ROUTER;
 
-			ia = ipv6nd_rapfindprefix(rap,
-			    &pi_prefix, pi.nd_opt_pi_prefix_len);
+			ia = ipv6nd_rapfindprefix(rap, &pi_prefix,
+			    pi.nd_opt_pi_prefix_len);
 			if (ia == NULL) {
-				ia = ipv6_newaddr(rap->iface,
-				    &pi_prefix, pi.nd_opt_pi_prefix_len, flags);
+				ia = ipv6_newaddr(rap->iface, &pi_prefix,
+				    pi.nd_opt_pi_prefix_len, flags);
 				if (ia == NULL)
 					break;
 
@@ -1404,7 +1316,7 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 				 * create a new one */
 				if (flags & IPV6_AF_AUTOCONF &&
 				    ipv6_iffindaddr(ifp, &ia->addr,
-				    IN6_IFF_NOTUSEABLE) &&
+					IN6_IFF_NOTUSEABLE) &&
 				    ipv6_settemptime(ia, 0))
 					new_ia = false;
 				else
@@ -1429,9 +1341,9 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 				if (ia->prefix_vltime) {
 					uint32_t elapsed;
 
-					elapsed = (uint32_t)eloop_timespec_diff(
-						&rap->acquired, &ia->acquired,
-						NULL);
+					elapsed = (uint32_t)
+					    eloop_timespec_diff(&rap->acquired,
+						&ia->acquired, NULL);
 					rmtime = ia->prefix_vltime - elapsed;
 					if (rmtime > ia->prefix_vltime)
 						rmtime = 0;
@@ -1453,8 +1365,8 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 				else
 					ia->prefix_pltime = ia->prefix_vltime;
 
+				ia->flags &= ~RA_STALE_FLAGS;
 				ia->flags |= flags;
-				ia->flags &= ~IPV6_AF_STALE;
 				ia->acquired = rap->acquired;
 
 #ifdef IPV6_MANAGETEMPADDR
@@ -1470,15 +1382,14 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 			/* RFC4941 Section 3.3.3 */
 			if (ia->flags & IPV6_AF_AUTOCONF &&
 			    ia->iface->options->options & DHCPCD_SLAACTEMP &&
-			    IA6_CANAUTOCONF(ia))
-			{
+			    IA6_CANAUTOCONF(ia)) {
 				if (!new_ia) {
 					if (ipv6_settemptime(ia, 1) == NULL)
 						new_ia = true;
 				}
 				if (new_ia && ia->prefix_pltime) {
 					if (ipv6_createtempaddr(ia,
-					    &ia->acquired) == NULL)
+						&ia->acquired) == NULL)
 						logerr("ipv6_createtempaddr");
 				}
 			}
@@ -1488,7 +1399,8 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 
 		case ND_OPT_MTU:
 			if (len < sizeof(mtu)) {
-				logmessage(loglevel, "%s: short MTU option", ifp->name);
+				logmessage(loglevel, "%s: short MTU option",
+				    ifp->name);
 				break;
 			}
 			memcpy(&mtu, p, sizeof(mtu));
@@ -1502,7 +1414,8 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 			if (ifmtu == -1)
 				logerr("if_getmtu");
 			else if (mtu.nd_opt_mtu_mtu > (uint32_t)ifmtu) {
-				logmessage(loglevel, "%s: advertised MTU %d"
+				logmessage(loglevel,
+				    "%s: advertised MTU %d"
 				    " is greater than link MTU %d",
 				    ifp->name, mtu.nd_opt_mtu_mtu, ifmtu);
 				rap->mtu = (uint32_t)ifmtu;
@@ -1511,7 +1424,8 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 			break;
 		case ND_OPT_RDNSS:
 			if (len < sizeof(rdnss)) {
-				logmessage(loglevel, "%s: short RDNSS option", ifp->name);
+				logmessage(loglevel, "%s: short RDNSS option",
+				    ifp->name);
 				break;
 			}
 			memcpy(&rdnss, p, sizeof(rdnss));
@@ -1521,34 +1435,43 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 			break;
 		case ND_OPT_RI:
 			if (ndo.nd_opt_len > 3) {
-				logmessage(loglevel, "%s: invalid route info option",
-				    ifp->name);
+				logmessage(loglevel,
+				    "%s: invalid route info option", ifp->name);
 				break;
 			}
 			memset(&ri, 0, sizeof(ri));
-			memcpy(&ri, p, olen); /* may be smaller than sizeof(ri), pad with zero */
-			if(ri.nd_opt_ri_prefixlen > 128) {
-				logmessage(loglevel, "%s: invalid route info prefix length",
+			memcpy(&ri, p, olen); /* may be smaller than sizeof(ri),
+						 pad with zero */
+			if (ri.nd_opt_ri_prefixlen > 128) {
+				logmessage(loglevel,
+				    "%s: invalid route info prefix length",
 				    ifp->name);
 				break;
 			}
 
 			/* rfc4191 3.1 - RI for ::/0 applies to default route */
-			if(ri.nd_opt_ri_prefixlen == 0) {
+			if (ri.nd_opt_ri_prefixlen == 0) {
 				rap->lifetime = ntohl(ri.nd_opt_ri_lifetime);
 
-				/* Update preference leaving other flags intact */
-				rap->flags = ((rap->flags & (~ (unsigned int)ND_RA_FLAG_RTPREF_MASK))
-					| ri.nd_opt_ri_flags_reserved) & 0xff;
+				/* Update preference leaving other flags intact
+				 */
+				rap->flags =
+				    ((rap->flags &
+					 (~(unsigned int)
+						 ND_RA_FLAG_RTPREF_MASK)) |
+					ri.nd_opt_ri_flags_reserved) &
+				    0xff;
 
 				break;
 			}
 
-			/* Update existing route info instead of rebuilding all routes so that
-			previously announced but now absent routes can stay alive.  To kill a
-			route early, an RI with lifetime=0 needs to be received (rfc4191 3.1)*/
-			rinfo = routeinfo_findalloc(rap, &ri.nd_opt_ri_prefix, ri.nd_opt_ri_prefixlen);
-			if(rinfo == NULL) {
+			/* Update existing route info instead of rebuilding all
+			routes so that previously announced but now absent
+			routes can stay alive.  To kill a route early, an RI
+			with lifetime=0 needs to be received (rfc4191 3.1)*/
+			rinfo = routeinfo_findalloc(rap, &ri.nd_opt_ri_prefix,
+			    ri.nd_opt_ri_prefixlen);
+			if (rinfo == NULL) {
 				logerr(__func__);
 				break;
 			}
@@ -1561,23 +1484,6 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 			break;
 		default:
 			continue;
-		}
-	}
-
-	for (i = 0, dho = ctx->nd_opts;
-	    i < ctx->nd_opts_len;
-	    i++, dho++)
-	{
-		if (has_option_mask(ifp->options->requiremasknd,
-		    dho->option))
-		{
-			logwarnx("%s: reject RA (no option %s) from %s",
-			    ifp->name, dho->var, rap->sfrom);
-			if (new_rap)
-				ipv6nd_removefreedrop_ra(rap, 0, 0);
-			else
-				ipv6nd_free_ra(rap);
-			return;
 		}
 	}
 
@@ -1598,7 +1504,8 @@ ipv6nd_handlera(struct dhcpcd_ctx *ctx,
 		logwarnx("%s: %s: no longer a default router (lifetime = 0)",
 		    ifp->name, rap->sfrom);
 
-	if (new_data && !has_address && rap->lifetime && !ipv6_anyglobal(ifp))
+	if (new_data && !has_address && rap->lifetime &&
+	    ifp->options->options & DHCPCD_GATEWAY && !ipv6_anyglobal(ifp))
 		logwarnx("%s: no global addresses for default route",
 		    ifp->name);
 
@@ -1633,9 +1540,9 @@ handle_flag:
 		goto nodhcp6;
 /* Only log a DHCPv6 start error if compiled in or debugging is enabled. */
 #ifdef DHCP6
-#define LOG_DHCP6	logerr
+#define LOG_DHCP6 logerr
 #else
-#define LOG_DHCP6	logdebug
+#define LOG_DHCP6 logdebug
 #endif
 	if (rap->flags & ND_RA_FLAG_MANAGED) {
 		if (new_data && dhcp6_start(ifp, DH6S_REQUEST) == -1)
@@ -1648,7 +1555,7 @@ handle_flag:
 		if (new_data)
 			logdebugx("%s: No DHCPv6 instruction in RA", ifp->name);
 #endif
-nodhcp6:
+	nodhcp6:
 		if (ifp->ctx->options & DHCPCD_TEST) {
 			eloop_exit(ifp->ctx->eloop, EXIT_SUCCESS);
 			return;
@@ -1657,6 +1564,7 @@ nodhcp6:
 
 	/* Expire should be called last as the rap object could be destroyed */
 	ipv6nd_expirera(ifp);
+#undef FREE_RAP
 }
 
 bool
@@ -1666,9 +1574,8 @@ ipv6nd_hasralifetime(const struct interface *ifp, bool lifetime)
 
 	if (ifp->ctx->ra_routers) {
 		TAILQ_FOREACH(rap, ifp->ctx->ra_routers, next)
-			if (rap->iface == ifp &&
-			    !rap->expired &&
-			    (!lifetime ||rap->lifetime))
+			if (rap->iface == ifp && !rap->expired &&
+			    (!lifetime || rap->lifetime))
 				return true;
 	}
 	return false;
@@ -1681,10 +1588,10 @@ ipv6nd_hasradhcp(const struct interface *ifp, bool managed)
 
 	if (ifp->ctx->ra_routers) {
 		TAILQ_FOREACH(rap, ifp->ctx->ra_routers, next) {
-			if (rap->iface == ifp &&
-			    !rap->expired && !rap->willexpire &&
+			if (rap->iface == ifp && !rap->expired &&
+			    !rap->willexpire &&
 			    ((managed && rap->flags & ND_RA_FLAG_MANAGED) ||
-			    (!managed && rap->flags & ND_RA_FLAG_OTHER)))
+				(!managed && rap->flags & ND_RA_FLAG_OTHER)))
 				return true;
 		}
 	}
@@ -1692,9 +1599,8 @@ ipv6nd_hasradhcp(const struct interface *ifp, bool managed)
 }
 
 static const uint8_t *
-ipv6nd_getoption(struct dhcpcd_ctx *ctx,
-    size_t *os, unsigned int *code, size_t *len,
-    const uint8_t *od, size_t ol, struct dhcp_opt **oopt)
+ipv6nd_getoption(struct dhcpcd_ctx *ctx, size_t *os, unsigned int *code,
+    size_t *len, const uint8_t *od, size_t ol, struct dhcp_opt **oopt)
 {
 	struct nd_opt_hdr ndo;
 	size_t i;
@@ -1716,9 +1622,7 @@ ipv6nd_getoption(struct dhcpcd_ctx *ctx,
 		*code = ndo.nd_opt_type;
 	}
 
-	for (i = 0, opt = ctx->nd_opts;
-	    i < ctx->nd_opts_len; i++, opt++)
-	{
+	for (i = 0, opt = ctx->nd_opts; i < ctx->nd_opts_len; i++, opt++) {
 		if (opt->option == *code) {
 			*oopt = opt;
 			break;
@@ -1742,43 +1646,47 @@ ipv6nd_env(FILE *fp, const struct interface *ifp)
 	struct ipv6_addr *ia;
 	struct timespec now;
 	int pref;
+	const struct dho_policy_group *pg;
 
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	i = n = 0;
 	TAILQ_FOREACH(rap, ifp->ctx->ra_routers, next) {
 		if (rap->iface != ifp || rap->expired)
 			continue;
+		pg = &rap->iface->options->dhopg_nd;
 		i++;
 		snprintf(ndprefix, sizeof(ndprefix), "nd%zu", i);
 		if (efprintf(fp, "%s_from=%s", ndprefix, rap->sfrom) == -1)
 			return -1;
 		if (efprintf(fp, "%s_acquired=%lld", ndprefix,
-		    (long long)rap->acquired.tv_sec) == -1)
+			(long long)rap->acquired.tv_sec) == -1)
 			return -1;
 		if (efprintf(fp, "%s_now=%lld", ndprefix,
-		    (long long)now.tv_sec) == -1)
+			(long long)now.tv_sec) == -1)
 			return -1;
-		if (efprintf(fp, "%s_hoplimit=%u", ndprefix, rap->hoplimit) == -1)
+		if (efprintf(fp, "%s_hoplimit=%u", ndprefix, rap->hoplimit) ==
+		    -1)
 			return -1;
 		pref = ipv6nd_rtpref(rap->flags);
 		if (efprintf(fp, "%s_flags=%s%s%s%s%s", ndprefix,
-		    rap->flags & ND_RA_FLAG_MANAGED    ? "M" : "",
-		    rap->flags & ND_RA_FLAG_OTHER      ? "O" : "",
-		    rap->flags & ND_RA_FLAG_HOME_AGENT ? "H" : "",
-		    pref == RTPREF_HIGH ? "h" : pref == RTPREF_LOW ? "l" : "",
-		    rap->flags & ND_RA_FLAG_PROXY      ? "P" : "") == -1)
+			rap->flags & ND_RA_FLAG_MANAGED ? "M" : "",
+			rap->flags & ND_RA_FLAG_OTHER ? "O" : "",
+			rap->flags & ND_RA_FLAG_HOME_AGENT ? "H" : "",
+			pref == RTPREF_HIGH    ? "h" :
+			    pref == RTPREF_LOW ? "l" :
+						 "",
+			rap->flags & ND_RA_FLAG_PROXY ? "P" : "") == -1)
 			return -1;
-		if (efprintf(fp, "%s_lifetime=%u", ndprefix, rap->lifetime) == -1)
+		if (efprintf(fp, "%s_lifetime=%u", ndprefix, rap->lifetime) ==
+		    -1)
 			return -1;
 
 		/* Zero our indexes */
 		for (j = 0, opt = rap->iface->ctx->nd_opts;
-		    j < rap->iface->ctx->nd_opts_len;
-		    j++, opt++)
+		    j < rap->iface->ctx->nd_opts_len; j++, opt++)
 			dhcp_zero_index(opt);
 		for (j = 0, opt = rap->iface->options->nd_override;
-		    j < rap->iface->options->nd_override_len;
-		    j++, opt++)
+		    j < rap->iface->options->nd_override_len; j++, opt++)
 			dhcp_zero_index(opt);
 
 		/* Unlike DHCP, ND6 options *may* occur more than once.
@@ -1786,17 +1694,14 @@ ipv6nd_env(FILE *fp, const struct interface *ifp)
 		 * unlike DHCP. */
 		len = rap->data_len - sizeof(struct nd_router_advert);
 		for (p = rap->data + sizeof(struct nd_router_advert);
-		    len >= sizeof(ndo);
-		    p += olen, len -= olen)
-		{
+		    len >= sizeof(ndo); p += olen, len -= olen) {
 			memcpy(&ndo, p, sizeof(ndo));
 			olen = (size_t)(ndo.nd_opt_len * 8);
 			if (olen > len) {
-				errno =	EINVAL;
+				errno = EINVAL;
 				break;
 			}
-			if (has_option_mask(rap->iface->options->nomasknd,
-			    ndo.nd_opt_type))
+			if (!dho_policy_allowed(pg, ndo.nd_opt_type))
 				continue;
 			for (j = 0, opt = rap->iface->options->nd_override;
 			    j < rap->iface->options->nd_override_len;
@@ -1814,9 +1719,8 @@ ipv6nd_env(FILE *fp, const struct interface *ifp)
 			}
 			if (opt == NULL)
 				continue;
-			dhcp_envoption(rap->iface->ctx, fp,
-			    ndprefix, rap->iface->name,
-			    opt, ipv6nd_getoption,
+			dhcp_envoption(rap->iface->ctx, fp, ndprefix,
+			    rap->iface->name, opt, ipv6nd_getoption,
 			    p + sizeof(ndo), olen - sizeof(ndo));
 		}
 
@@ -1831,8 +1735,8 @@ ipv6nd_env(FILE *fp, const struct interface *ifp)
 			    !(ia->flags & IPV6_AF_ADDED) ||
 			    ia->prefix_vltime == 0)
 				continue;
-			if (efprintf(fp, "%s_addr%zu=%s",
-			    ndprefix, ++j, ia->saddr) == -1)
+			if (efprintf(fp, "%s_addr%zu=%s", ndprefix, ++j,
+				ia->saddr) == -1)
 				return -1;
 		}
 	}
@@ -1860,9 +1764,9 @@ void
 ipv6nd_expirera(void *arg)
 {
 	struct interface *ifp;
+	const struct dho_policy_group *pg;
 	struct ra *rap, *ran;
 	struct timespec now;
-	uint32_t elapsed;
 	bool expired, valid;
 	struct ipv6_addr *ia;
 	struct routeinfo *rinfo, *rinfob;
@@ -1874,22 +1778,24 @@ ipv6nd_expirera(void *arg)
 #endif
 	struct nd_opt_dnssl dnssl;
 	struct nd_opt_rdnss rdnss;
-	unsigned int next = 0, ltime;
+	uint32_t next = 0, ltime, elapsed;
 	size_t nexpired = 0;
 
 	ifp = arg;
-	clock_gettime(CLOCK_MONOTONIC, &now);
+	timespecclear(&now);
 	expired = false;
 
 	TAILQ_FOREACH_SAFE(rap, ifp->ctx->ra_routers, next, ran) {
 		if (rap->iface != ifp || rap->expired)
 			continue;
 		valid = false;
-		/* lifetime may be set to infinite by rfc4191 route information */
-		if (rap->lifetime && rap->lifetime != ND6_INFINITE_LIFETIME) {
-			elapsed = (uint32_t)eloop_timespec_diff(&now,
-			    &rap->acquired, NULL);
-			if (elapsed >= rap->lifetime || rap->doexpire) {
+		pg = &rap->iface->options->dhopg_nd;
+		/* lifetime may be set to infinite by rfc4191 route information
+		 */
+		if (rap->lifetime) {
+			ltime = lifetime_left(rap->lifetime, &rap->acquired,
+			    &now);
+			if (ltime == 0 || rap->doexpire) {
 				if (!rap->expired) {
 					logwarnx("%s: %s: router expired",
 					    ifp->name, rap->sfrom);
@@ -1898,7 +1804,6 @@ ipv6nd_expirera(void *arg)
 				}
 			} else {
 				valid = true;
-				ltime = rap->lifetime - elapsed;
 				if (next == 0 || ltime < next)
 					next = ltime;
 			}
@@ -1910,33 +1815,28 @@ ipv6nd_expirera(void *arg)
 		TAILQ_FOREACH(ia, &rap->addrs, next) {
 			if (ia->prefix_vltime == 0)
 				continue;
-			if (ia->prefix_vltime == ND6_INFINITE_LIFETIME &&
-			    !rap->doexpire)
-			{
-				valid = true;
-				continue;
-			}
-			elapsed = (uint32_t)eloop_timespec_diff(&now,
-			    &ia->acquired, NULL);
-			if (elapsed >= ia->prefix_vltime || rap->doexpire) {
+			ltime = lifetime_left(ia->prefix_vltime, &ia->acquired,
+			    &now);
+			if (ltime == 0 || rap->doexpire) {
 				if (ia->flags & IPV6_AF_ADDED) {
 					logwarnx("%s: expired %s %s",
 					    ia->iface->name,
 					    ia->flags & IPV6_AF_AUTOCONF ?
-					    "address" : "prefix",
+						"address" :
+						"prefix",
 					    ia->saddr);
-					if (if_address6(RTM_DELADDR, ia)== -1 &&
+					if (if_address6(RTM_DELADDR, ia) ==
+						-1 &&
 					    errno != EADDRNOTAVAIL &&
 					    errno != ENXIO)
 						logerr(__func__);
 				}
 				ia->prefix_vltime = ia->prefix_pltime = 0;
-				ia->flags &=
-				    ~(IPV6_AF_ADDED | IPV6_AF_DADCOMPLETED);
+				ia->flags &= ~(
+				    IPV6_AF_ADDED | IPV6_AF_DADCOMPLETED);
 				expired = true;
 			} else {
 				valid = true;
-				ltime = ia->prefix_vltime - elapsed;
 				if (next == 0 || ltime < next)
 					next = ltime;
 			}
@@ -1944,39 +1844,44 @@ ipv6nd_expirera(void *arg)
 
 		/* Expire route information */
 		TAILQ_FOREACH_SAFE(rinfo, &rap->rinfos, next, rinfob) {
-			if (rinfo->lifetime == ND6_INFINITE_LIFETIME &&
-			    !rap->doexpire)
-				continue;
-			elapsed = (uint32_t)eloop_timespec_diff(&now,
-			    &rinfo->acquired, NULL);
-			if (elapsed >= rinfo->lifetime || rap->doexpire) {
+			ltime = lifetime_left(rinfo->lifetime, &rinfo->acquired,
+			    &now);
+			if (ltime == 0 || rap->doexpire) {
 				logwarnx("%s: expired route %s",
 				    rap->iface->name, rinfo->sprefix);
 				TAILQ_REMOVE(&rap->rinfos, rinfo, next);
+				free(rinfo);
+				expired = true;
+				continue;
 			}
+
+			/* A non expired route information option keeps the RA
+			 * valid. */
+			valid = true;
+			if (ltime != ND6_INFINITE_LIFETIME &&
+			    (next == 0 || ltime < next))
+				next = ltime;
 		}
 
 		/* Work out expiry for ND options */
-		elapsed = (uint32_t)eloop_timespec_diff(&now,
-		    &rap->acquired, NULL);
+		elapsed = (uint32_t)eloop_timespec_diff(&now, &rap->acquired,
+		    NULL);
 		len = rap->data_len - sizeof(struct nd_router_advert);
 		for (p = rap->data + sizeof(struct nd_router_advert);
-		    len >= sizeof(ndo);
-		    p += olen, len -= olen)
-		{
+		    len >= sizeof(ndo); p += olen, len -= olen) {
 			memcpy(&ndo, p, sizeof(ndo));
 			olen = (size_t)(ndo.nd_opt_len * 8);
 			if (olen > len) {
-				errno =	EINVAL;
+				errno = EINVAL;
 				break;
 			}
 
-			if (has_option_mask(rap->iface->options->nomasknd,
-			    ndo.nd_opt_type))
+			if (!dho_policy_allowed(pg, ndo.nd_opt_type))
 				continue;
 
 			switch (ndo.nd_opt_type) {
-			/* Prefix info is already checked in the above loop. */
+				/* Prefix info is already checked in the above
+				 * loop. */
 #if 0
 			case ND_OPT_PREFIX_INFORMATION:
 				if (len < sizeof(pi))
@@ -2034,8 +1939,8 @@ ipv6nd_expirera(void *arg)
 	}
 
 	if (next != 0)
-		eloop_timeout_add_sec(ifp->ctx->eloop,
-		    next, ipv6nd_expirera, ifp);
+		eloop_timeout_add_sec(ifp->ctx->eloop, next, ipv6nd_expirera,
+		    ifp);
 	if (expired) {
 		logwarnx("%s: part of a Router Advertisement expired",
 		    ifp->name);
@@ -2052,6 +1957,7 @@ ipv6nd_drop(struct interface *ifp)
 	struct ra *rap, *ran;
 	bool expired = false;
 
+	ipv6nd_cancelexpire(ifp);
 	if (ifp->ctx->ra_routers == NULL)
 		return;
 
@@ -2094,21 +2000,22 @@ ipv6nd_recvmsg(struct dhcpcd_ctx *ctx, struct msghdr *msg)
 
 	/* Don't do anything if the user hasn't configured it. */
 	if (ifp->active != IF_ACTIVE_USER ||
+	    ifp->options->options & DHCPCD_STOPPING ||
 	    !(ifp->options->options & DHCPCD_IPV6))
 		return;
 
 	icp = (struct icmp6_hdr *)msg->msg_iov[0].iov_base;
 	if (icp->icmp6_code == 0) {
-		switch(icp->icmp6_type) {
-			case ND_ROUTER_ADVERT:
-				ipv6nd_handlera(ctx, from, sfrom,
-				    ifp, icp, (size_t)len, hoplimit);
-				return;
+		switch (icp->icmp6_type) {
+		case ND_ROUTER_ADVERT:
+			ipv6nd_handlera(ctx, from, sfrom, ifp, icp, (size_t)len,
+			    hoplimit);
+			return;
 		}
 	}
 
-	logerrx("invalid IPv6 type %d or code %d from %s",
-	    icp->icmp6_type, icp->icmp6_code, sfrom);
+	logerrx("invalid IPv6 type %d or code %d from %s", icp->icmp6_type,
+	    icp->icmp6_code, sfrom);
 }
 
 static void
@@ -2122,7 +2029,8 @@ ipv6nd_handledata(void *arg, unsigned short events)
 		uint8_t buf[64 * 1024]; /* Maximum ICMPv6 size */
 	} iovbuf;
 	struct iovec iov = {
-		.iov_base = iovbuf.buf, .iov_len = sizeof(iovbuf.buf),
+		.iov_base = iovbuf.buf,
+		.iov_len = sizeof(iovbuf.buf),
 	};
 	union {
 		struct cmsghdr hdr;
@@ -2130,9 +2038,12 @@ ipv6nd_handledata(void *arg, unsigned short events)
 		    CMSG_SPACE(sizeof(int))];
 	} cmsgbuf = { .buf = { 0 } };
 	struct msghdr msg = {
-	    .msg_name = &from, .msg_namelen = sizeof(from),
-	    .msg_iov = &iov, .msg_iovlen = 1,
-	    .msg_control = cmsgbuf.buf, .msg_controllen = sizeof(cmsgbuf.buf),
+		.msg_name = &from,
+		.msg_namelen = sizeof(from),
+		.msg_iov = &iov,
+		.msg_iovlen = 1,
+		.msg_control = cmsgbuf.buf,
+		.msg_controllen = sizeof(cmsgbuf.buf),
 	};
 	ssize_t len;
 
@@ -2163,7 +2074,7 @@ ipv6nd_handledata(void *arg, unsigned short events)
 }
 
 static void
-ipv6nd_startrs1(void *arg)
+ipv6nd_startrs2(void *arg)
 {
 	struct interface *ifp = arg;
 	struct rs_state *state;
@@ -2179,6 +2090,12 @@ ipv6nd_startrs1(void *arg)
 		}
 #ifdef __sun
 		state->nd_fd = -1;
+#ifdef PRIVSEP
+		if (IN_PRIVSEP(ifp->ctx) && ps_inet_opennd(ifp) == -1) {
+			logerr("%s: ps_inet_opennd", ifp->name);
+			return;
+		}
+#endif
 #endif
 	}
 
@@ -2195,25 +2112,46 @@ ipv6nd_startrs1(void *arg)
 	ipv6nd_sendrsprobe(ifp);
 }
 
-void
-ipv6nd_startrs(struct interface *ifp)
+static void
+ipv6nd_startrs1(void *arg)
 {
+	struct interface *ifp = arg;
 	unsigned int delay;
 
-	eloop_timeout_delete(ifp->ctx->eloop, NULL, ifp);
 	if (!(ifp->options->options & DHCPCD_INITIAL_DELAY)) {
-		ipv6nd_startrs1(ifp);
+		ipv6nd_startrs2(ifp);
 		return;
 	}
 
 	delay = arc4random_uniform(MAX_RTR_SOLICITATION_DELAY * MSEC_PER_SEC);
 	logdebugx("%s: delaying IPv6 router solicitation for %0.1f seconds",
 	    ifp->name, (float)delay / MSEC_PER_SEC);
-	eloop_timeout_add_msec(ifp->ctx->eloop, delay, ipv6nd_startrs1, ifp);
-	return;
+	eloop_timeout_add_msec(ifp->ctx->eloop, delay, ipv6nd_startrs2, ifp);
 }
 
-static struct routeinfo *routeinfo_findalloc(struct ra *rap, const struct in6_addr *prefix, uint8_t prefix_len)
+void
+ipv6nd_startrs(struct interface *ifp)
+{
+	if (ipv6_linklocal(ifp) == NULL) {
+		logdebugx("%s: "
+			  "delaying IPv6 Router Solicitation for LL address",
+		    ifp->name);
+		ipv6_addlinklocalcallback(ifp, ipv6nd_startrs1, ifp);
+	} else
+		ipv6nd_startrs1(ifp);
+}
+
+void
+ipv6nd_abort(struct interface *ifp)
+{
+	eloop_timeout_delete(ifp->ctx->eloop, ipv6nd_startrs1, ifp);
+	eloop_timeout_delete(ifp->ctx->eloop, ipv6nd_startrs2, ifp);
+	eloop_timeout_delete(ifp->ctx->eloop, ipv6nd_sendrsprobe, ifp);
+}
+
+static struct routeinfo *
+routeinfo_findalloc(struct ra *rap, const struct in6_addr *prefix,
+    uint8_t prefix_len)
 {
 	struct routeinfo *ri;
 	char buf[INET6_ADDRSTRLEN];
@@ -2233,17 +2171,16 @@ static struct routeinfo *routeinfo_findalloc(struct ra *rap, const struct in6_ad
 	ri->prefix_len = prefix_len;
 	p = inet_ntop(AF_INET6, prefix, buf, sizeof(buf));
 	if (p)
-		snprintf(ri->sprefix,
-			sizeof(ri->sprefix),
-			"%s/%d",
-			p, prefix_len);
+		snprintf(ri->sprefix, sizeof(ri->sprefix), "%s/%d", p,
+		    prefix_len);
 	else
 		ri->sprefix[0] = '\0';
 	TAILQ_INSERT_TAIL(&rap->rinfos, ri, next);
 	return ri;
 }
 
-static void routeinfohead_free(struct routeinfohead *head)
+static void
+routeinfohead_free(struct routeinfohead *head)
 {
 	struct routeinfo *ri;
 
