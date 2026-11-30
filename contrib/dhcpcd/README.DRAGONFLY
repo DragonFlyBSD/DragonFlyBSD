@@ -4,15 +4,15 @@ DHCPCD
 Original source can be downloaded from:
 https://github.com/NetworkConfiguration/dhcpcd/releases
 
-file   = dhcpcd-10.0.7.tar.xz
-date   = 2024 May 24
-size   = 272144
-SHA256 = d5b15d6ca3fc6ee6eb01e49f67007a14a406fc83155d1c9a90e1ea9e71c9e769
+file   = dhcpcd-10.5.3.tar.xz
+date   = 2026-11-30
+size   = 290720
+sha256 = d6ed68a8ab4abe8759c5ec35545d2b3e4abbb9bf3c184d2c7a88eb4cac887fe1
 
 The source is imported via a Makefile target rather than by hand.
 There is no README.DELETED for this import as it's all automated.
 
-Use "git diff vendor/DHCPCD contrib/dhcpcd" to see local modifications.
+No local modifications.
 
 The program and hook scripts are installed by 'sbin/dhcpcd', and the
 configuration file is installed by 'etc/Makefile'.
