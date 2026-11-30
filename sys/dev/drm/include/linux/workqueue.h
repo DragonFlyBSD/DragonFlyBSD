@@ -69,6 +69,7 @@ struct delayed_work {
 	struct lock		dw_lock;
 	struct workqueue_struct	*wq;
 	bool			pending;	/* an arm is logically outstanding */
+	bool			suppressed;	/* its queue was refused */
 	int			expires;	/* absolute deadline of that arm */
 };
 
@@ -97,6 +98,7 @@ do {									\
 	callout_init_lk(&(_work)->timer, &(_work)->dw_lock);		\
 	(_work)->wq = NULL;						\
 	(_work)->pending = false;					\
+	(_work)->suppressed = false;					\
 	(_work)->expires = 0;						\
 } while (0)
 
