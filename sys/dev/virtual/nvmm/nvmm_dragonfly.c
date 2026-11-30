@@ -149,6 +149,11 @@ os_vmobj_map_user(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
 		 */
 		rv = vm_map_delete(map, start, start + size, &count);
 	} else {
+		/* Need to get a hint of where to map, like kern_mmap(). */
+		if (map == os_curproc_map) {
+			start = vm_map_hint(curproc, start, vmprot, 0);
+			KKASSERT(start != 0);
+		}
 		if (vm_map_findspace(map, start, size, 1, 0, &start))
 			rv = KERN_NO_SPACE;
 	}
