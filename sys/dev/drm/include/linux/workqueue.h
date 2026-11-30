@@ -47,7 +47,6 @@ struct work_struct {
 	void	(*func)(struct work_struct *);
 	struct workqueue_worker *worker;
 	bool	on_queue;
-	bool	running;
 	bool	canceled;
 };
 
@@ -82,7 +81,6 @@ do {						\
 	(work)->func = (_func);			\
 	(work)->worker = NULL;			\
 	(work)->on_queue = false;		\
-	(work)->running = false;		\
 	(work)->canceled = false;		\
 } while (0)
 
