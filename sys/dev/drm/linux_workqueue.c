@@ -114,6 +114,11 @@ _queue_work_worker(struct workqueue_struct *wq, struct workqueue_worker *worker,
 
 	for (;;) {
 		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
+		/* Refuse while a cancel is in progress */
+		if (work->canceling != 0) {
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+			return (false);
+		}
 		owner = work->worker;
 		if (owner != NULL && owner != worker) {
 			lockmgr(&worker->worker_lock, LK_RELEASE);
@@ -175,7 +180,12 @@ _delayed_work_fn(void *arg)
 		/* A stale invocation: a cancel or a flush took the arm */
 	} else if ((int)((u_int)ticks - (u_int)dw->expires) >= 0) {
 		dw->pending = false;
-		queue_work(dw->wq, &dw->work);
+		/*
+		 * Only a cancel may make the arm disappear: a drain refusal
+		 * must not turn a later cancel into a false positive.
+		 */
+		if (!queue_work(dw->wq, &dw->work) && dw->work.canceling != 0)
+			dw->suppressed = true;
 	} else {
 		/* Fired before the logical deadline (deferred reset): re-arm */
 		callout_reset(&dw->timer,
@@ -202,6 +212,7 @@ queue_delayed_work(struct workqueue_struct *wq, struct delayed_work *work,
 			work->wq = wq;
 			work->expires = (int)((u_int)ticks + (u_int)delay);
 			work->pending = true;
+			work->suppressed = false;
 			callout_reset(&work->timer, (int)delay,
 			    _delayed_work_fn, work);
 			queued = true;
@@ -304,7 +315,9 @@ flush_delayed_work(struct delayed_work *dwork)
 	if (dwork->pending) {
 		dwork->pending = false;
 		callout_cancel(&dwork->timer);
-		queue_work(dwork->wq, &dwork->work);
+		if (!queue_work(dwork->wq, &dwork->work) &&
+		    dwork->work.canceling != 0)
+			dwork->suppressed = true;
 	}
 	lockmgr(&dwork->dw_lock, LK_RELEASE);
 
@@ -446,6 +459,10 @@ _cancel_work(struct work_struct *work, bool sync_wait)
 
 	ret = false;
 
+	/* The Linux CANCELING state: queue_work() is refused meanwhile */
+	atomic_add_rel_int(&work->canceling, 1);
+	cpu_ccfence();
+
 	for (;;) {
 		worker = work->worker;
 		if (worker == NULL) {
@@ -481,6 +498,7 @@ _cancel_work(struct work_struct *work, bool sync_wait)
 		lockmgr(&worker->worker_lock, LK_RELEASE);
 	}
 
+	atomic_subtract_rel_int(&work->canceling, 1);
 	return ret;
 }
 
@@ -518,12 +536,17 @@ _cancel_delayed(struct delayed_work *dwork, bool sync_wait)
 		ret = true;
 	/*
 	 * A queuer that passed the counter check before it was taken can have
-	 * armed the timer in the meantime.
+	 * armed the timer in the meantime, and a callback whose queue was
+	 * refused by the cancel must make it report a pending work.
 	 */
 	lockmgr(&dwork->dw_lock, LK_EXCLUSIVE);
 	if (dwork->pending) {
 		dwork->pending = false;
 		callout_cancel(&dwork->timer);
+		ret = true;
+	}
+	if (dwork->suppressed) {
+		dwork->suppressed = false;
 		ret = true;
 	}
 	lockmgr(&dwork->dw_lock, LK_RELEASE);
