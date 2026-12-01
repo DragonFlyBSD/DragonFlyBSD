@@ -952,9 +952,7 @@ if_detach(struct ifnet *ifp)
 	struct domain *dp;
 	int q;
 
-	/* Announce that the interface is gone. */
 	EVENTHANDLER_INVOKE(ifnet_detach_event, ifp);
-	rt_ifannouncemsg(ifp, IFAN_DEPARTURE);
 	devctl_notify("IFNET", ifp->if_xname, "DETACH", NULL);
 
 	/*
@@ -1066,6 +1064,12 @@ if_detach(struct ifnet *ifp)
 	    if_rtdel_dispatch);
 	msg.ifp = ifp;
 	netisr_domsg_global(&msg.base);
+
+	/*
+	 * Announce the departure of the interface.
+	 * Do this after route/address deletions.
+	 */
+	rt_ifannouncemsg(ifp, IFAN_DEPARTURE);
 
 	SLIST_FOREACH(dp, &domains, dom_next) {
 		if (dp->dom_ifdetach && ifp->if_afdata[dp->dom_family])
