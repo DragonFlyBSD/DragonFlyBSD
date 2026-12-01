@@ -25,7 +25,7 @@
 .\" (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 .\" THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 .\"
-.Dd October 25, 2018
+.Dd December 1, 2026
 .Dt DHCP 8
 .Os
 .Sh NAME
@@ -44,7 +44,24 @@ listing, domain name server listing, and the interface's MTU.
 .Pp
 To set up
 .Dx
-as a DHCP client:
+as a DHCP client,
+the recommended method is to simply start the
+.Xr dhcpcd 8
+daemon: set
+.Cm dhcpcd_enable="YES"
+in
+.Pa /etc/rc.conf ;
+there is no need to configure individual interfaces with
+.Dq ifconfig_ Ns Aq Ar interface
+variables.
+.Xr dhcpcd 8
+also supports both IPv4 and IPv6.
+.Pp
+The legacy method of using
+.Xr dhclient 8
+or
+.Xr dhcpcd 8
+is described as follows:
 .Bl -enum -offset indent
 .It
 For each interface that is to be configured via DHCP, add

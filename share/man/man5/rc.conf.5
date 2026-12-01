@@ -24,7 +24,7 @@
 .\"
 .\" $FreeBSD: src/share/man/man5/rc.conf.5,v 1.197 2003/07/28 13:56:00 mbr Exp $
 .\"
-.Dd October 23, 2026
+.Dd December 1, 2026
 .Dt RC.CONF 5
 .Os
 .Sh NAME
@@ -288,9 +288,10 @@ if NIS is not used.
 .Pq Vt str
 Set the rc script that is called to start the DHCP client.
 This can be set to
+.Dq Li dhcpcd
+(default; supports both IPv4 and IPv6) or
 .Dq Li dhclient
-(default) or
-.Dq Li dhcpcd .
+(IPv4-only).
 .It Va dhclient_program
 .Pq Vt str
 Path to the
@@ -317,6 +318,17 @@ Set to
 to run
 .Xr dhcpcd 8
 in master mode (i.e., configure all available Ethernet interfaces) at startup.
+.Pp
+This is the recommended way of using
+.Xr dhcpcd 8 .
+In this way, there is no need to configure DHCP for individual interfaces with
+.Dq ifconfig_ Ns Aq Ar interface
+variables or to run
+.Xr rtsold 8
+for IPv6 SLAAC.
+If an interface must be excluded from DHCP management, edit
+.Pa /etc/dhcpcd.conf
+to ignore it.
 .It Va dhcpcd_program
 .Pq Vt str
 Path to the
@@ -329,7 +341,7 @@ Additional flags to pass to the
 .Xr dhcpcd 8
 program.
 The default value is
-.Fl b ,
+.Dq Fl b ,
 i.e., tell
 .Xr dhcpcd 8
 to go to background immediately.
