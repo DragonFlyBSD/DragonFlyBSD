@@ -4,9 +4,11 @@ DISTDIR=	${.CURDIR}/../../contrib/dhcpcd
 
 PROG=		dhcpcd
 
+CFLAGS+=	-DHAVE_CONFIG_H -I${.CURDIR} -I${SRCDIR} \
+		-I${DISTDIR} -I${DISTDIR}/compat
+
 SRCDIR=		${DISTDIR}/src
 .PATH:		${SRCDIR}
-CFLAGS+=	-DHAVE_CONFIG_H -I${.CURDIR} -I${SRCDIR} -I${DISTDIR}
 SRCS=		common.c control.c dhcpcd.c duid.c eloop.c logerr.c
 SRCS+=		if.c if-options.c route.c sa.c script.c
 SRCS+=		dhcp-common.c dhcpcd-embedded.c
@@ -16,7 +18,7 @@ CFLAGS+=	-DAUTH
 SRCS+=		auth.c
 
 CFLAGS+=	-DINET
-SRCS+=		bpf.c dhcp.c ipv4.c
+SRCS+=		bpf.c bpf-bsd.c dhcp.c ipv4.c
 CFLAGS+=	-DARP -DARPING
 SRCS+=		arp.c
 CFLAGS+=	-DIPV4LL
@@ -33,13 +35,21 @@ SRCS+=		privsep-bpf.c
 SRCS+=		privsep-bsd.c
 
 .PATH:		${DISTDIR}/compat
-SRCS+=		pidfile.c rb.c strtoi.c strtou.c
+SRCS+=		memset_explicit.c pidfile.c rbtree.c strtoi.c strtou.c
 .PATH:		${DISTDIR}/compat/crypt
 SRCS+=		hmac.c
 
+FLAGS_GROUPS+=	pidfile
+pidfile_FLAGS=	-DPIDFILE_LOCAL
+pidfile_FLAGS_FILES= pidfile.c
+
+FLAGS_GROUPS+=	rbtree
+rbtree_FLAGS=	-DRBLOCAL
+rbtree_FLAGS_FILES= rbtree.c
+
 # Fully convert to openssl/md5.h and openssl/sha2.h
 CFLAGS+=	-DUSE_PRIVATECRYPTO
-FLAGS_GROUPS=	openssl
+FLAGS_GROUPS+=	openssl
 openssl_FLAGS=	-I${_SHLIBDIRPREFIX}/usr/include/priv/openssl
 openssl_FLAGS+=	-DMD5Init=MD5_Init -DMD5Update=MD5_Update -DMD5Final=MD5_Final
 openssl_FLAGS_FILES= hmac.c ipv6.c

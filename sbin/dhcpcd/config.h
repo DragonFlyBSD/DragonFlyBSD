@@ -1,4 +1,8 @@
 /* dragonfly */
+
+#ifndef CONFIG_H
+#define CONFIG_H
+
 #ifndef	SYSCONFDIR
 #define	SYSCONFDIR		"/etc"
 #define	SBINDIR			"/sbin"
@@ -12,17 +16,17 @@
 #endif
 #define	HAVE_IFAM_ADDRFLAGS
 #define	HAVE_IFADDRS_ADDRFLAGS
+#include			"compat/memset_explicit.h"
+#define	HAVE_EXPLICIT_BZERO
+#define	HAVE_MEMSET_S
 #define	HAVE_OPEN_MEMSTREAM
+#ifndef PIDFILE_H
 #include			"compat/pidfile.h"
+#endif
+#define HAVE_SETPROCTITLE
 #include			"compat/strtoi.h"
-#include			"compat/consttime_memequal.h"
-#define	TAILQ_FOREACH_SAFE	TAILQ_FOREACH_MUTABLE
-#define	HAVE_SYS_QUEUE_H
-#define	HAVE_NBTOOL_CONFIG_H	0
-#define	RBTEST
-#include			"compat/rbtree.h"
+#define	consttime_memequal	!timingsafe_bcmp
 #define	HAVE_REALLOCARRAY
-#define	HAVE_PPOLL
 #ifdef	USE_PRIVATECRYPTO
 #define	HAVE_MD5_H
 #define	SHA2_H			<openssl/sha.h>
@@ -31,3 +35,5 @@
 #include			"compat/crypt/sha256.h"
 #endif
 #include			"compat/crypt/hmac.h"
+
+#endif /*CONFIG_H*/
