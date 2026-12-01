@@ -12,7 +12,7 @@ sha256 = d6ed68a8ab4abe8759c5ec35545d2b3e4abbb9bf3c184d2c7a88eb4cac887fe1
 The source is imported via a Makefile target rather than by hand.
 There is no README.DELETED for this import as it's all automated.
 
-No local modifications.
+Use "git diff vendor/DHCPCD contrib/dhcpcd" to see local modifications.
 
 The program and hook scripts are installed by 'sbin/dhcpcd', and the
 configuration file is installed by 'etc/Makefile'.
