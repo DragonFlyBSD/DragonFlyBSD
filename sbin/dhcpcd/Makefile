@@ -55,9 +55,9 @@ openssl_FLAGS+=	-DMD5Init=MD5_Init -DMD5Update=MD5_Update -DMD5Final=MD5_Final
 openssl_FLAGS_FILES= hmac.c ipv6.c
 
 CFLAGS+=	${PRIVATELIB_CFLAGS}
+LDFLAGS+=	${PRIVATELIB_LDFLAGS}
 DPADD=		${LIBCRYPTO}
 LDADD=		-lprivate_crypto
-LDFLAGS+=	${PRIVATELIB_LDFLAGS}
 
 # system directories
 _SYSCONFDIR=	/etc
@@ -90,13 +90,13 @@ SCRIPTS=	dhcpcd-run-hooks
 SCRIPTSDIR=	${_LIBEXECDIR}
 MAN+=		dhcpcd-run-hooks.8
 
-FILES=		01-test 20-resolv.conf 30-hostname
-FILESDIR=	${_HOOKDIR}
+FILESGROUPS+=	hooks
+hooks=		01-test 20-resolv.conf 30-hostname
+hooksDIR=	${_HOOKDIR}
 
 # Example hooks that should not be installed by default
-.for f in 10-wpa_supplicant 15-timezone 29-lookup-hostname 50-ypbind
-FILES+=		${f}
-FILESDIR_${f}=	${_DATADIR}/dhcpcd/hooks
-.endfor
+FILESGROUPS+=	examples
+examples=	10-wpa_supplicant 15-timezone 29-lookup-hostname 50-ypbind
+examplesDIR=	${_DATADIR}/dhcpcd/hooks
 
 .include <bsd.prog.mk>
