@@ -804,6 +804,7 @@ kern_kevent(struct kqueue *kq, int nevents, int *res, void *uap,
 	int lres;
 	int limit = kq_checkloop;
 	int closedcounter;
+	int tsp_deadline;		/* tsp is the target time ? */
 	struct kevent kev[KQ_NEVENTS];
 	struct knote marker;
 	struct lwkt_token *tok;
@@ -812,6 +813,7 @@ kern_kevent(struct kqueue *kq, int nevents, int *res, void *uap,
 		atomic_set_int(&curthread->td_mpflags, TDF_MP_BATCH_DEMARC);
 
 	tsp = tsp_in;
+	tsp_deadline = 0;
 	*res = 0;
 
 	closedcounter = kq->kq_fdp->fd_closedcounter;
@@ -862,16 +864,24 @@ kern_kevent(struct kqueue *kq, int nevents, int *res, void *uap,
 
 	/*
 	 * Acquire/wait for events - setup timeout
-	 *
-	 * If no timeout specified clean up the run path by clearing the
-	 * PRECISE flag.
 	 */
 	if (tsp != NULL) {
-		if (tsp->tv_sec || tsp->tv_nsec) {
+		/*
+		 * A precise timeout gets its target time at the first sleep,
+		 * from the precise clock (see below).
+		 */
+		if ((tsp->tv_sec || tsp->tv_nsec) &&
+		    (flags & KEVENT_TIMEOUT_PRECISE) == 0)
+		{
 			getnanouptime(&ats);
 			timespecadd(tsp, &ats, tsp);	/* tsp = target time */
+			tsp_deadline = 1;
 		}
 	} else {
+		/*
+		 * If no timeout specified clean up the run path by clearing
+		 * the PRECISE flag.
+		 */
 		flags &= ~KEVENT_TIMEOUT_PRECISE;
 	}
 
@@ -948,8 +958,27 @@ kern_kevent(struct kqueue *kq, int nevents, int *res, void *uap,
 			} else {
 				struct timespec atx = *tsp;
 
-				getnanouptime(&ats);
-				timespecsub(&atx, &ats, &atx);
+				/*
+				 * A precise timeout needs the precise clock:
+				 * getnanouptime() only advances once per tick,
+				 * so after precise_sleep() it would still show
+				 * the target time ahead and we would sleep
+				 * again, until the next tick.  The timeout
+				 * starts here, at the first sleep, so that a
+				 * call that finds events at once doesn't read
+				 * the clock, which can be slow (HPET).
+				 */
+				if (flags & KEVENT_TIMEOUT_PRECISE) {
+					nanouptime(&ats);
+				} else {
+					getnanouptime(&ats);
+				}
+				if (tsp_deadline) {
+					timespecsub(&atx, &ats, &atx);
+				} else {
+					timespecadd(tsp, &ats, tsp);
+					tsp_deadline = 1;
+				}
 				if (atx.tv_sec < 0 ||
 				    (atx.tv_sec == 0 && atx.tv_nsec <= 0)) {
 					error = EWOULDBLOCK;
