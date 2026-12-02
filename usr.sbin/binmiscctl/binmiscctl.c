@@ -25,15 +25,16 @@
  *
  */
 
+#include <sys/param.h>
 #include <sys/types.h>
 #include <sys/imgact_binmisc.h>
-#include <sys/linker.h>
 #include <sys/module.h>
 #include <sys/sysctl.h>
 
 #include <ctype.h>
 #include <errno.h>
 #include <getopt.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -53,9 +54,9 @@ extern char *__progname;
 
 typedef int (*cmd_func_t)(int argc, char *argv[], ximgact_binmisc_entry_t *xbe);
 
-int add_cmd(int argc, char *argv[], ximgact_binmisc_entry_t *xbe);
-int name_cmd(int argc, char *argv[], ximgact_binmisc_entry_t *xbe);
-int noname_cmd(int argc, char *argv[], ximgact_binmisc_entry_t *xbe);
+static int add_cmd(int argc, char *argv[], ximgact_binmisc_entry_t *xbe);
+static int name_cmd(int argc, char *argv[], ximgact_binmisc_entry_t *xbe);
+static int noname_cmd(int argc, char *argv[], ximgact_binmisc_entry_t *xbe);
 
 static const struct {
 	const int token;
@@ -149,13 +150,13 @@ usage(const char *format, ...)
 	fprintf(stderr, "\n");
 	fprintf(stderr, "usage: %s command [args...]\n\n", __progname);
 
-	for(i = 0; i < nitems(cmds); i++) {
+	for (i = 0; i < nitems(cmds); i++) {
 		fprintf(stderr, "%s:\n", cmds[i].desc);
 		fprintf(stderr, "\t%s %s %s\n\n", __progname, cmds[i].name,
 		    cmds[i].args);
 	}
 
-	exit (error);
+	exit(error);
 }
 
 static void __dead2
@@ -166,6 +167,7 @@ fatal(const char *format, ...)
 	va_start(args, format);
 	if (format)
 		vfprintf(stderr, format, args);
+	va_end(args);
 	fprintf(stderr, "\n");
 
 	exit(-1);
@@ -174,7 +176,7 @@ fatal(const char *format, ...)
 static void
 getoptstr(char *str, size_t size, const char *argname)
 {
-	if (strlen(optarg) > size)
+	if (strlen(optarg) >= size)
 		usage("'%s' too large", argname);
 	strlcpy(str, optarg, size);
 }
@@ -198,24 +200,22 @@ printxbe(ximgact_binmisc_entry_t *xbe)
 	printf("magic offset: %u\n", xbe->xbe_moffset);
 
 	printf("magic: ");
-	for(i = 0; i < xbe->xbe_msize;  i++) {
+	for (i = 0; i < xbe->xbe_msize; i++) {
 		if (i && !(i % 12))
 			printf("\n       ");
-		else
-			if (i && !(i % 4))
-				printf(" ");
+		else if (i && !(i % 4))
+			printf(" ");
 		printf("0x%02x ", xbe->xbe_magic[i]);
 	}
 	printf("\n");
 
 	if (flags & IBF_USE_MASK) {
 		printf("mask:  ");
-		for(i = 0; i < xbe->xbe_msize;  i++) {
+		for (i = 0; i < xbe->xbe_msize; i++) {
 			if (i && !(i % 12))
 				printf("\n       ");
-			else
-				if (i && !(i % 4))
-					printf(" ");
+			else if (i && !(i % 4))
+				printf(" ");
 			printf("0x%02x ", xbe->xbe_mask[i]);
 		}
 		printf("\n");
@@ -232,10 +232,9 @@ demux_cmd(__unused int argc, char *const argv[])
 	optind = 1;
 	optreset = 1;
 
-	for(i = 0; i < nitems(cmds); i++) {
-		if (!strcasecmp(cmds[i].name, argv[0])) {
+	for (i = 0; i < nitems(cmds); i++) {
+		if (!strcasecmp(cmds[i].name, argv[0]))
 			return (i);
-		}
 	}
 
 	/* Unknown command */
@@ -243,71 +242,92 @@ demux_cmd(__unused int argc, char *const argv[])
 }
 
 static int
-strlit2bin_cpy(uint8_t *d, char *s, size_t size)
+strlit2bin_cpy(uint8_t *d, const char *s, size_t size)
 {
 	int c;
 	size_t cnt = 0;
 
-	while((c = *s++) != '\0') {
+	while ((c = *s++) != '\0') {
+		if (cnt >= size)
+			return (-1);
 		if (c == '\\') {
-			/* Do '\' escapes. */
+			/* Do '\\' escapes. */
 			switch (*s) {
 			case '\\':
+				s++;
 				*d++ = '\\';
 				break;
 
 			case 'x':
 				s++;
-				c = toupper(*s++);
+				if (!isxdigit((unsigned char)s[0]) ||
+				    !isxdigit((unsigned char)s[1]))
+					return (-1);
+				c = toupper((unsigned char)*s++);
 				*d = (c - (isdigit(c) ? '0' : ('A' - 10))) << 4;
-				c = toupper(*s++);
+				c = toupper((unsigned char)*s++);
 				*d++ |= c - (isdigit(c) ? '0' : ('A' - 10));
 				break;
 
 			default:
 				return (-1);
 			}
-		} else
-			*d++ = c;
+		} else {
+			*d++ = (uint8_t)c;
+		}
 
-		if (++cnt > size)
-			return (-1);
+		cnt++;
 	}
 
-	return (cnt);
+	return ((int)cnt);
 }
 
-int
-add_cmd(__unused int argc, char *argv[], ximgact_binmisc_entry_t *xbe)
+static int
+parse_uint32(const char *str, uint32_t *valp)
+{
+	unsigned long val;
+	char *endptr;
+
+	if (str == NULL || !isdigit((unsigned char)str[0]))
+		return (-1);
+
+	errno = 0;
+	val = strtoul(str, &endptr, 10);
+	if (errno != 0 || *endptr != '\0' || val > UINT32_MAX)
+		return (-1);
+
+	*valp = (uint32_t)val;
+	return (0);
+}
+
+static int
+add_cmd(int argc, char *argv[], ximgact_binmisc_entry_t *xbe)
 {
 	int ch;
-	char *magic = NULL, *mask = NULL;
+	const char *magic = NULL, *mask = NULL;
 	int sz;
 
 	if (argc == 0)
 		usage("Required argument missing\n");
-	if (strlen(argv[0]) > IBE_NAME_MAX)
+	if (strlen(argv[0]) >= IBE_NAME_MAX)
 		usage("'%s' string length longer than IBE_NAME_MAX (%d)",
-		    IBE_NAME_MAX);
+		    argv[0], IBE_NAME_MAX - 1);
 	strlcpy(&xbe->xbe_name[0], argv[0], IBE_NAME_MAX);
 
 	while ((ch = getopt_long(argc, argv, "epi:m:M:o:s:", add_opts, NULL))
 	    != -1) {
-
-		switch(ch) {
+		switch (ch) {
 		case 'i':
 			getoptstr(xbe->xbe_interpreter, IBE_INTERP_LEN_MAX,
 			    "interpreter");
 			break;
 
 		case 'm':
-			free(magic);
-			magic = strdup(optarg);
+			magic = optarg;
 			break;
 
 		case 'M':
-			free(mask);
-			mask = strdup(optarg);
+			mask = optarg;
 			xbe->xbe_flags |= IBF_USE_MASK;
 			break;
 
@@ -316,16 +336,18 @@ add_cmd(__unused int argc, char *argv[], ximgact_binmisc_entry_t *xbe)
 			break;
 
 		case 'o':
-			xbe->xbe_moffset = atol(optarg);
+			if (parse_uint32(optarg, &xbe->xbe_moffset) != 0)
+				usage("Error: Not valid '--offset' value '%s'",
+				    optarg);
 			break;
 
 		case 's':
-			xbe->xbe_msize = atol(optarg);
-			if (xbe->xbe_msize == 0 ||
+			if (parse_uint32(optarg, &xbe->xbe_msize) != 0 ||
+			    xbe->xbe_msize == 0 ||
 			    xbe->xbe_msize > IBE_MAGIC_MAX)
 				usage("Error: Not valid '--size' value. "
-				    "(Must be > 0 and < %u.)\n",
-				    xbe->xbe_msize);
+				    "(Must be > 0 and <= %u.)\n",
+				    IBE_MAGIC_MAX);
 			break;
 
 		case 'p':
@@ -337,65 +359,52 @@ add_cmd(__unused int argc, char *argv[], ximgact_binmisc_entry_t *xbe)
 		}
 	}
 
-	if (xbe->xbe_msize == 0) {
-		if (NULL != magic)
-			free(magic);
-		if (NULL != mask)
-			free(mask);
-		usage("Error: Missing '--size' argument");
-	}
+	if (optind != argc)
+		usage("Unexpected argument '%s'", argv[optind]);
 
-	if (NULL != magic) {
-		if (xbe->xbe_msize == 0) {
-			if (magic)
-				free(magic);
-			if (mask)
-				free(mask);
-			usage("Error: Missing magic size argument");
-		}
+	if (xbe->xbe_msize == 0)
+		usage("Error: Missing '--size' argument");
+
+	if (magic != NULL) {
 		sz = strlit2bin_cpy(xbe->xbe_magic, magic, IBE_MAGIC_MAX);
-		free(magic);
-		if (sz == -1 || (uint32_t)sz != xbe->xbe_msize) {
-			if (mask)
-				free(mask);
+		if (sz == -1 || (uint32_t)sz != xbe->xbe_msize)
 			usage("Error: invalid magic argument");
-		}
-		if (mask) {
-			sz = strlit2bin_cpy(xbe->xbe_mask, mask, IBE_MAGIC_MAX);
-			free(mask);
+		if (mask != NULL) {
+			sz = strlit2bin_cpy(xbe->xbe_mask, mask,
+			    IBE_MAGIC_MAX);
 			if (sz == -1 || (uint32_t)sz != xbe->xbe_msize)
 				usage("Error: invalid mask argument");
 		}
 	} else {
-		if (mask)
-			free(mask);
 		usage("Error: Missing magic argument");
 	}
 
-	if (!strnlen(xbe->xbe_interpreter, IBE_INTERP_LEN_MAX)) {
+	if (!strnlen(xbe->xbe_interpreter, IBE_INTERP_LEN_MAX))
 		usage("Error: Missing 'interpreter' argument");
-	}
 
 	return (0);
 }
 
-int
+static int
 name_cmd(int argc, char *argv[], ximgact_binmisc_entry_t *xbe)
 {
 	if (argc == 0)
 		usage("Required argument missing\n");
-	if (strlen(argv[0]) > IBE_NAME_MAX)
+	if (argc > 1)
+		usage("Unexpected argument '%s'", argv[1]);
+	if (strlen(argv[0]) >= IBE_NAME_MAX)
 		usage("'%s' string length longer than IBE_NAME_MAX (%d)",
-		    IBE_NAME_MAX);
+		    argv[0], IBE_NAME_MAX - 1);
 	strlcpy(&xbe->xbe_name[0], argv[0], IBE_NAME_MAX);
 
 	return (0);
 }
 
-int
-noname_cmd(__unused int argc, __unused char *argv[],
-    __unused ximgact_binmisc_entry_t *xbe)
+static int
+noname_cmd(int argc, char *argv[], __unused ximgact_binmisc_entry_t *xbe)
 {
+	if (argc != 0)
+		usage("Unexpected argument '%s'", argv[0]);
 
 	return (0);
 }
@@ -409,12 +418,6 @@ main(int argc, char **argv)
 	size_t xbe_in_sz = 0;
 	size_t xbe_out_sz = 0, *xbe_out_szp = NULL;
 	uint32_t i;
-
-	if (modfind(KMOD_NAME) == -1) {
-		if (kldload(KMOD_NAME) == -1)
-			fatal("Can't load %s kernel module: %s",
-			    KMOD_NAME, strerror(errno));
-	}
 
 	bzero(&xbe_in, sizeof(xbe_in));
 	bzero(&xbe_out, sizeof(xbe_out));
@@ -434,11 +437,16 @@ main(int argc, char **argv)
 		usage("Can't parse command-line for '%s' command",
 		    cmds[cmd].name);
 
+	if (modfind(KMOD_NAME) == -1)
+		fatal("%s is not available in the running kernel",
+		    KMOD_NAME);
+
 	if (cmd != CMD_LIST) {
 		xbe_inp = &xbe_in;
 		xbe_in_sz = sizeof(xbe_in);
-	} else
+	} else {
 		xbe_out_szp = &xbe_out_sz;
+	}
 	if (cmd == CMD_LOOKUP) {
 		xbe_out_sz = sizeof(xbe_out);
 		xbe_outp = &xbe_out;
@@ -448,8 +456,8 @@ main(int argc, char **argv)
 	error = sysctlbyname(cmd_sysctl_name[cmd], xbe_outp, xbe_out_szp,
 	    xbe_inp, xbe_in_sz);
 
-	if (error)
-		switch(errno) {
+	if (error) {
+		switch (errno) {
 		case EINVAL:
 			usage("Invalid interpreter name or --interpreter, "
 			    "--magic, --mask, or --size argument value");
@@ -461,18 +469,39 @@ main(int argc, char **argv)
 			break;
 
 		case ENOENT:
-			usage("'%s' is not found in activator list",
-			    xbe_in.xbe_name);
+			if (cmd == CMD_ADD)
+				fatal("Fatal: interpreter not found for '%s'",
+				    xbe_in.xbe_name);
+			else
+				usage("'%s' is not found in activator list",
+				    xbe_in.xbe_name);
+			break;
+
+		case EACCES:
+			fatal("Fatal: cannot access or execute interpreter "
+			    "for '%s': %s", xbe_in.xbe_name,
+			    strerror(errno));
+			break;
+
+		case ENOEXEC:
+			fatal("Fatal: invalid or empty interpreter for '%s': %s",
+			    xbe_in.xbe_name, strerror(errno));
 			break;
 
 		case ENOSPC:
 			fatal("Fatal: no more room in the activator list "
-			    "(limited to %d enties)", IBE_MAX_ENTRIES);
+			    "(limited to %d entries)", IBE_MAX_ENTRIES);
 			break;
 
 		case EPERM:
-			usage("Insufficient privileges for '%s' command",
-			    cmds[cmd].name);
+			if (cmd == CMD_ADD &&
+			    (xbe_in.xbe_flags & IBF_PRE_OPEN))
+				fatal("Fatal: insufficient privileges or "
+				    "set-id pre-open interpreter disallowed "
+				    "for '%s'", xbe_in.xbe_name);
+			else
+				usage("Insufficient privileges for '%s' "
+				    "command", cmds[cmd].name);
 			break;
 
 		default:
@@ -480,7 +509,7 @@ main(int argc, char **argv)
 			    strerror(errno));
 			break;
 		}
-
+	}
 
 	if (cmd == CMD_LOOKUP)
 		printxbe(xbe_outp);
@@ -489,7 +518,7 @@ main(int argc, char **argv)
 		xbe_outp = malloc(xbe_out_sz);
 		if (!xbe_outp)
 			fatal("Fatal: out of memory");
-		while(1) {
+		while (1) {
 			size_t osize = xbe_out_sz;
 			error = sysctlbyname(cmd_sysctl_name[cmd], xbe_outp,
 			    &xbe_out_sz, NULL, 0);
@@ -504,15 +533,17 @@ main(int argc, char **argv)
 				xbe_outp = realloc(xbe_outp, xbe_out_sz);
 				if (!xbe_outp)
 					fatal("Fatal: out of memory");
-			} else
+			} else {
 				break;
+			}
 		}
 		if (error) {
 			free(xbe_outp);
 			fatal("Fatal: %s", strerror(errno));
 		}
-		for(i = 0; i < howmany(xbe_out_sz, sizeof(xbe_out)); i++)
+		for (i = 0; i < howmany(xbe_out_sz, sizeof(xbe_out)); i++)
 			printxbe(&xbe_outp[i]);
+		free(xbe_outp);
 	}
 
 	return (error);

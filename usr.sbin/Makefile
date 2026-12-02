@@ -12,6 +12,7 @@ SUBDIR= 802_11 \
 	asf \
 	authpf \
 	autofs \
+	binmiscctl \
 	boot0cfg \
 	bootparamd \
 	btconfig \
