@@ -25,13 +25,14 @@
  * SUCH DAMAGE.
  */
 
-#ifndef	_IMGACT_BINMISC_H_
-#define	_IMGACT_BINMISC_H_
+#ifndef	_SYS_IMGACT_BINMISC_H_
+#define	_SYS_IMGACT_BINMISC_H_
 
 /**
  * Miscellaneous binary interpreter image activator.
  */
 
+#include <sys/types.h>
 #include <sys/param.h>	/* for MAXPATHLEN */
 
 /*
@@ -45,10 +46,12 @@
 #define	IBE_INTERP_LEN_MAX	(MAXPATHLEN + IBE_ARG_LEN_MAX)
 #define	IBE_MAX_ENTRIES	64	/* Max number of interpreter entries. */
 
+#ifdef _KERNEL
 /* We only map the first page for identification purposes. */
 #define	IBE_MATCH_MAX	PAGE_SIZE
 _Static_assert(IBE_MAGIC_MAX <= IBE_MATCH_MAX,
     "Cannot identify binaries past the first page.");
+#endif
 
 /*
  * Imgact bin misc interpreter entry flags.
@@ -177,4 +180,4 @@ typedef struct ximgact_binmisc_entry {
  * [ENOSPC]  Attempted to exceed maximum number of entries (IBE_MAX_ENTRIES).
  */
 
-#endif /* !_IMGACT_BINMISC_H_ */
+#endif /* !_SYS_IMGACT_BINMISC_H_ */
