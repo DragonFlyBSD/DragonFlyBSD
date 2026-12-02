@@ -1343,6 +1343,7 @@ vfs/isofs/cd9660/cd9660_iconv/cd9660_iconv.c	optional cd9660_iconv
 vfs/udf/osta.c			optional udf
 vfs/udf/udf_vfsops.c		optional udf
 vfs/udf/udf_vnops.c		optional udf
+kern/imgact_binmisc.c	standard
 kern/imgact_elf.c	standard
 kern/imgact_resident.c	standard
 kern/imgact_shell.c	standard
