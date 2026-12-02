@@ -28,7 +28,7 @@
 .\"     @(#)execve.2	8.5 (Berkeley) 6/1/94
 .\" $FreeBSD: src/lib/libc/sys/execve.2,v 1.16.2.10 2001/12/22 01:21:30 jwd Exp $
 .\"
-.Dd July 3, 2025
+.Dd December 24, 2026
 .Dt EXECVE 2
 .Os
 .Sh NAME
@@ -102,6 +102,14 @@ The zeroth argument is set to the specified
 (See
 .Xr script 7
 for a detailed discussion of interpreter file execution.)
+.Pp
+For interpreted files executed with
+.Fn execve
+or
+.Fn fexecve ,
+the
+.Dv AT_EXECPATH
+auxiliary vector entry identifies the pathname of the final interpreter.
 .Pp
 The argument
 .Fa argv

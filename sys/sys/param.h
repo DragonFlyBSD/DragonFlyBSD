@@ -274,9 +274,10 @@
  * 600600 - 6.6 release
  * 600700 - 6.7 development
  * 600701 - add PIOD_READ_AUXV to ptrace(2)
+ * 600702 - change struct image_params for interpreter chaining
  */
 #undef __DragonFly_version
-#define __DragonFly_version 600701	/* propagated to newvers */
+#define __DragonFly_version 600702	/* propagated to newvers */
 
 #include <sys/_null.h>
 
