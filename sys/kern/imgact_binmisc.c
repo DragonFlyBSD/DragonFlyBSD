@@ -33,6 +33,7 @@
 #include <sys/fcntl.h>
 #include <sys/imgact.h>
 #include <sys/imgact_binmisc.h>
+#include <sys/jail.h>
 #include <sys/kernel.h>
 #include <sys/lock.h>
 #include <sys/malloc.h>
@@ -82,7 +83,7 @@ typedef struct imgact_binmisc_entry {
 #define IBC_DISABLE	3	/* Disable entry for a given name. */
 #define IBC_ENABLE	4	/* Enable entry for a given name. */
 #define IBC_LOOKUP	5	/* Lookup and return entry for given name. */
-#define IBC_LIST	6	/* Get a snapshot of the interpretor list. */
+#define IBC_LIST	6	/* Get a snapshot of the interpreter list. */
 
 /*
  * Interpreter string macros.
@@ -90,7 +91,7 @@ typedef struct imgact_binmisc_entry {
  * They all start with '#' followed by a single letter:
  */
 #define	ISM_POUND	'#'	/* "##" is the escape sequence for single #. */
-#define	ISM_OLD_ARGV0	'a'	/* "#a" is replaced with the old argv0. */
+#define	ISM_OLD_ARGV0	'a'	/* "#a" is replaced with the interpreted file's pathname. */
 
 MALLOC_DEFINE(M_BINMISC, KMOD_NAME, "misc binary image activator");
 
@@ -115,41 +116,45 @@ static struct lock interp_list_lock;
 /*
  * Populate the entry with the information about the interpreter.
  */
-static void
+static int
 imgact_binmisc_populate_interp(char *str, imgact_binmisc_entry_t *ibe, int flags)
 {
 	uint32_t len = 0, argc = 1;
-	char t[IBE_INTERP_LEN_MAX];
-	char *sp, *tp;
-
-	memset(t, 0, sizeof(t));
+	char *sp, *dp;
 
 	/*
-	 * Normalize interpreter string. Replace white space between args with
+	 * Normalize interpreter string in place.  Strip leading/trailing
+	 * whitespace and replace runs of whitespace between args with a
 	 * single space.
 	 */
-	sp = str; tp = t;
+	sp = str;
+	dp = str;
+	while (*sp == ' ' || *sp == '\t')
+		sp++;
+	if (*sp == '\0')
+		return (EINVAL);
+
 	while (*sp != '\0') {
 		if (*sp == ' ' || *sp == '\t') {
-			if (++len >= IBE_INTERP_LEN_MAX)
-				break;
-			*tp++ = ' ';
-			argc++;
 			while (*sp == ' ' || *sp == '\t')
 				sp++;
-			continue;
+			if (*sp == '\0')
+				break;
+			*dp++ = ' ';
+			len++;
+			argc++;
 		} else {
-			*tp++ = *sp++;
+			*dp++ = *sp++;
 			len++;
 		}
 	}
-	*tp = '\0';
+	*dp = '\0';
 	len++;
 
 	ibe->ibe_interpreter = kmalloc(len, M_BINMISC, M_WAITOK | M_ZERO);
 
 	/* Populate all the ibe fields for the interpreter. */
-	memcpy(ibe->ibe_interpreter, t, len);
+	memcpy(ibe->ibe_interpreter, str, len);
 	ibe->ibe_interp_argcnt = argc;
 	ibe->ibe_interp_length = len;
 
@@ -158,20 +163,29 @@ imgact_binmisc_populate_interp(char *str, imgact_binmisc_entry_t *ibe, int flags
 	if (flags & IBF_PRE_OPEN) {
 		struct nlookupdata nd;
 		struct vnode *vp = NULL;
+		struct vattr_lite lva;
 		int error;
 
-		tp = t;
-		while (*tp != '\0' && *tp != ' ') {
-			tp++;
-		}
-		*tp = '\0';
-
 		/*
-		 * If there is an error, just stop now and fall back
-		 * to the non pre-open case where we lookup during
-		 * exec.
+		 * Extract the interpreter path (first token) and decode "##".
+		 * Macros such as "#a" are not meaningful in the pre-opened
+		 * path itself.
 		 */
-		error = nlookup_init(&nd, t, UIO_SYSSPACE,
+		sp = str;
+		dp = str;
+		while (*sp != '\0' && *sp != ' ') {
+			if (*sp == '#') {
+				sp++;
+				if (*sp != ISM_POUND)
+					return (EINVAL);
+			}
+			*dp++ = *sp++;
+		}
+		*dp = '\0';
+		if (dp == str)
+			return (EINVAL);
+
+		error = nlookup_init(&nd, str, UIO_SYSSPACE,
 		    NLC_FOLLOW | NLC_SHAREDLOCK);
 		if (error == 0)
 			error = nlookup(&nd);
@@ -183,45 +197,38 @@ imgact_binmisc_populate_interp(char *str, imgact_binmisc_entry_t *ibe, int flags
 			cache_unlock(&nd.nl_nch);
 		}
 		if (error == 0) {
+			error = VOP_GETATTR_LITE(vp, &lva);
+			if (error == 0) {
+				if ((vp->v_mount->mnt_flag & MNT_NOEXEC) ||
+				    (nd.nl_nch.mount != NULL &&
+				     (nd.nl_nch.mount->mnt_flag & MNT_NOEXEC)) ||
+				    lva.va_type != VREG ||
+				    (lva.va_mode & 0111) == 0) {
+					error = EACCES;
+				} else if (lva.va_mode & (VSUID | VSGID)) {
+					error = EPERM;
+				} else if (lva.va_size == 0) {
+					error = ENOEXEC;
+				} else {
+					error = VOP_EACCESS(vp, VEXEC,
+					    nd.nl_cred);
+				}
+			}
 			vn_unlock(vp);
-			ibe->ibe_interpreter_vnode = vp;
-			cache_copy(&nd.nl_nch, &ibe->ibe_interpreter_nch);
+			if (error == 0) {
+				ibe->ibe_interpreter_vnode = vp;
+				cache_copy(&nd.nl_nch,
+				    &ibe->ibe_interpreter_nch);
+			} else {
+				vrele(vp);
+			}
 		}
 		nlookup_done(&nd);
-		if (error)
-			return;
+		if (error != 0)
+			return (error);
 	}
-}
 
-/*
- * Allocate memory and populate a new entry for the interpreter table.
- */
-static imgact_binmisc_entry_t *
-imgact_binmisc_new_entry(ximgact_binmisc_entry_t *xbe, ssize_t interp_offset,
-    int argv0_cnt)
-{
-	imgact_binmisc_entry_t *ibe = NULL;
-	size_t namesz = min(strlen(xbe->xbe_name) + 1, IBE_NAME_MAX);
-
-	ibe = kmalloc(sizeof(*ibe), M_BINMISC, M_WAITOK | M_ZERO);
-
-	ibe->ibe_name = kmalloc(namesz, M_BINMISC, M_WAITOK | M_ZERO);
-	strlcpy(ibe->ibe_name, xbe->xbe_name, namesz);
-
-	imgact_binmisc_populate_interp(xbe->xbe_interpreter, ibe, xbe->xbe_flags);
-
-	ibe->ibe_magic = kmalloc(xbe->xbe_msize, M_BINMISC, M_WAITOK | M_ZERO);
-	memcpy(ibe->ibe_magic, xbe->xbe_magic, xbe->xbe_msize);
-
-	ibe->ibe_mask = kmalloc(xbe->xbe_msize, M_BINMISC, M_WAITOK | M_ZERO);
-	memcpy(ibe->ibe_mask, xbe->xbe_mask, xbe->xbe_msize);
-
-	ibe->ibe_moffset = xbe->xbe_moffset;
-	ibe->ibe_msize = xbe->xbe_msize;
-	ibe->ibe_flags = xbe->xbe_flags;
-	ibe->ibe_interp_offset = interp_offset;
-	ibe->ibe_argv0_cnt = argv0_cnt;
-	return (ibe);
+	return (0);
 }
 
 /*
@@ -248,6 +255,45 @@ imgact_binmisc_destroy_entry(imgact_binmisc_entry_t *ibe)
 }
 
 /*
+ * Allocate memory and populate a new entry for the interpreter table.
+ */
+static int
+imgact_binmisc_new_entry(ximgact_binmisc_entry_t *xbe, ssize_t interp_offset,
+    int argv0_cnt, imgact_binmisc_entry_t **ibep)
+{
+	imgact_binmisc_entry_t *ibe;
+	size_t namesz = min(strlen(xbe->xbe_name) + 1, IBE_NAME_MAX);
+	int error;
+
+	ibe = kmalloc(sizeof(*ibe), M_BINMISC, M_WAITOK | M_ZERO);
+
+	ibe->ibe_name = kmalloc(namesz, M_BINMISC, M_WAITOK | M_ZERO);
+	strlcpy(ibe->ibe_name, xbe->xbe_name, namesz);
+
+	ibe->ibe_magic = kmalloc(xbe->xbe_msize, M_BINMISC, M_WAITOK | M_ZERO);
+	memcpy(ibe->ibe_magic, xbe->xbe_magic, xbe->xbe_msize);
+
+	ibe->ibe_mask = kmalloc(xbe->xbe_msize, M_BINMISC, M_WAITOK | M_ZERO);
+	memcpy(ibe->ibe_mask, xbe->xbe_mask, xbe->xbe_msize);
+
+	ibe->ibe_moffset = xbe->xbe_moffset;
+	ibe->ibe_msize = xbe->xbe_msize;
+	ibe->ibe_flags = xbe->xbe_flags;
+	ibe->ibe_interp_offset = interp_offset;
+	ibe->ibe_argv0_cnt = argv0_cnt;
+
+	error = imgact_binmisc_populate_interp(xbe->xbe_interpreter, ibe,
+	    xbe->xbe_flags);
+	if (error != 0) {
+		imgact_binmisc_destroy_entry(ibe);
+		return (error);
+	}
+
+	*ibep = ibe;
+	return (0);
+}
+
+/*
  * Find the interpreter in the list by the given name.  Return NULL if not
  * found.
  */
@@ -268,7 +314,7 @@ imgact_binmisc_find_entry(char *name)
 
 /*
  * Add the given interpreter if it doesn't already exist.  Return EEXIST
- * if the name already exist in the interpreter list.
+ * if the name already exists in the interpreter list.
  */
 static int
 imgact_binmisc_add_entry(ximgact_binmisc_entry_t *xbe)
@@ -276,20 +322,28 @@ imgact_binmisc_add_entry(ximgact_binmisc_entry_t *xbe)
 	imgact_binmisc_entry_t *ibe;
 	char *p;
 	ssize_t interp_offset;
-	int argv0_cnt, cnt;
+	int argv0_cnt, cnt, error;
 
-	if (xbe->xbe_msize > IBE_MAGIC_MAX)
+	if (xbe->xbe_msize == 0 || xbe->xbe_msize > IBE_MAGIC_MAX)
 		return (EINVAL);
-	if (xbe->xbe_moffset + xbe->xbe_msize > IBE_MATCH_MAX)
+	if (xbe->xbe_moffset > IBE_MATCH_MAX ||
+	    xbe->xbe_msize > IBE_MATCH_MAX - xbe->xbe_moffset)
 		return (EINVAL);
 
-	for(cnt = 0, p = xbe->xbe_name; *p != 0; cnt++, p++)
-		if (cnt >= IBE_NAME_MAX || !isascii((int)*p))
+	for (cnt = 0; cnt < IBE_NAME_MAX && xbe->xbe_name[cnt] != '\0'; cnt++) {
+		if (!isascii((int)xbe->xbe_name[cnt]))
 			return (EINVAL);
+	}
+	if (cnt == 0 || cnt >= IBE_NAME_MAX)
+		return (EINVAL);
 
-	for(cnt = 0, p = xbe->xbe_interpreter; *p != 0; cnt++, p++)
-		if (cnt >= IBE_INTERP_LEN_MAX || !isascii((int)*p))
+	for (cnt = 0; cnt < IBE_INTERP_LEN_MAX && xbe->xbe_interpreter[cnt] != '\0';
+	    cnt++) {
+		if (!isascii((int)xbe->xbe_interpreter[cnt]))
 			return (EINVAL);
+	}
+	if (cnt == 0 || cnt >= IBE_INTERP_LEN_MAX)
+		return (EINVAL);
 
 	/* Make sure we don't have any invalid #'s. */
 	p = xbe->xbe_interpreter;
@@ -297,7 +351,7 @@ imgact_binmisc_add_entry(ximgact_binmisc_entry_t *xbe)
 	argv0_cnt = 0;
 	while ((p = strchr(p, '#')) != NULL) {
 		p++;
-		switch(*p) {
+		switch (*p) {
 		case ISM_POUND:
 			/* "##" */
 			p++;
@@ -317,12 +371,18 @@ imgact_binmisc_add_entry(ximgact_binmisc_entry_t *xbe)
 
 	/*
 	 * Preallocate a new entry. We do this without holding the
-	 * lock to avoid lock-order problems if IBF_PRE_OPEN is
-	 * set.
+	 * lock to avoid lock-order problems if IBF_PRE_OPEN is set.
 	 */
-	ibe = imgact_binmisc_new_entry(xbe, interp_offset, argv0_cnt);
+	error = imgact_binmisc_new_entry(xbe, interp_offset, argv0_cnt, &ibe);
+	if (error != 0)
+		return (error);
 
 	INTERP_LIST_WLOCK();
+	if (interp_list_entry_count >= IBE_MAX_ENTRIES) {
+		INTERP_LIST_WUNLOCK();
+		imgact_binmisc_destroy_entry(ibe);
+		return (ENOSPC);
+	}
 	if (imgact_binmisc_find_entry(xbe->xbe_name) != NULL) {
 		INTERP_LIST_WUNLOCK();
 		imgact_binmisc_destroy_entry(ibe);
@@ -411,10 +471,10 @@ imgact_binmisc_populate_xbe(ximgact_binmisc_entry_t *xbe,
 	memset(xbe, 0, sizeof(*xbe));
 	strlcpy(xbe->xbe_name, ibe->ibe_name, IBE_NAME_MAX);
 
-	/* Copy interpreter string.  Replace NULL breaks with space. */
+	/* Copy interpreter string.  Replace NUL breaks with space. */
 	memcpy(xbe->xbe_interpreter, ibe->ibe_interpreter,
 	    ibe->ibe_interp_length);
-	for(i = 0; i < (ibe->ibe_interp_length - 1); i++)
+	for (i = 0; i < (ibe->ibe_interp_length - 1); i++)
 		if (xbe->xbe_interpreter[i] == '\0')
 			xbe->xbe_interpreter[i] = ' ';
 
@@ -429,7 +489,7 @@ imgact_binmisc_populate_xbe(ximgact_binmisc_entry_t *xbe,
 }
 
 /*
- * Retrieve the interpreter with the give name and populate the
+ * Retrieve the interpreter with the given name and populate the
  * ximgact_binmisc_entry structure.  Return ENOENT if not found.
  */
 static int
@@ -456,13 +516,29 @@ imgact_binmisc_lookup_entry(char *name, ximgact_binmisc_entry_t *xbe)
 static int
 imgact_binmisc_get_all_entries(struct sysctl_req *req)
 {
-	ximgact_binmisc_entry_t *xbe, *xbep;
+	ximgact_binmisc_entry_t *xbe = NULL, *xbep;
 	imgact_binmisc_entry_t *ibe;
-	int error = 0, count;
+	int error = 0, count, alloc_cnt = 0;
 
-	INTERP_LIST_RLOCK();
-	count = interp_list_entry_count;
-	xbe = kmalloc(sizeof(*xbe) * count, M_BINMISC, M_WAITOK | M_ZERO);
+	for (;;) {
+		INTERP_LIST_RLOCK();
+		count = interp_list_entry_count;
+		if (count == 0) {
+			INTERP_LIST_RUNLOCK();
+			if (xbe != NULL)
+				kfree(xbe, M_BINMISC);
+			return (0);
+		}
+		if (count <= alloc_cnt)
+			break;
+		INTERP_LIST_RUNLOCK();
+
+		if (xbe != NULL)
+			kfree(xbe, M_BINMISC);
+		alloc_cnt = count;
+		xbe = kmalloc(sizeof(*xbe) * alloc_cnt, M_BINMISC,
+		    M_WAITOK | M_ZERO);
+	}
 
 	xbep = xbe;
 	SLIST_FOREACH(ibe, &interpreter_list, link) {
@@ -480,16 +556,32 @@ imgact_binmisc_get_all_entries(struct sysctl_req *req)
 }
 
 /*
- * sysctl() handler for munipulating interpretor table.
- * Not MP safe (locked by sysctl).
+ * sysctl() handler for manipulating interpreter table.
  */
 static int
 sysctl_kern_binmisc(SYSCTL_HANDLER_ARGS)
 {
 	ximgact_binmisc_entry_t xbe;
-	int error = 0;
+	int error = 0, count;
 
-	switch(arg2) {
+	if (req->td != NULL && jailed(req->td->td_ucred)) {
+		switch (arg2) {
+		case IBC_ADD:
+		case IBC_REMOVE:
+		case IBC_DISABLE:
+		case IBC_ENABLE:
+			return (EPERM);
+		default:
+			break;
+		}
+	}
+
+	if (arg2 != IBC_LIST) {
+		if (req->newptr == NULL || req->newlen != sizeof(xbe))
+			return (EINVAL);
+	}
+
+	switch (arg2) {
 	case IBC_ADD:
 		/* Add an entry. Limited to IBE_MAX_ENTRIES. */
 		error = SYSCTL_IN(req, &xbe, sizeof(xbe));
@@ -499,8 +591,6 @@ sysctl_kern_binmisc(SYSCTL_HANDLER_ARGS)
 			return (EINVAL);
 		if ((xbe.xbe_flags & ~IBF_VALID_UFLAGS) != 0)
 			return (EINVAL);
-		if (interp_list_entry_count == IBE_MAX_ENTRIES)
-			return (ENOSPC);
 		error = imgact_binmisc_add_entry(&xbe);
 		break;
 
@@ -547,16 +637,19 @@ sysctl_kern_binmisc(SYSCTL_HANDLER_ARGS)
 		break;
 
 	case IBC_LIST:
-		/* Return a snapshot of the interpretor list. */
-
+		/* Return a snapshot of the interpreter list. */
 		if (!req->oldptr) {
 			/* No pointer then just return the list size. */
-			error = SYSCTL_OUT(req, 0, interp_list_entry_count *
+			INTERP_LIST_RLOCK();
+			count = interp_list_entry_count;
+			INTERP_LIST_RUNLOCK();
+			error = SYSCTL_OUT(req, 0, count *
 			    sizeof(ximgact_binmisc_entry_t));
 			return (error);
-		} else
+		} else {
 			if (!req->oldlen)
 				return (EINVAL);
+		}
 
 		error = imgact_binmisc_get_all_entries(req);
 		break;
@@ -602,11 +695,11 @@ SYSCTL_PROC(_kern_binmisc, OID_AUTO, list,
     "Get snapshot of all the activator entries");
 
 static imgact_binmisc_entry_t *
-imgact_binmisc_find_interpreter(const char *image_header)
+imgact_binmisc_find_interpreter(const char *image_header, off_t filesize)
 {
 	imgact_binmisc_entry_t *ibe;
-	const char *p;
-	int i;
+	const uint8_t *p;
+	uint32_t i;
 	size_t sz;
 
 	INTERP_LIST_ASSERT_LOCKED();
@@ -614,8 +707,10 @@ imgact_binmisc_find_interpreter(const char *image_header)
 	SLIST_FOREACH(ibe, &interpreter_list, link) {
 		if (!(IBF_ENABLED & ibe->ibe_flags))
 			continue;
+		if (filesize < (off_t)(ibe->ibe_moffset + ibe->ibe_msize))
+			continue;
 
-		p = image_header + ibe->ibe_moffset;
+		p = (const uint8_t *)image_header + ibe->ibe_moffset;
 		sz = ibe->ibe_msize;
 		if (IBF_USE_MASK & ibe->ibe_flags) {
 			/* Compare using mask. */
@@ -641,13 +736,16 @@ imgact_binmisc_exec(struct image_params *imgp)
 	const char *fname = NULL;
 	int error = 0;
 	int argv0_cnt __unused = 0;
-	size_t namelen, offset;
+	ssize_t offset;
+	size_t namelen;
 	imgact_binmisc_entry_t *ibe;
 	char *s, *d;
+
 	namelen = 0;
 	/* Do we have an interpreter for the given image header? */
 	INTERP_LIST_RLOCK();
-	if ((ibe = imgact_binmisc_find_interpreter(image_header)) == NULL) {
+	if ((ibe = imgact_binmisc_find_interpreter(image_header,
+	    imgp->lvap->va_size)) == NULL) {
 		error = -1;
 		goto done;
 	}
@@ -678,17 +776,16 @@ imgact_binmisc_exec(struct image_params *imgp)
 	 * area.  ibe_interp_offset is the fixed offset from macros present in
 	 * the interpreter string.
 	 */
-	offset = ibe->ibe_interp_length + ibe->ibe_interp_offset;
+	offset = (ssize_t)ibe->ibe_interp_length + ibe->ibe_interp_offset;
 
 	/* Variable offset to be added from macros to the interpreter string. */
 	KKASSERT(ibe->ibe_argv0_cnt == 0 || namelen > 0);
-	offset += ibe->ibe_argv0_cnt * (namelen - 2);
+	offset += (ssize_t)ibe->ibe_argv0_cnt * ((ssize_t)namelen - 2);
 
-	/* Make room for the interpreter */
+	/* Make room for the interpreter. */
 	error = exec_args_adjust_args(imgp->args, 0, offset);
-	if (error != 0) {
+	if (error != 0)
 		goto done;
-	}
 
 	/* Add the new argument(s) in the count. */
 	imgp->args->argc += ibe->ibe_interp_argcnt;
@@ -699,18 +796,18 @@ imgact_binmisc_exec(struct image_params *imgp)
 	 */
 	s = ibe->ibe_interpreter;
 	d = imgp->args->begin_argv;
-	while(*s != '\0') {
+	while (*s != '\0') {
 		switch (*s) {
 		case '#':
 			/* Handle "#" in interpreter string. */
 			s++;
-			switch(*s) {
+			switch (*s) {
 			case ISM_POUND:
 				/* "##": Replace with a single '#' */
 				*d++ = '#';
 				break;
 			case ISM_OLD_ARGV0:
-				/* "#a": Replace with old arg0 (fname). */
+				/* "#a": Replace with interpreted file's pathname (fname). */
 				KKASSERT(ibe->ibe_argv0_cnt >= ++argv0_cnt);
 				memcpy(d, fname, namelen);
 				d += namelen;
