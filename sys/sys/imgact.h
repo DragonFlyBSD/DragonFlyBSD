@@ -33,6 +33,7 @@
 #define	_SYS_IMGACT_H_
 
 #include <sys/mount.h>
+#include <sys/namecache.h>
 #include <cpu/lwbuf.h>
 
 #define MAXSHELLCMDLEN	128
@@ -62,6 +63,8 @@ struct image_params {
 	char vmspace_destroyed;	/* flag - we've blown away original vm space */
 	char interpreted;	/* mask of interpreters that have run */
 	char *interpreter_name;	/* name of the interpreter */
+	struct vnode *interpreter_vp;	/* pre-opened interpreter vnode */
+	struct nchandle interpreter_nch;	/* pre-opened interpreter namecache */
 	void *auxargs;		/* ELF Auxinfo structure pointer */
 	struct lwbuf *firstpage;	/* first page that we mapped */
 	struct lwbuf firstpage_cache;
