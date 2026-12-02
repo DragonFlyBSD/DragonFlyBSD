@@ -37,6 +37,9 @@
 
 #define MAXSHELLCMDLEN	128
 
+#define IMGACT_SHELL	0x01
+#define IMGACT_BINMISC	0x02
+
 struct image_args {
 	char *buf;		/* pointer to string buffer */
 	char *begin_argv;	/* beginning of argv in buf */
@@ -57,8 +60,8 @@ struct image_params {
 	unsigned long entry_addr; /* entry address of target executable */
 	char resident;		/* flag - resident image */
 	char vmspace_destroyed;	/* flag - we've blown away original vm space */
-	char interpreted;	/* flag - this executable is interpreted */
-	char interpreter_name[MAXSHELLCMDLEN]; /* name of the interpreter */
+	char interpreted;	/* mask of interpreters that have run */
+	char *interpreter_name;	/* name of the interpreter */
 	void *auxargs;		/* ELF Auxinfo structure pointer */
 	struct lwbuf *firstpage;	/* first page that we mapped */
 	struct lwbuf firstpage_cache;
@@ -75,6 +78,7 @@ int	exec_resident_imgact (struct image_params *);
 int	exec_check_permissions (struct image_params *, struct mount *);
 int	exec_new_vmspace (struct image_params *, struct vmspace *vmres);
 int	exec_shell_imgact (struct image_params *);
+int	exec_args_adjust_args (struct image_args *, size_t, ssize_t);
 #endif
 
 #endif /* !_SYS_IMGACT_H_ */

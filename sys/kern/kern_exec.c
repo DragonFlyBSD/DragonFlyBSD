@@ -244,7 +244,7 @@ kern_execve(struct nlookupdata *nd, struct file *fp, char fileflags,
 	imgp->resident = 0;
 	imgp->vmspace_destroyed = 0;
 	imgp->interpreted = 0;
-	imgp->interpreter_name[0] = 0;
+	imgp->interpreter_name = NULL;
 	imgp->auxargs = NULL;
 	imgp->vp = NULL;
 	imgp->firstpage = NULL;
@@ -299,7 +299,8 @@ interpret:
 
 	if (debug_execve_args && imgp->interpreted) {
 		kprintf("    target is interpreted -- recursive pass\n");
-		kprintf("    interpreter: %s\n", imgp->interpreter_name);
+		kprintf("    interpreter: %s\n",
+		    imgp->interpreter_name ? imgp->interpreter_name : "(none)");
 		print_execve_args(args);
 	}
 
@@ -1114,6 +1115,25 @@ exec_copyin_args(struct image_args *args, char *fname,
 	}
 
 	return (error);
+}
+
+int
+exec_args_adjust_args(struct image_args *args, size_t consume, ssize_t extend)
+{
+	ssize_t offset;
+
+	KKASSERT(args->endp != NULL);
+	KKASSERT(args->begin_argv != NULL);
+
+	offset = extend - (ssize_t)consume;
+	if (args->space < offset)
+		return (E2BIG);
+	bcopy(args->begin_argv + consume, args->begin_argv + extend,
+	      args->endp - (args->begin_argv + consume));
+	args->begin_envv += offset;
+	args->endp += offset;
+	args->space -= offset;
+	return (0);
 }
 
 static void
