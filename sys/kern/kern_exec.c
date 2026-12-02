@@ -451,8 +451,10 @@ interpret:
 
 	/* name this process */
 	if (nch->ncp) {
+		cache_lock_maybe_shared(nch, 0);
 		len = min(nch->ncp->nc_nlen, MAXCOMLEN);
 		bcopy(nch->ncp->nc_name, p->p_comm, len);
+		cache_unlock(nch);
 	} else {
 		len = sizeof(proctitle) - 1;
 		bcopy(proctitle, p->p_comm, len);
@@ -484,6 +486,8 @@ interpret:
 	if ((((lva.va_mode & VSUID) && p->p_ucred->cr_uid != lva.va_uid) ||
 	     ((lva.va_mode & VSGID) && p->p_ucred->cr_gid != lva.va_gid)) &&
 	    (imgp->vp->v_mount->mnt_flag & MNT_NOSUID) == 0 &&
+	    (nch->mount == NULL ||
+	     (nch->mount->mnt_flag & MNT_NOSUID) == 0) &&
 	    (p->p_flags & P_TRACED) == 0) {
 		/*
 		 * Turn off syscall tracing for set-id programs, except for
@@ -675,7 +679,7 @@ sys_execve(struct sysmsg *sysmsg, const struct execve_args *uap)
 
 	error = nlookup_init(&nd, uap->fname, UIO_USERSPACE, NLC_FOLLOW);
 	if (error == 0) {
-		error = exec_copyin_args(&args, uap->fname, PATH_USERSPACE,
+		error = exec_copyin_args(&args, nd.nl_path, PATH_SYSSPACE,
 					 uap->argv, uap->envv);
 	}
 	if (error == 0)
@@ -749,6 +753,7 @@ sys_fexecve(struct sysmsg *sysmsg, const struct fexecve_args *uap)
 
 	if (error < 0) {
 		/* We hit a lethal error condition.  Let's die now. */
+		fdrop(fp);
 		exit1(W_EXITCODE(0, SIGABRT));
 		/* NOTREACHED */
 	}
