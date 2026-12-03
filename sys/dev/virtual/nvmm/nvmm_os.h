@@ -90,7 +90,7 @@ typedef vm_paddr_t		paddr_t;
 /* Macros. */
 #if defined(__DragonFly__)
 #define __arraycount(__x)	NELEM(__x)
-#define __insn_barrier()	__asm __volatile("":::"memory")
+#define __insn_barrier()	cpu_ccfence()
 #endif
 
 /* Bitops. */
@@ -121,7 +121,7 @@ typedef vm_paddr_t		paddr_t;
 #define os_rwl_unlock(lock)	rw_exit(lock)
 #define os_rwl_wheld(lock)	rw_write_held(lock)
 #elif defined(__DragonFly__)
-#define os_rwl_init(lock)	lockinit(lock, "nvmmrw", 0, 0)
+#define os_rwl_init(lock)	lockinit(lock, "nvmm_rwl", 0, 0)
 #define os_rwl_destroy(lock)	lockuninit(lock)
 #define os_rwl_rlock(lock)	lockmgr(lock, LK_SHARED);
 #define os_rwl_wlock(lock)	lockmgr(lock, LK_EXCLUSIVE);
@@ -136,7 +136,7 @@ typedef vm_paddr_t		paddr_t;
 #define os_mtx_lock(lock)	mutex_enter(lock)
 #define os_mtx_unlock(lock)	mutex_exit(lock)
 #elif defined(__DragonFly__)
-#define os_mtx_init(lock)	lockinit(lock, "nvmmmtx", 0, 0)
+#define os_mtx_init(lock)	lockinit(lock, "nvmm_mtx", 0, 0)
 #define os_mtx_destroy(lock)	lockuninit(lock)
 #define os_mtx_lock(lock)	lockmgr(lock, LK_EXCLUSIVE)
 #define os_mtx_unlock(lock)	lockmgr(lock, LK_RELEASE)
