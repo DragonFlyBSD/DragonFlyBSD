@@ -462,30 +462,18 @@
  * 	a much more better cache utilization by making the hardware work at
  * 	its best burst speeds.
  *
- * 	__usereg:
- *
- * 	The __usereg macro can/should be used when a function contains
- * 	arguments not more than 3.  It can be very useful to us due to the
- * 	message-passing nature of the kernel.
- *
  * !!NOTE - USAGE INFORMATION!!
  *
  * The __cachealign macro should not be used for data structures that are
  * as big struct proc, struct vnode, struct thread, and other structs which
  * are as big as them; simply because it will be useless in that case.
  *
- * The __usereg macro should be used whenever possible, i.e., when a function
- * does not exceed more than 3 arguments, and should not be used for vararg
- * type functions.
- *
  * In other words, AVOID MISUSE OF THESE MACROS. :-)
  */
 #ifdef __GNUC__
 #define	__cachealign	__attribute__((__aligned__(__VM_CACHELINE_SIZE)))
-#define	__usereg	__attribute__((__regparm__(3)))
 #else
 #define	__cachealign
-#define	__usereg
 #endif
 
 #if __GNUC_PREREQ__(9, 1) || __has_attribute(__copy__)
