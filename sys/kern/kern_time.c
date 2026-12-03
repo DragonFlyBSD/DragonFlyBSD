@@ -201,6 +201,33 @@ get_thread_cputime(struct thread *td, struct timespec *ats)
 	TIMEVAL_TO_TIMESPEC(&user, ats);
 }
 
+/*
+ * CLOCK_MONOTONIC_FAST and CLOCK_UPTIME_FAST give the uptime of the last
+ * tick.  libc's clock_gettime() reads it from the kpmap once it has mapped
+ * it, so read the same value here.  getnanouptime() counts from this cpu's
+ * next scheduled hardclock, up to a tick later: the clock stepped back
+ * when libc switched to the kpmap, and ran ahead of CLOCK_MONOTONIC.
+ * (getnanotime() returns the time cached at the tick, which is what
+ * kpmap->ts_realtime holds, so CLOCK_REALTIME_FAST is fine.)
+ */
+static void
+kpmap_getnanouptime(struct timespec *ats)
+{
+	int w;
+
+	if (kpmap == NULL) {
+		getnanouptime(ats);
+		return;
+	}
+	do {
+		w = kpmap->upticks;
+		cpu_lfence();
+		*ats = kpmap->ts_uptime[w & 1];
+		cpu_lfence();
+		w = kpmap->upticks - w;
+	} while (w > 1);
+}
+
 int
 kern_clock_gettime(clockid_t clock_id, struct timespec *ats)
 {
@@ -225,7 +252,7 @@ kern_clock_gettime(clockid_t clock_id, struct timespec *ats)
 		break;
 	case CLOCK_MONOTONIC_FAST:
 	case CLOCK_UPTIME_FAST:
-		getnanouptime(ats);
+		kpmap_getnanouptime(ats);
 		break;
 	case CLOCK_VIRTUAL:
 		get_process_usertime(p, ats);
