@@ -49,15 +49,11 @@
 #error only ELF is supported
 #endif
 
-#if 0
-
-#define __MAKE_SET(set, sym)						\
-	static void const * const __set_##set##_sym_##sym = &sym;	\
-	__asm(".section set_" #set ",\"aw\"");				\
-	__asm(".long " #sym);						\
-	__asm(".previous")
-
-#endif
+/*
+ * GLOBL macro exists to preserve __start_set_* and __stop_set_* sections
+ * of kernel modules which are discarded from binutils 2.17.50+ otherwise.
+ */
+#define	__GLOBL(sym)	__asm__(".globl " __XSTRING(sym))
 
 #define __MAKE_SET(set, sym)						\
 	__GLOBL(__CONCAT(__start_set_,set));				\
