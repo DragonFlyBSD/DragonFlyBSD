@@ -261,6 +261,7 @@ int
 nvmm_machine_destroy(struct nvmm_machine *mach)
 {
 	struct nvmm_ioc_machine_destroy args;
+	uint32_t cpuid;
 	int ret;
 
 	args.machid = mach->machid;
@@ -269,8 +270,13 @@ nvmm_machine_destroy(struct nvmm_machine *mach)
 	if (ret == -1)
 		return -1;
 
-	__area_remove_all(mach);
+	for (cpuid = 0; cpuid < __capability.max_vcpus; cpuid++) {
+		if (mach->pages[cpuid] != NULL)
+			munmap(mach->pages[cpuid], __capability.comm_size);
+	}
 	free(mach->pages);
+
+	__area_remove_all(mach);
 
 	return 0;
 }
@@ -326,7 +332,6 @@ int
 nvmm_vcpu_destroy(struct nvmm_machine *mach, struct nvmm_vcpu *vcpu)
 {
 	struct nvmm_ioc_vcpu_destroy args;
-	struct nvmm_comm_page *comm;
 	int ret;
 
 	args.machid = mach->machid;
@@ -341,8 +346,8 @@ nvmm_vcpu_destroy(struct nvmm_machine *mach, struct nvmm_vcpu *vcpu)
 	 * kernel has no guarantee to get the correct address space to
 	 * do the unmapping at the point of closing fd.
 	 */
-	comm = mach->pages[vcpu->cpuid];
-	munmap(comm, __capability.comm_size);
+	munmap(mach->pages[vcpu->cpuid], __capability.comm_size);
+	mach->pages[vcpu->cpuid] = NULL;
 
 	free(vcpu->exit);
 
