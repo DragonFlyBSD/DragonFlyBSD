@@ -52,12 +52,6 @@
 
 #include "thr_private.h"
 
-#define container_of(ptr, type, member)				\
-({								\
-	__typeof(((type *)0)->member) *_p = (ptr);		\
-	(type *)((char *)_p - offsetof(type, member));		\
-})
-
 /*
  * Semaphore definitions.
  */
@@ -490,7 +484,7 @@ sem_close_mapping(sem_t *sem)
 	if ((*sem)->semid != SEMID_NAMED)
 		return (EINVAL);
 
-	ni = container_of(sem, struct sem_info, sem);
+	ni = __containerof(sem, struct sem_info, sem);
 
 	if ( --ni->open_count > 0) {
 		return (0);
