@@ -446,29 +446,13 @@
 #endif
 
 /*
- * Handy GCC based macros:
- *
- * 	__cachealign:
- *
- * 	The __cachealign macro can be used for cache line aligning structures
- * 	of small to medium size.  It aligns the particular structure or
- * 	storage type to a system default cache line alignment, thus giving us
- * 	a much more better cache utilization by making the hardware work at
- * 	its best burst speeds.
- *
- * !!NOTE - USAGE INFORMATION!!
- *
- * The __cachealign macro should not be used for data structures that are
- * as big struct proc, struct vnode, struct thread, and other structs which
- * are as big as them; simply because it will be useless in that case.
- *
- * In other words, AVOID MISUSE OF THESE MACROS. :-)
+ * The __cachealign macro can be used for cache line aligning structures
+ * of small to medium size.  It aligns the particular structure or
+ * storage type to a system default cache line alignment, thus giving us
+ * a much more better cache utilization by making the hardware work at
+ * its best burst speeds.
  */
-#ifdef __GNUC__
-#define	__cachealign	__attribute__((__aligned__(__VM_CACHELINE_SIZE)))
-#else
-#define	__cachealign
-#endif
+#define	__cachealign		__aligned(__VM_CACHELINE_SIZE)
 
 #if __GNUC_PREREQ__(9, 1) || __has_attribute(__copy__)
 #define	__copy_attr(symbol)	__attribute__((__copy__(symbol)))
