@@ -106,6 +106,7 @@ SUBDIR= 802_11 \
 	rtadvctl \
 	rtprio \
 	rtsold \
+	rvn \
 	rwhod \
 	sa \
 	sdpd \
