@@ -31,10 +31,9 @@
 #include <errno.h>
 #include <unistd.h>
 #include <sys/time.h>
+#include <machine/cpufunc.h>
 
 #include "thr_private.h"
-
-#define cpu_ccfence()	__asm __volatile("" : : : "memory")
 
 /*
  * This function is used to acquire a contested lock.

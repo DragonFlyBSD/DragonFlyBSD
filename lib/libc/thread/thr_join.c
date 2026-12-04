@@ -24,14 +24,13 @@
  */
 
 #include "namespace.h"
+#include <machine/cpufunc.h>
 #include <machine/tls.h>
 #include <errno.h>
 #include <pthread.h>
 #include "un-namespace.h"
 
 #include "thr_private.h"
-
-#define cpu_ccfence()       __asm __volatile("" : : : "memory")
 
 int _pthread_timedjoin_np(pthread_t pthread, void **thread_return,
 	const struct timespec *abstime);

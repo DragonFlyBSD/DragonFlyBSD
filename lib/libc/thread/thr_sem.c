@@ -29,6 +29,7 @@
  */
 
 #include "namespace.h"
+#include <machine/cpufunc.h>
 #include <machine/tls.h>
 #include <sys/mman.h>
 #include <sys/queue.h>
@@ -50,8 +51,6 @@
 #include "un-namespace.h"
 
 #include "thr_private.h"
-
-#define cpu_ccfence()        __asm __volatile("" : : : "memory")
 
 #define container_of(ptr, type, member)				\
 ({								\

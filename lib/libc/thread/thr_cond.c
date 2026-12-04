@@ -26,6 +26,7 @@
  */
 
 #include "namespace.h"
+#include <machine/cpufunc.h>
 #include <machine/tls.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,8 +41,6 @@
 #include <stdarg.h>
 #include <sys/file.h>
 #endif
-
-#define cpu_ccfence()	__asm __volatile("" : : : "memory")
 
 umtx_t		_cond_static_lock;
 
