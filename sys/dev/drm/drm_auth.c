@@ -124,6 +124,11 @@ static int drm_set_master(struct drm_device *dev, struct drm_file *fpriv,
 {
 	int ret = 0;
 
+#ifdef __DragonFly__
+	if (dev->master && dev->master != fpriv->master)
+		drm_master_put(&dev->master);
+#endif
+
 	dev->master = drm_master_get(fpriv->master);
 	if (dev->driver->master_set) {
 		ret = dev->driver->master_set(dev, fpriv, new_master);
