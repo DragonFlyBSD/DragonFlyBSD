@@ -1288,15 +1288,15 @@ ltr()
 }
 
 #
-# load_rc_config
-#	Source in the configuration file for a given command.
+# load_rc_config [service]
+#	Source in the configuration file(s) for a given service.
+#	If no service is specified, only the global configuration
+#	file(s) will be loaded.
 #
 load_rc_config()
 {
-	_command=$1
-	if [ -z "$_command" ]; then
-		err 3 'USAGE: load_rc_config command'
-	fi
+	local _name
+	_name=$1
 
 	if [ -z "$_rc_conf_loaded" ]; then
 		if [ -r /etc/defaults/rc.conf ]; then
@@ -1309,9 +1309,12 @@ load_rc_config()
 		fi
 		_rc_conf_loaded=YES
 	fi
-	if [ -f /etc/rc.conf.d/"$_command" ]; then
-		debug "Sourcing /etc/rc.conf.d/${_command}"
-		. /etc/rc.conf.d/"$_command"
+
+	# If a service name was specified, attempt to load
+	# service-specific configuration
+	if [ -n "$_name" ] && [ -f /etc/rc.conf.d/"$_name" ]; then
+		debug "Sourcing /etc/rc.conf.d/${_name}"
+		. /etc/rc.conf.d/"$_name"
 	fi
 
 	# XXX - Deprecated variable name support
@@ -1320,7 +1323,6 @@ load_rc_config()
 	[ -n "$portmap_program" ] && rpcbind_program="$portmap_program"
 	[ -n "$portmap_flags" ] && rpcbind_flags="$portmap_flags"
 	[ -n "$single_mountd_enable" ] && mountd_enable="$single_mountd_enable"
-
 }
 
 #

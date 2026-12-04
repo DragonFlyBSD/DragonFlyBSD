@@ -9,7 +9,7 @@
 
 . /etc/rc.subr
 
-load_rc_config 'XXX'
+load_rc_config
 dummy_rc_command "$1"
 
 

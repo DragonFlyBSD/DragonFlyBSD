@@ -34,7 +34,7 @@
 .\" ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 .\" POSSIBILITY OF SUCH DAMAGE.
 .\"
-.Dd August 6, 2014
+.Dd December 4, 2026
 .Dt RC.SUBR 8
 .Os
 .Sh NAME
@@ -63,7 +63,7 @@
 .It
 .Ic load_kld Oo Fl e Ar regex Oc Oo Fl m Ar module Oc Ar file
 .It
-.Ic load_rc_config Ar command
+.Ic load_rc_config Op Ar service
 .It
 .Ic mount_critical_filesystems Ar type
 .It
@@ -314,15 +314,18 @@ regular expression matching the module name can be supplied via
 By default, the module is assumed to have the same name as
 .Ar file ,
 which is not always the case.
-.It Ic load_rc_config Ar command
+.It Ic load_rc_config Op Ar service
 Source in the configuration files for
-.Ar command .
+.Ar service .
 First,
 .Pa /etc/rc.conf
 is sourced if it has not yet been read in.
-Then,
-.Pa /etc/rc.conf.d/ Ns Ar command
-is sourced if it is an existing file.
+Then, if
+.Ar service
+is specified and
+.Pa /etc/rc.conf.d/ Ns Ar service
+is an existing file,
+that file is sourced.
 The latter may also contain other variable assignments to override
 .Ic run_rc_command
 arguments defined by the calling script, to provide an easy

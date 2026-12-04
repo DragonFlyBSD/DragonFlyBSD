@@ -10,4 +10,4 @@
 dummy_rc_command "$1"
 
 echo "Loading configuration files."
-load_rc_config 'XXX'
+load_rc_config

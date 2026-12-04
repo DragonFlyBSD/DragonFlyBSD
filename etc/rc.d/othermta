@@ -10,7 +10,7 @@
 # XXX - TEMPORARY SCRIPT UNTIL YOU WRITE YOUR OWN REPLACEMENT.
 #
 . /etc/rc.subr
-load_rc_config 'XXX'
+load_rc_config
 dummy_rc_command "$1"
 
 if [ -n "${mta_start_script}" ]; then
