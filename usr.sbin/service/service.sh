@@ -59,14 +59,16 @@ while getopts 'ehlrRv' COMMAND_LINE_ARGUMENT ; do
 done
 shift $(( $OPTIND - 1 ))
 
-if [ -n "$RESTART" ]; then
+if [ -n "$RESTART" -o -n "$ENABLED" -o -n "$RCORDER" ]; then
 	skip="-s nostart"
-#	if [ `/sbin/sysctl -n security.jail.jailed` -eq 1 ]; then
-#		skip="$skip -s nojail"
-#	fi
+	if _jailed=`sysctl -nq jail.jailed` && [ ${_jailed} -eq 1 ]; then
+		skip="${skip} -s nojail"
+	fi
 	[ -n "$local_startup" ] && find_local_scripts
-	files=`rcorder ${skip} ${local_rc} 2>/dev/null`
+	files=`rcorder ${skip} /etc/rc.d/* ${local_rc} 2>/dev/null`
+fi
 
+if [ -n "$RESTART" ]; then
 	for file in `reverse_list ${files}`; do
 		if grep -q ^rcvar $file; then
 			eval `grep ^name= $file`
@@ -81,18 +83,7 @@ if [ -n "$RESTART" ]; then
 			checkyesno $rcvar 2>/dev/null && run_rc_script ${file} start
 		fi
 	done
-
 	exit 0
-fi
-
-if [ -n "$ENABLED" -o -n "$RCORDER" ]; then
-	# Copied from /etc/rc
-	skip="-s nostart"
-#	if [ `/sbin/sysctl -n security.jail.jailed` -eq 1 ]; then
-#		skip="$skip -s nojail"
-#	fi
-	[ -n "$local_startup" ] && find_local_scripts
-	files=`rcorder ${skip} /etc/rc.d/* ${local_rc} 2>/dev/null`
 fi
 
 if [ -n "$ENABLED" ]; then
@@ -106,14 +97,6 @@ if [ -n "$ENABLED" ]; then
 	exit 0
 fi
 
-if [ -n "$LIST" ]; then
-	for dir in /etc/rc.d $local_startup; do
-		[ -n "$VERBOSE" ] && echo "From ${dir}:"
-		[ -d ${dir} ] && /bin/ls -1 ${dir}
-	done
-	exit 0
-fi
-
 if [ -n "$RCORDER" ]; then
 	for file in $files; do
 		echo $file
@@ -123,6 +106,14 @@ if [ -n "$RCORDER" ]; then
 				echo '========= Early/Late Divider =========' ;;
 			esac
 		fi
+	done
+	exit 0
+fi
+
+if [ -n "$LIST" ]; then
+	for dir in /etc/rc.d $local_startup; do
+		[ -n "$VERBOSE" ] && echo "From ${dir}:"
+		[ -d ${dir} ] && /bin/ls -1 ${dir}
 	done
 	exit 0
 fi
