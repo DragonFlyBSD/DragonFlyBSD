@@ -62,7 +62,7 @@ struct tls_tcb {
 struct tls_dtv {
 	uintptr_t dtv_generation;
 	uintptr_t dtv_max_index;
-	void *dtv_offset[__ARRAY_ZERO];
+	void *dtv_offset[];
 };
 
 /*

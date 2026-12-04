@@ -435,12 +435,6 @@
 	    __attribute__((__format__ (__strftime__, fmtarg, firstvararg)))
 #endif
 
-#if !__GNUC_PREREQ__(3, 0)
-#define	__ARRAY_ZERO	0
-#else
-#define	__ARRAY_ZERO
-#endif
-
 /*
  * A convenient constructor macro, GCC 4.3.0 added priority support to
  * constructors, provide a compatible interface for both.
