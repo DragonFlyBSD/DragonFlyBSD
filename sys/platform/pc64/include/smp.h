@@ -37,7 +37,7 @@ extern int current_postcode;  /** XXX currently in mp_machdep.c */
 			current_postcode |= (((X) << 4) & 0xf0), \
 			outb(0x80, current_postcode)
 
-
+#include <sys/cpumask.h>
 #include <machine_base/apic/apicreg.h>
 #include <machine/pcb.h>
 

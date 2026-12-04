@@ -31,24 +31,14 @@
  * $FreeBSD: src/sys/amd64/include/cpufunc.h,v 1.139 2004/01/28 23:53:04 peter Exp $
  */
 
-/*
- * Functions to provide access to special i386 instructions.
- * This in included in sys/systm.h, and that file should be
- * used in preference to this.
- */
-
 #ifndef _CPU_CPUFUNC_H_
 #define	_CPU_CPUFUNC_H_
 
 #include <sys/cdefs.h>
-#include <sys/thread.h>
-#include <machine/clock.h>
-#include <machine/psl.h>
-#include <machine/smp.h>
+#include <machine/clock.h>	/* for tsc_uclock_t */
+#include <machine/smp.h>	/* for smp_active_mask */
 
-struct thread;
 struct region_descriptor;
-struct pmap;
 
 __BEGIN_DECLS
 
@@ -63,10 +53,6 @@ __BEGIN_DECLS
 #define writeq(va, d)	(*(volatile u_int64_t *) (va) = (d))
 
 #ifdef	__GNUC__
-
-#include <machine/lock.h>		/* XXX */
-
-struct trapframe;
 
 static __inline void
 breakpoint(void)
@@ -707,6 +693,8 @@ cpu_invltlb(void)
 }
 
 #endif
+
+struct trapframe;
 
 void smp_invltlb(void);
 void smp_sniff(void);
