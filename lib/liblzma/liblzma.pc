@@ -1,9 +1,5 @@
-#
+# SPDX-License-Identifier: 0BSD
 # Author: Lasse Collin
-#
-# This file has been put into the public domain.
-# You can do whatever you want with this file.
-#
 
 prefix=/usr
 exec_prefix=/usr
@@ -12,8 +8,10 @@ includedir=/usr/include
 
 Name: liblzma
 Description: General purpose data compression library
+License: 0BSD
 URL: https://tukaani.org/xz/
-Version: 5.2.5
+Version: 5.8.5
 Cflags: -I${includedir}
+Cflags.private: -DLZMA_API_STATIC
 Libs: -L${libdir} -llzma
 Libs.private:  
