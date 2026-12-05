@@ -191,7 +191,7 @@ int drm_getclient(struct drm_device *dev, void *data,
 	 */
 	if (client->idx == 0) {
 		client->auth = file_priv->authenticated;
-		client->pid = curproc->p_pid;
+		client->pid = task_pid_vnr(current);
 		client->uid = -1;
 		client->magic = 0;
 		client->iocs = 0;

@@ -228,7 +228,7 @@ void drm_file_free(struct drm_file *file)
 	dev = file->minor->dev;
 
 	DRM_DEBUG("pid = %d, device = 0x%p, open_count = %d\n",
-		  curproc->p_pid,
+		  task_pid_nr(current),
 		  dev,
 		  dev->open_count);
 
@@ -487,7 +487,7 @@ static int drm_open_helper(struct cdev *kdev, int flags,
 		return -EINVAL;
 #endif
 
-	DRM_DEBUG("pid = %d, minor = %d\n", DRM_CURRENTPID, minor->index);
+	DRM_DEBUG("pid = %d, minor = %d\n", task_pid_nr(current), minor->index);
 
 	priv = drm_file_alloc(minor);
 	if (IS_ERR(priv))
