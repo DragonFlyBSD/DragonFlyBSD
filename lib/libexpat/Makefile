@@ -5,7 +5,8 @@ EXPAT=		${.CURDIR}/../../contrib/expat
 LIB=		bsdxml
 SHLIB_MAJOR=	4
 SHLIBDIR?=	/lib
-SRCS=		xmlparse.c xmlrole.c xmltok.c
+SRCS=		xcs.c xmlparse.c xmltok.c xmlrole.c \
+		random_dev_urandom.c random_getrandom.c
 INCS=		bsdxml.h bsdxml_external.h
 MAN=		libbsdxml.3
 
@@ -16,19 +17,12 @@ CLEANFILES=	bsdxml.h bsdxml_external.h
 
 WARNS?=		2
 
-# OK, so it is not entirely unadultered: we ammend the COPYING
-# to point people to the right place, get rid of some VMS stuff
-# and use FreeBSD style indempotency #ifndefs. We also want to
-# point it at the new bsdxml_external.h rather than the old
-# expat_external.h file.
-#
+# Modify and rename expat.h -> bsdxml.h
 bsdxml.h: expat.h
-	unifdef -U__VMS < ${.ALLSRC} | \
-	sed -e 's/XmlParse_INCLUDED/_BSD_XML_H_/' \
-	    -e 's/COPYING/src\/contrib\/expat\/COPYING/' \
-	    -e 's/expat_external/bsdxml_external/' \
-		> ${.TARGET}
+	sed -e 's/Expat_INCLUDED/_BSD_XML_H_/' \
+	    -e 's/expat_external/bsdxml_external/' ${.ALLSRC} > ${.TARGET}
 
+# install expat_external.h as bsdxml_external.h
 bsdxml_external.h: expat_external.h
 	cp ${.ALLSRC} ${.TARGET}
 
