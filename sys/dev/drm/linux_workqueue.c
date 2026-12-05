@@ -586,4 +586,6 @@ destroy_work_on_stack(struct work_struct *work)
 void
 destroy_delayed_work_on_stack(struct delayed_work *work)
 {
+	callout_terminate(&work->timer);
+	lockuninit(&work->dw_lock);
 }
