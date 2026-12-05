@@ -58,16 +58,38 @@
 
 static inline void __free_page(struct page *page)
 {
-	vm_page_freezwq((vm_page_t)page);
+	/*
+	 * vm_page_free_contig() frees ordinary pages like vm_page_freezwq()
+	 * and returns pages from the low DMA reserve to that reserve.
+	 */
+	vm_page_free_contig((vm_page_t)page, PAGE_SIZE);
 }
 
 static inline struct page * alloc_page(int flags)
 {
-	vm_paddr_t high = BUS_SPACE_MAXADDR;
-	int vmflags = VM_ALLOC_NORMAL | VM_ALLOC_SYSTEM | VM_ALLOC_INTERRUPT;
+	int vmflags;
 
-	if (flags & GFP_DMA32)
-		high = BUS_SPACE_MAXADDR_32BIT;
+	if (flags & GFP_DMA32) {
+		struct page *page;
+		vm_page_t m;
+
+		/*
+		 * Only the low DMA reserve is below the 4GB limit.  Such a
+		 * page is PG_FICTITIOUS and permanently wired, so
+		 * __free_page() has to return it with vm_page_free_contig().
+		 */
+		page = (struct page *)vm_page_alloc_contig(0LLU,
+		    BUS_SPACE_MAXADDR_32BIT, PAGE_SIZE, PAGE_SIZE,
+		    PAGE_SIZE, VM_MEMATTR_DEFAULT);
+		if (page != NULL && (flags & __GFP_ZERO)) {
+			m = (vm_page_t)page;
+			pmap_zero_page(VM_PAGE_TO_PHYS(m));
+			m->valid = VM_PAGE_BITS_ALL;
+		}
+		return page;
+	}
+
+	vmflags = VM_ALLOC_NORMAL | VM_ALLOC_SYSTEM | VM_ALLOC_INTERRUPT;
 	if (flags & __GFP_ZERO)
 		vmflags |= VM_ALLOC_ZERO;
 	return (struct page *)vm_page_alloczwq(0, vmflags);
