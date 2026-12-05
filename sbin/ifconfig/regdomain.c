@@ -109,7 +109,7 @@ start_element(void *data, const char *name, const char **attr)
 	if (iseq(name, "netband") && mt->curband == NULL && mt->rd != NULL) {
 		if (mode == NULL) {
 			warnx("no mode for netband at line %ld",
-			    XML_GetCurrentLineNumber(mt->parser));
+			    XML_GetCurrentLineNumber64(mt->parser));
 			return;
 		}
 		if (iseq(mode, "11b"))
@@ -130,19 +130,19 @@ start_element(void *data, const char *name, const char **attr)
 			mt->curband = &bands_unknown;
 			warnx("unknown netband mode \"%s\" at line %ld",
 			    __DECONST(char *, mode),
-			    XML_GetCurrentLineNumber(mt->parser));
+			    XML_GetCurrentLineNumber64(mt->parser));
 		}
 		return;
 	}
 	if (mt->curband == &bands_unknown) {
 		warnx("ignore \"%s\" of unknown netband at line %ld",
-		    name, XML_GetCurrentLineNumber(mt->parser));
+		    name, XML_GetCurrentLineNumber64(mt->parser));
 		return;
 	}
 	if (iseq(name, "band") && mt->netband == NULL) {
 		if (mt->curband == NULL) {
 			warnx("band without enclosing netband at line %ld",
-			    XML_GetCurrentLineNumber(mt->parser));
+			    XML_GetCurrentLineNumber64(mt->parser));
 			return;
 		}
 		mt->netband = calloc(1, sizeof(struct netband));
@@ -153,7 +153,7 @@ start_element(void *data, const char *name, const char **attr)
 		/* XXX handle inlines and merge into table? */
 		if (mt->netband->band != NULL) {
 			warnx("duplicate freqband at line %ld ignored",
-			    XML_GetCurrentLineNumber(mt->parser));
+			    XML_GetCurrentLineNumber64(mt->parser));
 			/* XXX complain */
 		} else
 			mt->netband->band = (void *)strdup(ref);
@@ -235,7 +235,7 @@ decode_flag(struct mystate *mt, const char *p, int len)
 		if (len == flags[i].len && iseq(p, flags[i].name))
 			return flags[i].value;
 	warnx("unknown flag \"%.*s\" at line %ld ignored",
-	    len, p, XML_GetCurrentLineNumber(mt->parser));
+	    len, p, XML_GetCurrentLineNumber64(mt->parser));
 	return 0;
 }
 
@@ -275,7 +275,7 @@ end_element(void *data, const char *name)
 			mt->netband->flags |= decode_flag(mt, p, len);
 		else {
 			warnx("flags without freqband or netband at line %ld ignored",
-			    XML_GetCurrentLineNumber(mt->parser));
+			    XML_GetCurrentLineNumber64(mt->parser));
 		}
 		goto done;
 	}
@@ -324,7 +324,7 @@ end_element(void *data, const char *name)
 
 	if (len != 0) {
 		warnx("unexpected XML token \"%s\" data \"%s\" at line %ld",
-		    name, p, XML_GetCurrentLineNumber(mt->parser));
+		    name, p, XML_GetCurrentLineNumber64(mt->parser));
 		/* XXX goto done? */
 	}
 	/* </freqband> */
@@ -343,11 +343,11 @@ end_element(void *data, const char *name)
 	if (iseq(name, "band") && mt->netband != NULL) {
 		if (mt->netband->band == NULL) {
 			warnx("no freqbands for band at line %ld",
-			   XML_GetCurrentLineNumber(mt->parser));
+			   XML_GetCurrentLineNumber64(mt->parser));
 		}
 		if (mt->netband->maxPower == 0) {
 			warnx("no maxpower for band at line %ld",
-			   XML_GetCurrentLineNumber(mt->parser));
+			   XML_GetCurrentLineNumber64(mt->parser));
 		}
 		/* default max power w/ DFS to max power */
 		if (mt->netband->maxPowerDFS == 0)
@@ -364,15 +364,15 @@ end_element(void *data, const char *name)
 	if (iseq(name, "country") && mt->country != NULL) {
 		if (mt->country->code == NO_COUNTRY) {
 			warnx("no ISO cc for country at line %ld",
-			   XML_GetCurrentLineNumber(mt->parser));
+			   XML_GetCurrentLineNumber64(mt->parser));
 		}
 		if (mt->country->name == NULL) {
 			warnx("no name for country at line %ld",
-			   XML_GetCurrentLineNumber(mt->parser));
+			   XML_GetCurrentLineNumber64(mt->parser));
 		}
 		if (mt->country->rd == NULL) {
 			warnx("no regdomain reference for country at line %ld",
-			   XML_GetCurrentLineNumber(mt->parser));
+			   XML_GetCurrentLineNumber64(mt->parser));
 		}
 		mt->country = NULL;
 		goto done;
@@ -438,7 +438,7 @@ lib80211_regdomain_readconfig(struct regdata *rdp, const void *p, size_t len)
 	if (XML_Parse(mt->parser, p, len, 1) != XML_STATUS_OK) {
 		warnx("%s: %s at line %ld", __func__,
 		   XML_ErrorString(XML_GetErrorCode(mt->parser)),
-		   XML_GetCurrentLineNumber(mt->parser));
+		   XML_GetCurrentLineNumber64(mt->parser));
 		return -1;
 	}
 	XML_ParserFree(mt->parser);
