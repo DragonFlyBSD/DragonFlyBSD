@@ -44,6 +44,8 @@
 #include <linux/err.h>
 #include <linux/shrinker.h>
 
+#include <machine/vmparam.h>
+
 #include <asm/page.h>
 #include <asm/pgtable.h>
 #include <asm/processor.h>
@@ -181,7 +183,7 @@ put_page(struct page *page)
 static inline void *
 page_address(const struct page *page)
 {
-	return (void *)VM_PAGE_TO_PHYS((const struct vm_page *)page);
+	return (void *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS((const struct vm_page *)page));
 }
 
 void * kvmalloc_array(size_t n, size_t size, gfp_t flags);
