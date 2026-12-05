@@ -177,7 +177,6 @@ function portsmon (origin) {
 	var portparts = origin.split('/');
 	var nameparts = portparts[1].split('@');
 	var FPClink = '<a title="portsmon for "' + origin + '" href="https://www.freshports.org/' + portparts[0] + '/' + nameparts[0] + '">' + origin + '</a>';
-	var NPSlink = '<a title="pkgsrc.se overview" href="http://pkgsrc.se/' + origin + '">' + origin + '</a>';
 	return FPClink;
 }
 
