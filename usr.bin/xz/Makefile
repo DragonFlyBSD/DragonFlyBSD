@@ -16,11 +16,15 @@ XZDIR=	${.CURDIR}/../../contrib/xz/src
 
 .PATH: ${XZDIR}/xz
 SRCS=	main.c args.c coder.c file_io.c hardware.c message.c \
-	mytime.c list.c options.c signals.c suffix.c util.c
+	mytime.c sandbox.c options.c signals.c suffix.c util.c
 
 .PATH: ${XZDIR}/common
-SRCS+=	tuklib_exit.c tuklib_mbstr_fw.c tuklib_mbstr_width.c \
-	tuklib_open_stdxxx.c tuklib_progname.c
+SRCS+=	tuklib_open_stdxxx.c tuklib_progname.c tuklib_exit.c \
+	tuklib_mbstr_fw.c tuklib_mbstr_nonprint.c \
+	tuklib_mbstr_width.c tuklib_mbstr_wrap.c
+
+# MAIN DECODER
+SRCS+=	list.c
 
 WARNS?=	3
 
@@ -40,35 +44,76 @@ CFLAGS+=	-I${LZMADIR}/api
 LZMADIR=	${XZDIR}/liblzma
 SRCS+=		${XZMT_SRCS}
 FLAGS_GROUPS=	threaded
-threaded_FLAGS=	-DTUKLIB_SYMBOL_PREFIX=lzma_ -I${LZMADIR}/common
-threaded_FLAGS+=-I${LZMADIR}/check -I${LZMADIR}/lz -I${LZMADIR}/lzma
-threaded_FLAGS+=-I${LZMADIR}/rangecoder -I${LZMADIR}/delta -I${LZMADIR}/simple
+threaded_FLAGS=	\
+	-DTUKLIB_SYMBOL_PREFIX=lzma_ \
+	-I${LZMADIR}/common \
+	-I${LZMADIR}/check \
+	-I${LZMADIR}/lz \
+	-I${LZMADIR}/lzma \
+	-I${LZMADIR}/rangecoder \
+	-I${LZMADIR}/delta \
+	-I${LZMADIR}/simple
 threaded_FLAGS_FILES+=	${XZMT_SRCS}
 .PATH: ${LZMADIR}/common ${LZMADIR}/check ${LZMADIR}/lz ${LZMADIR}/lzma
 .PATH: ${LZMADIR}/rangecoder ${LZMADIR}/delta ${LZMADIR}/simple
 .endif
 
 # Subset of liblzma with threading enabled.
-XZMT_SRCS=	tuklib_cpucores.c tuklib_physmem.c
-XZMT_SRCS+=	hardware_cputhreads.c outqueue.c stream_encoder_mt.c
-XZMT_SRCS+= 	alone_decoder.c alone_encoder.c block_buffer_encoder.c \
-		block_header_decoder.c block_header_encoder.c block_decoder.c \
-		block_encoder.c block_util.c common.c easy_preset.c index.c \
-		index_decoder.c index_encoder.c index_hash.c
-XZMT_SRCS+=	filter_common.c filter_decoder.c filter_encoder.c \
-		filter_flags_decoder.c filter_flags_encoder.c
-XZMT_SRCS+=	stream_flags_common.c hardware_physmem.c stream_decoder.c \
-		stream_encoder.c stream_flags_decoder.c stream_flags_encoder.c \
-		vli_decoder.c vli_encoder.c vli_size.c sha256.c
-XZMT_SRCS+=	check.c crc32_fast.c crc64_fast.c crc32_table.c crc64_table.c
-XZMT_SRCS+=	lz_decoder.c lz_encoder.c lz_encoder_mf.c
-XZMT_SRCS+=	fastpos_table.c lzma_decoder.c lzma_encoder.c \
-		lzma_encoder_presets.c lzma_encoder_optimum_fast.c \
-		lzma_encoder_optimum_normal.c lzma2_decoder.c lzma2_encoder.c
+
+# CHECK
+XZMT_SRCS+=	check.c crc32_fast.c crc64_fast.c sha256.c
+
+# LIBLZMA COMMON REQUIRED
+XZMT_SRCS+=	common.c block_util.c easy_preset.c filter_common.c \
+		hardware_physmem.c index.c stream_flags_common.c \
+		string_conversion.c vli_size.c
+
+# LIBLZMA COMMON ENCODER
+XZMT_SRCS+=	alone_encoder.c block_buffer_encoder.c block_encoder.c \
+		block_header_encoder.c easy_buffer_encoder.c easy_encoder.c \
+		easy_encoder_memusage.c filter_buffer_encoder.c filter_encoder.c \
+		filter_flags_encoder.c index_encoder.c stream_buffer_encoder.c \
+		stream_encoder.c stream_flags_encoder.c vli_encoder.c \
+		microlzma_encoder.c
+
+# LIBLZMA COMMON THREADS
+XZMT_SRCS+=	stream_encoder_mt.c hardware_cputhreads.c outqueue.c \
+		stream_decoder_mt.c
+
+# LIBLZMA COMMON DECODER
+XZMT_SRCS+=	alone_decoder.c auto_decoder.c block_buffer_decoder.c \
+		block_decoder.c block_header_decoder.c easy_decoder_memusage.c \
+		file_info.c filter_buffer_decoder.c filter_decoder.c \
+		filter_flags_decoder.c index_decoder.c index_hash.c \
+		stream_buffer_decoder.c stream_decoder.c stream_flags_decoder.c \
+		vli_decoder.c microlzma_decoder.c
+
+# LIBLZMA COMMON LZIP DECODER
+XZMT_SRCS+=	lzip_decoder.c
+
+# LIBLZMA LZ
+XZMT_SRCS+=	lz_decoder.c lz_encoder_mf.c lz_encoder.c
+
+# LIBLZMA LZMA
+XZMT_SRCS+=	lzma_encoder_presets.c lzma_encoder.c lzma_encoder_optimum_fast.c \
+		lzma_encoder_optimum_normal.c fastpos_table.c lzma_decoder.c
+
+# LIBLZMA LZMA2
+XZMT_SRCS+=	lzma2_decoder.c lzma2_encoder.c
+
+# LIBLZMA RANGECODER
 XZMT_SRCS+=	price_table.c
+
+# LIBLZMA DELTA
 XZMT_SRCS+=	delta_common.c delta_encoder.c delta_decoder.c
-XZMT_SRCS+=	simple_coder.c simple_decoder.c simple_encoder.c \
-		arm.c armthumb.c ia64.c powerpc.c sparc.c x86.c
+
+# LIBLZMA SIMPLE
+XZMT_SRCS+=	simple_coder.c simple_encoder.c simple_decoder.c \
+		x86.c powerpc.c ia64.c arm.c armthumb.c arm64.c sparc.c riscv.c
+
+# COMMON
+XZMT_SRCS+=	tuklib_physmem.c tuklib_cgroup.c tuklib_cpucores.c
+
 
 .PATH: ${XZDIR}/scripts
 SCRIPTS=	xzdiff xzgrep xzmore
@@ -85,6 +130,7 @@ ${SCRIPTS}:	${.TARGET}.in
 	    -e s,@PACKAGE_BUGREPORT@,${PKG_BUG:Q},g ${.ALLSRC} > ${.TARGET}
 
 CLEANFILES=	${SCRIPTS}
+
 LINKS+=	${SCRIPTSDIR}/xzdiff ${SCRIPTSDIR}/xzcmp \
 	${SCRIPTSDIR}/xzgrep ${SCRIPTSDIR}/xzegrep \
 	${SCRIPTSDIR}/xzgrep ${SCRIPTSDIR}/xzfgrep \
@@ -94,6 +140,7 @@ LINKS+=	${SCRIPTSDIR}/xzdiff ${SCRIPTSDIR}/xzcmp \
 	${SCRIPTSDIR}/xzgrep ${SCRIPTSDIR}/lzegrep \
 	${SCRIPTSDIR}/xzgrep ${SCRIPTSDIR}/lzfgrep \
 	${SCRIPTSDIR}/xzmore ${SCRIPTSDIR}/lzmore
+
 MLINKS+=xzdiff.1 xzcmp.1 \
 	xzgrep.1 xzegrep.1 \
 	xzgrep.1 xzfgrep.1 \
