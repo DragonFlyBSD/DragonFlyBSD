@@ -1528,12 +1528,10 @@ static int i915_driver_init_hw(struct drm_i915_private *dev_priv)
 	 * device. The kernel then disables that interrupt source and so
 	 * prevents the other device from working properly.
 	 */
-#if 0
 	if (INTEL_GEN(dev_priv) >= 5) {
 		if (pci_enable_msi(pdev) < 0)
 			DRM_DEBUG_DRIVER("can't enable MSI");
 	}
-#endif
 
 	ret = intel_gvt_init(dev_priv);
 	if (ret)
@@ -1550,10 +1548,8 @@ static int i915_driver_init_hw(struct drm_i915_private *dev_priv)
 	return 0;
 
 err_msi:
-#if 0
 	if (pdev->msi_enabled)
 		pci_disable_msi(pdev);
-#endif
 	pm_qos_remove_request(&dev_priv->pm_qos);
 err_ggtt:
 	i915_ggtt_cleanup_hw(dev_priv);
@@ -1568,12 +1564,10 @@ err_perf:
  */
 static void i915_driver_cleanup_hw(struct drm_i915_private *dev_priv)
 {
-#if 0
 	struct pci_dev *pdev = dev_priv->drm.pdev;
 
 	if (pdev->msi_enabled)
 		pci_disable_msi(pdev);
-#endif
 
 	i915_perf_fini(dev_priv);
 
