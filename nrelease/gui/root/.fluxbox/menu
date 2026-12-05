@@ -28,7 +28,7 @@
 			[wallpapers] (/root/.fluxbox/backgrounds) {Esetroot -s}
 		[end]
 		[submenu] (System Styles) {Choose a style...}
-    		[stylesdir] (/usr/pkg/share/fluxbox/styles)
+    		[stylesdir] (/usr/local/share/fluxbox/styles)
 		[end]
 		[submenu] (User Styles) {Choose a style...}
     		[stylesdir] (~/.fluxbox/styles)

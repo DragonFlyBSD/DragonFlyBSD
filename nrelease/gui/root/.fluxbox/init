@@ -76,7 +76,7 @@ session.screen0.rootCommand: Esetroot -s /root/.fluxbox/backgrounds/dragonfly.pn
 session.tabPadding:	0
 session.keyFile:	~/.fluxbox/keys
 session.ignoreBorder:	false
-session.styleFile:	/usr/pkg/share/fluxbox/styles/Nyz
+session.styleFile:	/usr/local/share/fluxbox/styles/Nyz
 session.tabsAttachArea:	Window
 session.colorsPerChannel:	4
 session.menuFile:	~/.fluxbox/menu

@@ -1,6 +1,6 @@
 table Icon
   Caption: Install 
-  Command: /usr/pkg/bin/urxvt -e ~/installDragonFly.sh
+  Command: /usr/local/bin/urxvt -e ~/installDragonFly.sh
   Icon: /root/.idesktop/install.png
   Width: 64
   Height: 64

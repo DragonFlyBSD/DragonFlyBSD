@@ -38,7 +38,7 @@ ttyv4	"/usr/libexec/getty Pc"		cons25	on  secure ifexists
 ttyv5	"/usr/libexec/getty Pc"		cons25	on  secure ifexists
 ttyv6	"/usr/libexec/getty Pc"		cons25	on  secure ifexists
 ttyv7	"/usr/libexec/getty Pc"		cons25	on  secure ifexists
-ttyv8	"/usr/pkg/bin/xdm -nodaemon"	xterm	off secure
+ttyv8	"/usr/local/bin/xdm -nodaemon"	xterm	off secure
 # Serial terminals - keep it simple
 #
 ttyd0	"/usr/libexec/getty std.9600"	dialup	on secure ifconsole

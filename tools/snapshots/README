@@ -16,5 +16,5 @@ use chroot = yes
 
     Another machine can mirror the snapshots using something like this:
 
-    lockf -ks -t 0 /root/adm/.rsynclock2 /usr/pkg/bin/rsync -aHS	\
+    lockf -ks -t 0 /root/adm/.rsynclock2 rsync -aHS \
 	snapshotbox.domain::snapshots/ /archive/snapshots/

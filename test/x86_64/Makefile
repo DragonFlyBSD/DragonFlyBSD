@@ -10,8 +10,8 @@ QEMU ?= qemu-0.10.6
 ROOTSIZE ?= 2048M
 
 .if defined(WITHSDL)
-QEMU_SDL_OPT ?= --extra-cflags=-I/usr/pkg/include \
-		--extra-ldflags=-L/usr/pkg/lib
+QEMU_SDL_OPT ?= --extra-cflags=-I/usr/local/include \
+		--extra-ldflags=-L/usr/local/lib
 .else
 QEMU_SDL_OPT ?= --disable-sdl
 .endif
@@ -78,11 +78,11 @@ clean: check
 
 # Build qemu for Intel 32 and 64 bit environments
 #
-# If configuring with sdl support from pkgsrc add the following
-# options to the configure command:
+# If configuring with sdl support from a dports-installed SDL, add
+# the following options to the configure command:
 #
-#	--extra-cflags=-I/usr/pkg/include
-#	--extra-ldflags=-L/usr/pkg/lib
+#	--extra-cflags=-I/usr/local/include
+#	--extra-ldflags=-L/usr/local/lib
 #
 qemu: checkq sdl
 .if !exists(${QEMUDIR}/${QEMU}.tar.gz)
