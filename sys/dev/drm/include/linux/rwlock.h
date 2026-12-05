@@ -27,6 +27,13 @@
 #ifndef _LINUX_RWLOCK_H_
 #define _LINUX_RWLOCK_H_
 
+#include <sys/lock.h>
+
+typedef struct lock rwlock_t;
+
+#define rwlock_init(lock)	lockinit((lock), "lrwlock", 0, LK_CANRECURSE)
+#define read_lock(lock)		lockmgr((lock), LK_SHARED)
+#define read_unlock(lock)	lockmgr((lock), LK_RELEASE)
 #define write_lock(lock)	lockmgr((lock), LK_EXCLUSIVE)
 #define write_unlock(lock)	lockmgr((lock), LK_RELEASE)
 
