@@ -403,10 +403,9 @@ and
 .Xr md5 1 .
 It is best to physically md5 the client-box files boxes at least once a
 day, and to test control files such as those found in
-.Pa /etc ,
-.Pa /usr/local/etc
+.Pa /etc
 and
-.Pa /usr/pkg/etc
+.Pa /usr/local/etc
 even more often.  When mismatches are found relative to the base md5
 information the limited-access machine knows is valid, it should scream at
 a sysadmin to go check it out.  A good security script will also check for

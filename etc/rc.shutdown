@@ -40,7 +40,7 @@ trap : 2
 trap : 3	# shouldn't be needed
 
 HOME=/
-PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/pkg/sbin
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin
 export HOME PATH
 
 . /etc/rc.subr
