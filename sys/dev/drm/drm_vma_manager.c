@@ -84,7 +84,7 @@
 void drm_vma_offset_manager_init(struct drm_vma_offset_manager *mgr,
 				 unsigned long page_offset, unsigned long size)
 {
-	lockinit(&mgr->vm_lock, "drmvml", 0, LK_CANRECURSE);
+	rwlock_init(&mgr->vm_lock);
 	drm_mm_init(&mgr->vm_addr_space_mm, page_offset, size);
 }
 EXPORT_SYMBOL(drm_vma_offset_manager_init);
@@ -202,13 +202,13 @@ int drm_vma_offset_add(struct drm_vma_offset_manager *mgr,
 {
 	int ret = 0;
 
-	lockmgr(&mgr->vm_lock, LK_EXCLUSIVE);
+	write_lock(&mgr->vm_lock);
 
 	if (!drm_mm_node_allocated(&node->vm_node))
 		ret = drm_mm_insert_node(&mgr->vm_addr_space_mm,
 					 &node->vm_node, pages);
 
-	lockmgr(&mgr->vm_lock, LK_RELEASE);
+	write_unlock(&mgr->vm_lock);
 
 	return ret;
 }
@@ -228,14 +228,14 @@ EXPORT_SYMBOL(drm_vma_offset_add);
 void drm_vma_offset_remove(struct drm_vma_offset_manager *mgr,
 			   struct drm_vma_offset_node *node)
 {
-	lockmgr(&mgr->vm_lock, LK_EXCLUSIVE);
+	write_lock(&mgr->vm_lock);
 
 	if (drm_mm_node_allocated(&node->vm_node)) {
 		drm_mm_remove_node(&node->vm_node);
 		memset(&node->vm_node, 0, sizeof(node->vm_node));
 	}
 
-	lockmgr(&mgr->vm_lock, LK_RELEASE);
+	write_unlock(&mgr->vm_lock);
 }
 EXPORT_SYMBOL(drm_vma_offset_remove);
 
@@ -272,7 +272,7 @@ int drm_vma_node_allow(struct drm_vma_offset_node *node, struct drm_file *tag)
 	 * is actually used. */
 	new = kmalloc(sizeof(*entry), M_DRM, GFP_KERNEL);
 
-	lockmgr(&node->vm_lock, LK_EXCLUSIVE);
+	write_lock(&node->vm_lock);
 
 	iter = &node->vm_files.rb_node;
 
@@ -302,7 +302,7 @@ int drm_vma_node_allow(struct drm_vma_offset_node *node, struct drm_file *tag)
 	new = NULL;
 
 unlock:
-	lockmgr(&node->vm_lock, LK_RELEASE);
+	write_unlock(&node->vm_lock);
 	kfree(new);
 	return ret;
 }
@@ -327,7 +327,7 @@ void drm_vma_node_revoke(struct drm_vma_offset_node *node,
 	struct drm_vma_offset_file *entry;
 	struct rb_node *iter;
 
-	lockmgr(&node->vm_lock, LK_EXCLUSIVE);
+	write_lock(&node->vm_lock);
 
 	iter = node->vm_files.rb_node;
 	while (likely(iter)) {
@@ -345,7 +345,7 @@ void drm_vma_node_revoke(struct drm_vma_offset_node *node,
 		}
 	}
 
-	lockmgr(&node->vm_lock, LK_RELEASE);
+	write_unlock(&node->vm_lock);
 }
 EXPORT_SYMBOL(drm_vma_node_revoke);
 
@@ -368,7 +368,7 @@ bool drm_vma_node_is_allowed(struct drm_vma_offset_node *node,
 	struct drm_vma_offset_file *entry;
 	struct rb_node *iter;
 
-	lockmgr(&node->vm_lock, LK_EXCLUSIVE);
+	read_lock(&node->vm_lock);
 
 	iter = node->vm_files.rb_node;
 	while (likely(iter)) {
@@ -381,7 +381,7 @@ bool drm_vma_node_is_allowed(struct drm_vma_offset_node *node,
 			iter = iter->rb_left;
 	}
 
-	lockmgr(&node->vm_lock, LK_RELEASE);
+	read_unlock(&node->vm_lock);
 
 	return iter;
 }
