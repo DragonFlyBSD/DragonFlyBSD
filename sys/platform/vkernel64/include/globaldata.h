@@ -38,6 +38,9 @@
 #ifndef _SYS_GLOBALDATA_H_
 #include <sys/globaldata.h>	/* struct globaldata */
 #endif
+#ifndef _SYS_CPUMASK_H_
+#include <sys/cpumask.h>	/* cpumask_t */
+#endif
 #ifndef _SYS_THREAD_H_
 #include <sys/thread.h>		/* struct thread */
 #endif
