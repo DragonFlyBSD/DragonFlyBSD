@@ -99,6 +99,7 @@ request_irq(unsigned int irq, irq_handler_t handler,
 	lockmgr(&irqdata_lock, LK_EXCLUSIVE);
 	SLIST_INSERT_HEAD(&irq_list, irq_entry, id_irq_entries);
 	lockmgr(&irqdata_lock, LK_RELEASE);
+	ddev->pdev->_irq_handler = 1;
 
 	return 0;
 }
@@ -137,6 +138,7 @@ free_irq(unsigned int irq, void *dev_id)
 	lockmgr(&irqdata_lock, LK_EXCLUSIVE);
 	SLIST_REMOVE(&irq_list, irq_entry, irq_data, id_irq_entries);
 	lockmgr(&irqdata_lock, LK_RELEASE);
+	ddev->pdev->_irq_handler = 0;
 	kfree(irq_entry);
 }
 

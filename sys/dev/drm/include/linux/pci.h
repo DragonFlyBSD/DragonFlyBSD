@@ -85,12 +85,14 @@ struct pci_dev {
 	void *pci_dev_data;
 
 	unsigned int	no_64bit_msi:1;
+	unsigned int	msi_enabled:1;
 	pci_dev_flags_t dev_flags;
 
 	/* DragonFly-specific data */
 	int		_irq_type;
 	struct resource	*_irqr;
 	int		_irqrid;
+	int		_irq_handler;	/* request_irq() installed a handler */
 };
 
 struct pci_bus {
@@ -408,6 +410,9 @@ pci_disable_device(struct pci_dev *pdev)
 
 	pci_disable_busmaster(pdev->dev.bsddev);
 }
+
+int pci_enable_msi(struct pci_dev *pdev);
+void pci_disable_msi(struct pci_dev *pdev);
 
 static inline bool pcie_cap_has_devctl(const struct pci_dev *dev)
 {
