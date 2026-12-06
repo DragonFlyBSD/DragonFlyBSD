@@ -362,3 +362,8 @@ ZSTDLIB_1.1.1 {
     ZDICT_trainFromBuffer_legacy;
     ZDICT_trainFromBuffer_unsafe_legacy;
 };
+
+ZSTDLIB_1.6.0 {
+    ZSTD_defaultCLevel;
+    ZSTD_isDeterministicBuild;
+};
