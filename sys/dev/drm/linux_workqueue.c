@@ -97,6 +97,8 @@ wq_worker_thread(void *arg)
 	lockmgr(&worker->worker_lock, LK_RELEASE);
 }
 
+static struct workqueue_worker *_workqueue_worker(struct workqueue_struct *wq);
+
 /*
  * Return false if work was already on a queue
  * Return true and queue it if this was not the case
@@ -105,22 +107,73 @@ static bool
 _queue_work_worker(struct workqueue_struct *wq, struct workqueue_worker *worker,
     struct work_struct *work, bool force)
 {
-	struct workqueue_worker *owner;
+	struct workqueue_worker *owner, *target;
+	bool moved = false, switched = false;
 	bool ret = false;
 
 	for (;;) {
 		lockmgr(&worker->worker_lock, LK_EXCLUSIVE);
-		/* Refuse while a cancel or a drain is in progress */
-		if (!force &&
-		    (work->canceling != 0 || wq->nr_drainers != 0)) {
-			lockmgr(&worker->worker_lock, LK_RELEASE);
-			return (false);
-		}
 		owner = work->worker;
+
+		/*
+		 * Another worker owns the hint: a concurrent queue_work()
+		 * moved it after we picked our worker.  Follow it.  A hint
+		 * can be moved at most once per caller, so this loop cannot
+		 * spin on its own state; it never sleeps and holds only one
+		 * worker lock.
+		 */
 		if (owner != NULL && owner != worker) {
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			worker = owner;
 			continue;
+		}
+
+		/*
+		 * The hint was cleared after queue_work() picked our worker
+		 * (a cancel or INIT_WORK()): never claim a worker of another
+		 * workqueue for this call.  Select one of ours, once.
+		 */
+		if (!force && owner == NULL && worker->wq != wq) {
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+			if (switched)
+				return (false);
+			switched = true;
+			worker = _workqueue_worker(wq);
+			continue;
+		}
+
+		/*
+		 * An idle item whose hint names another workqueue: move the
+		 * hint to this workqueue, once per call.  An item that is
+		 * queued or running is never moved.
+		 */
+		if (!force && !moved && owner != NULL &&
+		    worker->wq != wq && !work->on_queue &&
+		    worker->ws_current != work) {
+			if (work->canceling != 0 || wq->nr_drainers != 0) {
+				lockmgr(&worker->worker_lock, LK_RELEASE);
+				return (false);
+			}
+			target = _workqueue_worker(wq);
+			work->worker = target;
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+			worker = target;
+			moved = true;
+			continue;
+		}
+
+		/*
+		 * Insert, in the same critical section as the check.  Refuse
+		 * while a cancel is in progress, while the caller's workqueue
+		 * drains and, when the item is still running on another
+		 * workqueue, while that one drains too, so nothing is ever
+		 * inserted on a draining queue.
+		 */
+		if (!force &&
+		    (work->canceling != 0 || wq->nr_drainers != 0 ||
+		    (worker->wq != wq && worker->wq->nr_drainers != 0))) {
+			lockmgr(&worker->worker_lock, LK_RELEASE);
+			return (false);
 		}
 		if (owner == NULL &&
 		    atomic_cmpset_ptr(&work->worker, NULL, worker) == 0) {
@@ -153,7 +206,10 @@ queue_work(struct workqueue_struct *wq, struct work_struct *work)
 {
 	struct workqueue_worker *worker;
 
-	/* Keep an item on the worker that already owns it. */
+	/*
+	 * Keep an item on the worker that already owns it.  The hint is only
+	 * a preference: _queue_work_worker() moves an idle item to wq.
+	 */
 	worker = work->worker;
 	if (worker == NULL)
 		worker = _workqueue_worker(wq);
@@ -269,6 +325,7 @@ _create_workqueue_common(const char *name, int flags)
 
 		lockinit(&worker->worker_lock, "lwq", 0, 0);
 		STAILQ_INIT(&worker->ws_list_head);
+		worker->wq = wq;
 		if (wq->num_workers > 1) {
 			error = lwkt_create(wq_worker_thread, worker,
 				    &worker->worker_thread, NULL, TDF_NOSTART, i, "%s/%d", name, i);
