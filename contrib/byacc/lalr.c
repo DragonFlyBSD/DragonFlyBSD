@@ -1,4 +1,4 @@
-/* $Id: lalr.c,v 1.14 2021/05/20 23:57:23 tom Exp $ */
+/* $Id: lalr.c,v 1.16 2025/10/08 00:22:08 tom Exp $ */
 
 #include "defs.h"
 
@@ -112,7 +112,7 @@ static void
 set_maxrhs(void)
 {
     Value_t *itemp;
-    Value_t *item_end;
+    const Value_t *item_end;
     int length;
     int max;
 
@@ -526,7 +526,9 @@ static void
 compute_lookaheads(void)
 {
     int i, n;
-    unsigned *fp1, *fp2, *fp3;
+    unsigned *fp1;
+    const unsigned *fp2;
+    unsigned *fp3;
     shorts *sp, *next;
     unsigned *rowp;
 
@@ -586,9 +588,9 @@ traverse(int i)
 {
     unsigned *fp1;
     unsigned *fp2;
-    unsigned *fp3;
+    const unsigned *fp3;
     int j;
-    Value_t *rp;
+    const Value_t *rp;
 
     Value_t height;
     unsigned *base;
@@ -641,7 +643,7 @@ traverse(int i)
 void
 lalr_leaks(void)
 {
-    if (includes != 0)
+    if (includes != NULL)
     {
 	int i;
 
