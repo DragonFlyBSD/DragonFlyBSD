@@ -45,7 +45,7 @@ struct workqueue_worker;
 struct work_struct {
 	STAILQ_ENTRY(work_struct) ws_entries;
 	void	(*func)(struct work_struct *);
-	struct workqueue_worker *worker;
+	struct workqueue_worker *worker; /* last owner, a hint */
 	bool	on_queue;
 	unsigned int canceling;	/* cancels in progress */
 };
@@ -55,6 +55,7 @@ struct workqueue_worker {
 	struct thread *worker_thread;
 	struct lock worker_lock;
 	struct work_struct *ws_current;
+	struct workqueue_struct *wq;
 };
 
 struct workqueue_struct {
