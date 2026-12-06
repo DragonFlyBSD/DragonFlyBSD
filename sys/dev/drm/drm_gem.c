@@ -75,6 +75,7 @@ struct drm_gem_mm {
 	struct drm_mm offset_manager;	/**< Offset mgmt for buffer objects */
 	struct drm_open_hash offset_hash; /**< User token hash table for maps */
 	struct unrhdr *idxunr;
+	struct lock offset_lock; /**< serializes offset_hash and idxunr */
 };
 #endif
 
@@ -145,6 +146,8 @@ drm_gem_init(struct drm_device *dev)
 
 	dev->mm_private = mm;
 
+	lockinit(&mm->offset_lock, "gemoff", 0, 0);
+
 	if (drm_ht_create(&mm->offset_hash, 12)) {
 		kfree(mm);
 		return -ENOMEM;
@@ -170,6 +173,7 @@ drm_gem_destroy(struct drm_device *dev)
 	drm_mm_takedown(&mm->offset_manager);
 	drm_ht_remove(&mm->offset_hash);
 	delete_unrhdr(mm->idxunr);
+	lockuninit(&mm->offset_lock);
 	kfree(mm);
 	dev->mm_private = NULL;
 
@@ -534,8 +538,11 @@ drm_gem_free_mmap_offset(struct drm_gem_object *obj)
 	struct drm_gem_mm *mm = dev->mm_private;
 	struct drm_hash_item *list;
 
-	if (!obj->on_map)
+	lockmgr(&mm->offset_lock, LK_EXCLUSIVE);
+	if (!obj->on_map) {
+		lockmgr(&mm->offset_lock, LK_RELEASE);
 		return;
+	}
 	list = &obj->map_list;
 
 	drm_ht_remove_item(&mm->offset_hash, list);
@@ -543,6 +550,7 @@ drm_gem_free_mmap_offset(struct drm_gem_object *obj)
 	obj->on_map = false;
 
 	drm_vma_offset_remove(dev->vma_offset_manager, &obj->vma_node);
+	lockmgr(&mm->offset_lock, LK_RELEASE);
 }
 EXPORT_SYMBOL(drm_gem_free_mmap_offset);
 
@@ -570,20 +578,31 @@ drm_gem_create_mmap_offset_size(struct drm_gem_object *obj, size_t size)
 	struct drm_gem_mm *mm = dev->mm_private;
 	int ret = 0;
 
+	lockmgr(&mm->offset_lock, LK_EXCLUSIVE);
+
 	if (obj->on_map)
-		return (0);
- 
+		goto out;
+
 	obj->map_list.key = alloc_unr(mm->idxunr);
 	ret = drm_ht_insert_item(&mm->offset_hash, &obj->map_list);
 	if (ret != 0) {
 		DRM_ERROR("failed to add to map hash\n");
 		free_unr(mm->idxunr, obj->map_list.key);
-		return (ret);
+		goto out;
 	}
 	obj->on_map = true;
 
-	return drm_vma_offset_add(dev->vma_offset_manager, &obj->vma_node,
-				  size / PAGE_SIZE);
+	ret = drm_vma_offset_add(dev->vma_offset_manager, &obj->vma_node,
+				 size / PAGE_SIZE);
+	if (ret != 0) {
+		drm_ht_remove_item(&mm->offset_hash, &obj->map_list);
+		free_unr(mm->idxunr, obj->map_list.key);
+		obj->on_map = false;
+	}
+
+out:
+	lockmgr(&mm->offset_lock, LK_RELEASE);
+	return (ret);
 }
 EXPORT_SYMBOL(drm_gem_create_mmap_offset_size);
 
@@ -1083,18 +1102,21 @@ int
 drm_gem_mmap_single(struct drm_device *dev, vm_ooffset_t *offset, vm_size_t size,
     struct vm_object **obj_res, int nprot)
 {
+	struct drm_gem_mm *mm = dev->mm_private;
 	struct drm_gem_object *gem_obj;
 	struct vm_object *vm_obj;
 
 	DRM_LOCK(dev);
+	lockmgr(&mm->offset_lock, LK_EXCLUSIVE);
 	gem_obj = drm_gem_object_from_offset(dev, *offset);
 	DRM_DEBUG("gem_obj=%p, offset=0x%lx\n", gem_obj, *offset);
-	if (gem_obj == NULL) {
+	if (gem_obj == NULL || !kref_get_unless_zero(&gem_obj->refcount)) {
+		lockmgr(&mm->offset_lock, LK_RELEASE);
 		DRM_UNLOCK(dev);
 		return (EINVAL);
 	}
 
-	drm_gem_object_reference(gem_obj);
+	lockmgr(&mm->offset_lock, LK_RELEASE);
 	DRM_UNLOCK(dev);
 	vm_obj = cdev_pager_allocate(gem_obj, OBJT_MGTDEVICE,
 	    dev->driver->gem_vm_ops, size, nprot,
