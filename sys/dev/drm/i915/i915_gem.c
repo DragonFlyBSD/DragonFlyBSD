@@ -6358,6 +6358,7 @@ i915_gem_pager_ctor(void *handle, vm_ooffset_t size, vm_prot_t prot,
     vm_ooffset_t foff, struct ucred *cred, u_short *color)
 {
 	*color = 0; /* XXXKIB */
+	drm_gem_object_reference(handle);
 	return (0);
 }
 

@@ -1099,10 +1099,9 @@ drm_gem_mmap_single(struct drm_device *dev, vm_ooffset_t *offset, vm_size_t size
 	vm_obj = cdev_pager_allocate(gem_obj, OBJT_MGTDEVICE,
 	    dev->driver->gem_vm_ops, size, nprot,
 	    DRM_GEM_MAPPING_MAPOFF(*offset), curthread->td_ucred);
-	if (vm_obj == NULL) {
-		drm_gem_object_unreference_unlocked(gem_obj);
+	drm_gem_object_unreference_unlocked(gem_obj);
+	if (vm_obj == NULL)
 		return (EINVAL);
-	}
 	*offset = DRM_GEM_MAPPING_MAPOFF(*offset);
 	*obj_res = vm_obj;
 	return (0);
