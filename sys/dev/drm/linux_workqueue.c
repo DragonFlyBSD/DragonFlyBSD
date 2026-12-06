@@ -100,8 +100,9 @@ wq_worker_thread(void *arg)
 static struct workqueue_worker *_workqueue_worker(struct workqueue_struct *wq);
 
 /*
- * Return false if work was already on a queue
- * Return true and queue it if this was not the case
+ * Return true if this call queued the work; false if it did not (already
+ * queued, a cancel in progress, a drain refused it, or the reselect below
+ * gave up after the hint was cleared twice).
  */
 static bool
 _queue_work_worker(struct workqueue_struct *wq, struct workqueue_worker *worker,
@@ -175,6 +176,11 @@ _queue_work_worker(struct workqueue_struct *wq, struct workqueue_worker *worker,
 			lockmgr(&worker->worker_lock, LK_RELEASE);
 			return (false);
 		}
+		/*
+		 * Two callers can hold the locks of two different workers and
+		 * both see a NULL hint; the compare-and-set serialises them
+		 * across worker locks.
+		 */
 		if (owner == NULL &&
 		    atomic_cmpset_ptr(&work->worker, NULL, worker) == 0) {
 			lockmgr(&worker->worker_lock, LK_RELEASE);
@@ -209,6 +215,26 @@ queue_work(struct workqueue_struct *wq, struct work_struct *work)
 	/*
 	 * Keep an item on the worker that already owns it.  The hint is only
 	 * a preference: _queue_work_worker() moves an idle item to wq.
+	 *
+	 * The item is queued on a worker of wq unless it is still executing
+	 * on a worker of another workqueue; it then stays there, and
+	 * flush_workqueue() and drain_workqueue() of wq do not wait for it.
+	 * Two callers that queue the same idle item on two workqueues at
+	 * once can also each move the hint, so the call that returns true
+	 * may have queued the item on the other caller's workqueue (not
+	 * observed in the tests).
+	 *
+	 * The return value says whether this call queued the item: false
+	 * means it was already queued, a cancel is in progress, or a drain
+	 * refused it.  Linux also returns false during a cancel (it keeps
+	 * the pending bit set); only for a drain does it return true, since
+	 * it sets the bit before __queue_work() refuses.  A false must not
+	 * be read as "the item is pending".  One rare false is none of
+	 * these: a cancel or INIT_WORK() that clears the hint twice, with
+	 * another queuer setting it in between, makes the second reselect
+	 * give up with nothing queued; unless a cancel is still in
+	 * progress, a delayed work then drops its arm without recording it
+	 * as suppressed.
 	 */
 	worker = work->worker;
 	if (worker == NULL)
@@ -470,6 +496,11 @@ flush_workqueue(struct workqueue_struct *wq)
 /*
  * Wait until a work is done (has been executed)
  * Return true if this function had to wait, and false otherwise
+ *
+ * A work function that frees its item while another thread is in
+ * flush_work() is not supported: this loop re-reads the item after every
+ * wakeup, while Linux's __flush_work() does not touch the item after it has
+ * queued its barrier.  Keep a flushed item alive until flush_work() returns.
  */
 bool
 flush_work(struct work_struct *work)
