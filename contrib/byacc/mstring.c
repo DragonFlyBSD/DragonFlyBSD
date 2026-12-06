@@ -1,4 +1,4 @@
-/* $Id: mstring.c,v 1.9 2019/11/19 23:54:53 tom Exp $ */
+/* $Id: mstring.c,v 1.11 2024/12/14 16:48:04 tom Exp $ */
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -31,7 +31,7 @@ msprintf(struct mstring *s, const char *fmt, ...)
     {
 	buf_ptr = malloc(buf_len = 4096);
     }
-    if (buf_ptr == 0)
+    if (buf_ptr == NULL)
     {
 	return;
     }
@@ -40,15 +40,15 @@ msprintf(struct mstring *s, const char *fmt, ...)
     do
     {
 	va_start(args, fmt);
-	len = (size_t) vsnprintf(buf_ptr, buf_len, fmt, args);
+	len = (size_t)vsnprintf(buf_ptr, buf_len, fmt, args);
 	va_end(args);
 	if ((changed = (len > buf_len)) != 0)
 	{
 	    char *new_ptr = realloc(buf_ptr, (buf_len * 3) / 2);
-	    if (new_ptr == 0)
+	    if (new_ptr == NULL)
 	    {
 		free(buf_ptr);
-		buf_ptr = 0;
+		buf_ptr = NULL;
 		return;
 	    }
 	    buf_ptr = new_ptr;
@@ -57,17 +57,17 @@ msprintf(struct mstring *s, const char *fmt, ...)
     while (changed);
 #else
     va_start(args, fmt);
-    len = (size_t) vsprintf(buf_ptr, fmt, args);
+    len = (size_t)vsprintf(buf_ptr, fmt, args);
     va_end(args);
     if (len >= buf_len)
 	return;
 #endif
 
-    if (len > (size_t) (s->end - s->ptr))
+    if (len > (size_t)(s->end - s->ptr))
     {
 	char *new_base;
-	size_t cp = (size_t) (s->ptr - s->base);
-	size_t cl = (size_t) (s->end - s->base);
+	size_t cp = (size_t)(s->ptr - s->base);
+	size_t cl = (size_t)(s->end - s->base);
 	size_t nl = cl;
 	while (len > (nl - cp))
 	    nl = nl + nl + TAIL;
@@ -80,9 +80,9 @@ msprintf(struct mstring *s, const char *fmt, ...)
 	else
 	{
 	    free(s->base);
-	    s->base = 0;
-	    s->ptr = 0;
-	    s->end = 0;
+	    s->base = NULL;
+	    s->ptr = NULL;
+	    s->end = NULL;
 	    return;
 	}
     }
@@ -97,7 +97,7 @@ mputchar(struct mstring *s, int ch)
 	return ch;
     if (s->ptr == s->end)
     {
-	size_t len = (size_t) (s->end - s->base);
+	size_t len = (size_t)(s->end - s->base);
 	if ((s->base = realloc(s->base, len + len + TAIL)))
 	{
 	    s->ptr = s->base + len;
@@ -105,7 +105,7 @@ mputchar(struct mstring *s, int ch)
 	}
 	else
 	{
-	    s->ptr = s->end = 0;
+	    s->ptr = s->end = NULL;
 	    return ch;
 	}
     }
@@ -120,14 +120,14 @@ msnew(void)
 
     if (n)
     {
-	if ((n->base = n->ptr = MALLOC(HEAD)) != 0)
+	if ((n->base = n->ptr = MALLOC(HEAD)) != NULL)
 	{
 	    n->end = n->base + HEAD;
 	}
 	else
 	{
 	    free(n);
-	    n = 0;
+	    n = NULL;
 	}
     }
     return n;
@@ -136,8 +136,8 @@ msnew(void)
 struct mstring *
 msrenew(char *value)
 {
-    struct mstring *r = 0;
-    if (value != 0)
+    struct mstring *r = NULL;
+    if (value != NULL)
     {
 	r = msnew();
 	r->base = value;
@@ -150,7 +150,7 @@ msrenew(char *value)
 char *
 msdone(struct mstring *s)
 {
-    char *r = 0;
+    char *r = NULL;
     if (s)
     {
 	mputc(s, 0);
@@ -210,7 +210,7 @@ void
 mstring_leaks(void)
 {
     free(buf_ptr);
-    buf_ptr = 0;
+    buf_ptr = NULL;
     buf_len = 0;
 }
 #endif

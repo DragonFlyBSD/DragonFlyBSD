@@ -1,4 +1,4 @@
-/* $Id: output.c,v 1.100 2022/01/09 18:03:56 tom Exp $ */
+/* $Id: output.c,v 1.104 2026/01/24 13:47:41 tom Exp $ */
 
 #include "defs.h"
 
@@ -31,6 +31,44 @@ static Value_t *check;
 static int lowzero;
 static long high;
 
+void
+puts_trim(const char *s, FILE * fp)
+{
+    int ch;
+    int trim = 0;
+    const char *t = NULL;
+
+    while ((ch = *s++) != '\0')
+    {
+	if (ch == ' ' || ch == '\t')
+	{
+	    if (trim++ == 0)
+		t = s - 1;
+	}
+	else if (ch == '\r' || ch == '\n')
+	{
+	    trim = 0;
+	    fputc(ch, fp);
+	}
+	else
+	{
+	    if (trim)
+	    {
+		while (t != (s - 1))
+		{
+		    fputc(*t++, fp);
+		}
+		trim = 0;
+	    }
+	    fputc(ch, fp);
+	}
+    }
+    if (trim)
+    {
+	fputc(*t, fp);
+    }
+}
+
 static void
 putc_code(FILE * fp, int c)
 {
@@ -58,7 +96,7 @@ puts_param_types(FILE * fp, param *list, int more)
 {
     param *p;
 
-    if (list != 0)
+    if (list != NULL)
     {
 	for (p = list; p; p = p->next)
 	{
@@ -197,7 +235,7 @@ output_code_lines(FILE * fp, int cl)
 	    fprintf(fp, "\n");
 	}
 	fprintf(fp, "/* %%code \"%s\" block start */\n", code_lines[cl].name);
-	fputs(code_lines[cl].lines, fp);
+	puts_trim(code_lines[cl].lines, fp);
 	fprintf(fp, "/* %%code \"%s\" block end */\n", code_lines[cl].name);
 	if (fp == code_file)
 	{
@@ -836,8 +874,8 @@ pack_vector(int vector)
     int t;
     Value_t loc;
     int ok;
-    Value_t *from;
-    Value_t *to;
+    const Value_t *from;
+    const Value_t *to;
     int newmax;
 
     i = order[vector];
@@ -1109,7 +1147,7 @@ output_ctable(void)
 {
     int i;
     int j;
-    int limit = (conflicts != 0) ? nconflicts : 0;
+    int limit = (conflicts != NULL) ? nconflicts : 0;
 
     if (limit < high)
 	limit = (int)high;
@@ -1128,7 +1166,7 @@ output_ctable(void)
 	else
 	    ++j;
 
-	output_int((conflicts != 0 && i < nconflicts) ? conflicts[i] : -1);
+	output_int((conflicts != NULL && i < nconflicts) ? conflicts[i] : -1);
     }
 
     if (conflicts)
@@ -1178,7 +1216,7 @@ output_actions(void)
 static int
 is_C_identifier(char *name)
 {
-    char *s;
+    const char *s;
     int c;
 
     s = name;
@@ -1287,7 +1325,7 @@ output_defines(FILE * fp)
     {
 	if (unionized)
 	{
-	    if (union_file != 0)
+	    if (union_file != NULL)
 	    {
 		rewind(union_file);
 		while ((c = getc(union_file)) != EOF)
@@ -1382,13 +1420,13 @@ output_debug(void)
     /* symnam[max].                                                     */
 #if defined(YYBTYACC)
     for (i = 0; i < max; ++i)
-	symnam[i] = 0;
+	symnam[i] = NULL;
     for (i = nsyms - 1; i >= 0; --i)
 	symnam[symbol_pval[i]] = symbol_name[i];
     symnam[max + 1] = "illegal-symbol";
 #else
     for (i = 0; i <= max; ++i)
-	symnam[i] = 0;
+	symnam[i] = NULL;
     for (i = ntokens - 1; i >= 2; --i)
 	symnam[symbol_value[i]] = symbol_name[i];
     symnam[0] = "end-of-file";
@@ -1415,11 +1453,14 @@ output_debug(void)
 	output_line("#if YYDEBUG");
     }
 
+    output_line("#ifndef NULL");
+    output_line("#define NULL (void*)0");
+    output_line("#endif");
     start_str_table("name");
     j = 80;
     for (i = 0; i <= max + 1; ++i)
     {
-	if ((s = symnam[i]) != 0)
+	if ((s = symnam[i]) != NULL)
 	{
 	    if (s[0] == '"')
 	    {
@@ -1526,13 +1567,13 @@ output_debug(void)
 	}
 	else
 	{
-	    j += 2;
+	    j += 5;
 	    if (j > 80)
 	    {
 		output_newline();
-		j = 2;
+		j = 5;
 	    }
-	    fprintf(output_file, "0,");
+	    fprintf(output_file, "NULL,");
 	}
     }
     end_table();
@@ -1623,21 +1664,14 @@ output_pure_parser(FILE * fp)
     if (fp == code_file)
 	++outline;
     fprintf(fp, "#define YYPURE %d\n", pure_parser);
-    putc_code(fp, '\n');
-}
-
 #if defined(YY_NO_LEAKS)
-static void
-output_no_leaks(FILE * fp)
-{
-    putc_code(fp, '\n');
-
     if (fp == code_file)
 	++outline;
     fputs("#define YY_NO_LEAKS 1\n", fp);
+#else
     putc_code(fp, '\n');
-}
 #endif
+}
 
 static void
 output_trailing_text(void)
@@ -1645,7 +1679,7 @@ output_trailing_text(void)
     int c, last;
     FILE *in;
 
-    if (line == 0)
+    if (line == NULL)
 	return;
 
     in = input_file;
@@ -2052,7 +2086,7 @@ output_externs(FILE * fp, const char *const section[])
     int i;
     const char *s;
 
-    for (i = 0; (s = section[i]) != 0; ++i)
+    for (i = 0; (s = section[i]) != NULL; ++i)
     {
 	/* prefix non-blank lines that don't start with
 	   C pre-processor directives with 'extern ' */
@@ -2092,9 +2126,6 @@ output(void)
 
     output_prefix(fp);
     output_pure_parser(fp);
-#if defined(YY_NO_LEAKS)
-    output_no_leaks(fp);
-#endif
     output_stored_text(fp);
     output_stype(fp);
 #if defined(YYBTYACC)
