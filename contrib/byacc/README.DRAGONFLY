@@ -1,19 +1,20 @@
-BYACC 20221106
+BYACC 20260126
 ==============
 
 Original source can be downloaded from:
 ftp://ftp.invisible-island.net/byacc
 
-file = byacc-20221106.tgz
-date = November 07, 2022
-size = 896951
-sha1 = a2febacda79b7d25bfb475a5e214d3d97ae548e7
+file   = byacc-20260126.tgz
+date   = 26 January 2026
+size   = 914130
+sha256 = b618c5fb44c2f5f048843db90f7d1b24f78f47b07913c8c7ba8c942d3eb24b00
 
 A list of deleted files is in README.DELETED.
 
 Use "git diff vendor/BYACC contrib/byacc" to see local modifications.
+Currently there are no local modifications.
 
-When upgrading, remember to update usr.bin/byacc/config.h
+When upgrading, remember to update usr.bin/yacc/config.h
 
 This source is used in:
 	usr.bin/yacc

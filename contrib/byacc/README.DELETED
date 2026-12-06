@@ -6,7 +6,6 @@ NOTES
 NO_WARRANTY
 README.BTYACC
 aclocal.m4
-btyaccpar.c
 btyaccpar.skel
 config.guess
 config.sub
@@ -20,4 +19,5 @@ package/
 skel2c
 test/
 vmsbuild.com
+yaccpar.c
 yaccpar.skel

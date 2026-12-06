@@ -92,7 +92,7 @@
 /* #undef STDC_NORETURN */
 
 /* Define to the system name. */
-#define SYSTEM_NAME "dragonfly6.3"
+#define SYSTEM_NAME "dragonfly6.4"
 
 /* "Define to 1 if you want to use dbmalloc for testing." */
 /* #undef USE_DBMALLOC */
