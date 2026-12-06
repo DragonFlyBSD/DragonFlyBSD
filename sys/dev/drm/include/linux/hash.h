@@ -29,22 +29,17 @@
 
 #include <sys/hash.h>
 
-static inline u64 hash_64(u64 val, unsigned int bits)
+#define GOLDEN_RATIO_32 0x61C88647
+#define GOLDEN_RATIO_64 0x61C8864680B583EBull
+
+static inline u32 hash_64(u64 val, unsigned int bits)
 {
-	u64 ret;
-
-	ret = (uint64_t)hash32_buf(&val, sizeof(val), bits);
-
-	return ret >> (64 - bits);
+	return ((u32)((val * GOLDEN_RATIO_64) >> (64 - bits)));
 }
 
 static inline u32 hash_32(u32 val, unsigned int bits)
 {
-	u32 ret;
-
-	ret = hash32_buf(&val, sizeof(val), bits);
-
-	return ret >> (32 - bits);
+	return ((val * GOLDEN_RATIO_32) >> (32 - bits));
 }
 
 #if BITS_PER_LONG == 64	/* amd64 */
