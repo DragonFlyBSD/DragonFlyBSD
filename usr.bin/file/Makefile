@@ -10,6 +10,9 @@ MAGIC=	/usr/share/misc/magic
 PROG=	file
 MAN=	file.1 magic.5
 
+# landlock.c omitted, linux only
+# seccomp.c omitted, requires linkage with libseccomp (linux only)
+
 CFLAGS+= -DHAVE_CONFIG_H -DMAGIC=\"${MAGIC}\"
 CFLAGS+= -I${LIBMAGICDIR}
 

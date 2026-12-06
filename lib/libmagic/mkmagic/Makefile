@@ -3,7 +3,7 @@ CONTRIBDIR=	${.CURDIR}/../../../contrib/file/src
 
 PROG=	mkmagic
 INCS=	magic.h
-SRCS=	apprentice.c encoding.c cdf_time.c funcs.c magic.c print.c ${INCS}
+SRCS=	apprentice.c cdf_time.c encoding.c funcs.c magic.c print.c swap.c ${INCS}
 
 MAGICSHAREDIR=${SHAREDIR}/misc
 MAGIC=	${MAGICSHAREDIR}/magic

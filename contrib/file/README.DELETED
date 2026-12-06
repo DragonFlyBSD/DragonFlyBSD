@@ -1,10 +1,11 @@
 AUTHORS
 INSTALL
+MAINT
 Makefile.am
 Makefile.in
 NEWS
-README.md
 README.DEVELOPER
+README.md
 RELEASE-PROCEDURE
 TODO
 acinclude.m4
@@ -42,7 +43,6 @@ src/gmtime_r.c
 src/localtime_r.c
 src/memtest.c
 src/pread.c
-src/seccomp.c
 src/strcasestr.c
 src/strlcat.c
 src/strlcpy.c
