@@ -1,12 +1,12 @@
 /* Detect cycles in file tree walks.
 
-   Copyright (C) 2003-2006, 2009-2020 Free Software Foundation, Inc.
+   Copyright (C) 2003-2006, 2009-2025 Free Software Foundation, Inc.
 
    Written by Jim Meyering.
 
    This program is free software: you can redistribute it and/or modify
    it under the terms of the GNU General Public License as published by
-   the Free Software Foundation; either version 3 of the License, or
+   the Free Software Foundation, either version 3 of the License, or
    (at your option) any later version.
 
    This program is distributed in the hope that it will be useful,
@@ -131,7 +131,7 @@ leave_dir (FTS *fts, FTSENT *ent)
       void *found;
       obj.dev = st->st_dev;
       obj.ino = st->st_ino;
-      found = hash_delete (fts->fts_cycle.ht, &obj);
+      found = hash_remove (fts->fts_cycle.ht, &obj);
       if (!found)
         abort ();
       free (found);

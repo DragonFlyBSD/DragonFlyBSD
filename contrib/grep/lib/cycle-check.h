@@ -1,10 +1,10 @@
 /* help detect directory cycles efficiently
 
-   Copyright (C) 2003-2004, 2006, 2009-2020 Free Software Foundation, Inc.
+   Copyright (C) 2003-2004, 2006, 2009-2025 Free Software Foundation, Inc.
 
    This program is free software: you can redistribute it and/or modify
    it under the terms of the GNU General Public License as published by
-   the Free Software Foundation; either version 3 of the License, or
+   the Free Software Foundation, either version 3 of the License, or
    (at your option) any later version.
 
    This program is distributed in the hope that it will be useful,
@@ -18,12 +18,16 @@
 /* Written by Jim Meyering */
 
 #ifndef CYCLE_CHECK_H
-# define CYCLE_CHECK_H 1
+#define CYCLE_CHECK_H 1
 
-# include <stdint.h>
-# include <stdbool.h>
-# include "dev-ino.h"
-# include "same-inode.h"
+#include <stdint.h>
+#include "dev-ino.h"
+#include "same-inode.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 
 struct cycle_check_state
 {
@@ -35,7 +39,7 @@ struct cycle_check_state
 void cycle_check_init (struct cycle_check_state *state);
 bool cycle_check (struct cycle_check_state *state, struct stat const *sb);
 
-# define CYCLE_CHECK_REFLECT_CHDIR_UP(State, SB_dir, SB_subdir) \
+#define CYCLE_CHECK_REFLECT_CHDIR_UP(State, SB_dir, SB_subdir) \
   do                                                            \
     {                                                           \
       /* You must call cycle_check at least once before using this macro.  */ \
@@ -48,5 +52,10 @@ bool cycle_check (struct cycle_check_state *state, struct stat const *sb);
         }                                                       \
     }                                                           \
   while (0)
+
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
