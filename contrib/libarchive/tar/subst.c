@@ -1,37 +1,20 @@
 /*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
  * Copyright (c) 2008 Joerg Sonnenberger
  * All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY THE AUTHOR(S) ``AS IS'' AND ANY EXPRESS OR
- * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
- * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
- * IN NO EVENT SHALL THE AUTHOR(S) BE LIABLE FOR ANY DIRECT, INDIRECT,
- * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
- * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
- * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
- * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
- * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 #include "bsdtar_platform.h"
-__FBSDID("$FreeBSD: src/usr.bin/tar/subst.c,v 1.4 2008/06/15 10:08:16 kientzle Exp $");
 
-#if defined(HAVE_REGEX_H) || defined(HAVE_PCREPOSIX_H)
+#if defined(HAVE_REGEX_H) || defined(HAVE_PCREPOSIX_H) || defined(HAVE_PCRE2POSIX_H)
 #include "bsdtar.h"
 
 #include <errno.h>
-#ifdef HAVE_PCREPOSIX_H
+#if defined(HAVE_PCREPOSIX_H)
 #include <pcreposix.h>
+#elif defined(HAVE_PCRE2POSIX_H)
+#include <pcre2posix.h>
 #else
 #include <regex.h>
 #endif
@@ -42,13 +25,13 @@ __FBSDID("$FreeBSD: src/usr.bin/tar/subst.c,v 1.4 2008/06/15 10:08:16 kientzle E
 #define	REG_BASIC 0
 #endif
 
-#include "err.h"
+#include "lafe_err.h"
 
 struct subst_rule {
 	struct subst_rule *next;
 	regex_t re;
 	char *result;
-	unsigned int global:1, print:1, regular:1, symlink:1, hardlink:1;
+	unsigned int global:1, print:1, regular:1, symlink:1, hardlink:1, from_begin:1;
 };
 
 struct substitution {
@@ -66,13 +49,29 @@ init_substitution(struct bsdtar *bsdtar)
 	subst->first_rule = subst->last_rule = NULL;
 }
 
+static int
+is_escaped(const char *start, const char *delim)
+{
+	int escaped = 0;
+
+	if (*delim == '\\')
+		return (0);
+
+	while (delim > start && delim[-1] == '\\') {
+		delim--;
+		escaped = !escaped;
+	}
+
+	return (escaped);
+}
+
 void
 add_substitution(struct bsdtar *bsdtar, const char *rule_text)
 {
 	struct subst_rule *rule;
 	struct substitution *subst;
-	const char *end_pattern, *start_subst;
-	char *pattern;
+	const char *end_pattern, *q, *start_subst;
+	char *pattern, *p;
 	int r;
 
 	if ((subst = bsdtar->substitution) == NULL) {
@@ -92,11 +91,14 @@ add_substitution(struct bsdtar *bsdtar, const char *rule_text)
 		subst->last_rule->next = rule;
 	subst->last_rule = rule;
 
-	if (*rule_text == '\0')
+	const char delim = *rule_text;
+	if (delim == '\0')
 		lafe_errc(1, 0, "Empty replacement string");
-	end_pattern = strchr(rule_text + 1, *rule_text);
+	end_pattern = strchr(rule_text + 1, delim);
 	if (end_pattern == NULL)
-		lafe_errc(1, 0, "Invalid replacement string");
+		lafe_errc(1, 0, "Invalid replacement string \"%s\": "
+		    "missing closing delimiter '%c' after pattern",
+		    rule_text, delim);
 
 	pattern = malloc(end_pattern - rule_text);
 	if (pattern == NULL)
@@ -112,15 +114,38 @@ add_substitution(struct bsdtar *bsdtar, const char *rule_text)
 	free(pattern);
 
 	start_subst = end_pattern + 1;
-	end_pattern = strchr(start_subst, *rule_text);
-	if (end_pattern == NULL)
-		lafe_errc(1, 0, "Invalid replacement string");
+	do {
+		end_pattern = strchr(end_pattern + 1, delim);
+		if (end_pattern == NULL)
+			lafe_errc(1, 0, "Invalid replacement string \"%s\": "
+			    "missing closing delimiter '%c' after replacement",
+			    rule_text, delim);
+	} while (is_escaped(start_subst, end_pattern));
 
 	rule->result = malloc(end_pattern - start_subst + 1);
 	if (rule->result == NULL)
 		lafe_errc(1, errno, "Out of memory");
-	memcpy(rule->result, start_subst, end_pattern - start_subst);
-	rule->result[end_pattern - start_subst] = '\0';
+	p = rule->result;
+	q = start_subst;
+	while (q < end_pattern) {
+		/*
+		 * Only drop the backslash of an escaped delimiter.
+		 * Any other escape (\~, \1, \\) is kept intact for
+		 * apply_substitution to interpret.
+		 */
+		if (*q == '\\' && delim != '\\') {
+			if (q + 1 == end_pattern)
+				lafe_errc(1, 0, "Invalid replacement string "
+				    "\"%s\": missing closing delimiter '%c' "
+				    "after replacement", rule_text, delim);
+			if (q[1] == delim)
+				q++;
+			else
+				*p++ = *q++;
+		}
+		*p++ = *q++;
+	}
+	*p = '\0';
 
 	/* Defaults */
 	rule->global = 0; /* Don't do multiple replacements. */
@@ -128,9 +153,14 @@ add_substitution(struct bsdtar *bsdtar, const char *rule_text)
 	rule->regular = 1; /* Rewrite regular filenames. */
 	rule->symlink = 1; /* Rewrite symlink targets. */
 	rule->hardlink = 1; /* Rewrite hardlink targets. */
+	rule->from_begin = 0; /* Don't match from start. */
 
 	while (*++end_pattern) {
 		switch (*end_pattern) {
+		case 'b':
+		case 'B':
+			rule->from_begin = 1;
+			break;
 		case 'g':
 		case 'G':
 			rule->global = 1;
@@ -159,6 +189,7 @@ add_substitution(struct bsdtar *bsdtar, const char *rule_text)
 			break;
 		default:
 			lafe_errc(1, 0, "Invalid replacement flag %c", *end_pattern);
+			/* NOTREACHED */
 		}
 	}
 }
@@ -188,22 +219,7 @@ realloc_strncat(char **str, const char *append, size_t len)
 static void
 realloc_strcat(char **str, const char *append)
 {
-	char *new_str;
-	size_t old_len;
-
-	if (*str == NULL)
-		old_len = 0;
-	else
-		old_len = strlen(*str);
-
-	new_str = malloc(old_len + strlen(append) + 1);
-	if (new_str == NULL)
-		lafe_errc(1, errno, "Out of memory");
-	if (*str != NULL)
-		memcpy(new_str, *str, old_len);
-	strcpy(new_str + old_len, append);
-	free(*str);
-	*str = new_str;
+	realloc_strncat(str, append, strlen(append));
 }
 
 int
@@ -212,6 +228,7 @@ apply_substitution(struct bsdtar *bsdtar, const char *name, char **result,
 {
 	const char *path = name;
 	regmatch_t matches[10];
+	char* buffer = NULL;
 	size_t i, j;
 	struct subst_rule *rule;
 	struct substitution *subst;
@@ -237,7 +254,17 @@ apply_substitution(struct bsdtar *bsdtar, const char *name, char **result,
 				continue;
 		}
 
-		while (1) {
+		if (rule->from_begin && *result) {
+			realloc_strcat(result, name);
+			if (buffer) buffer[0] = 0;
+			realloc_strcat(&buffer, *result);
+			name = buffer;
+			(*result)[0] = 0;
+		}
+
+		char isEnd = 0;
+		do {
+			isEnd = *name == '\0';
 			if (regexec(&rule->re, name, 10, matches, 0))
 				break;
 
@@ -259,6 +286,8 @@ apply_substitution(struct bsdtar *bsdtar, const char *name, char **result,
 
 				++i;
 				c = rule->result[i];
+				if (c == '\0')
+					break;
 				switch (c) {
 				case '~':
 				case '\\':
@@ -276,6 +305,7 @@ apply_substitution(struct bsdtar *bsdtar, const char *name, char **result,
 				case '9':
 					realloc_strncat(result, rule->result + j, i - j - 1);
 					if ((size_t)(c - '0') > (size_t)(rule->re.re_nsub)) {
+						free(buffer);
 						free(*result);
 						*result = NULL;
 						return -1;
@@ -291,16 +321,21 @@ apply_substitution(struct bsdtar *bsdtar, const char *name, char **result,
 			}
 
 			realloc_strcat(result, rule->result + j);
-
-			name += matches[0].rm_eo;
-
-			if (!rule->global)
-				break;
-		}
+			if (matches[0].rm_eo > 0) {
+				name += matches[0].rm_eo;
+			} else if (!isEnd) {
+				// We skip a character because the match is 0-length
+				// so we need to add it to the output
+				realloc_strncat(result, name, 1);
+				name += 1;
+			}
+		} while (rule->global && !isEnd); // Testing one step after because sed et al. run 0-length patterns a last time on the empty string at the end
 	}
 
 	if (got_match)
 		realloc_strcat(result, name);
+
+	free(buffer);
 
 	if (print_match)
 		fprintf(stderr, "%s >> %s\n", path, *result);
@@ -320,8 +355,9 @@ cleanup_substitution(struct bsdtar *bsdtar)
 	while ((rule = subst->first_rule) != NULL) {
 		subst->first_rule = rule->next;
 		free(rule->result);
+		regfree(&rule->re);
 		free(rule);
 	}
 	free(subst);
 }
-#endif /* defined(HAVE_REGEX_H) || defined(HAVE_PCREPOSIX_H) */
+#endif /* defined(HAVE_REGEX_H) || defined(HAVE_PCREPOSIX_H) || defined(HAVE_PCRE2POSIX_H) */

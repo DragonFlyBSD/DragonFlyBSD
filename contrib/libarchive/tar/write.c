@@ -1,31 +1,12 @@
 /*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
  * Copyright (c) 2003-2007 Tim Kientzle
  * Copyright (c) 2012 Michihiro NAKAJIMA
  * All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY THE AUTHOR(S) ``AS IS'' AND ANY EXPRESS OR
- * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
- * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
- * IN NO EVENT SHALL THE AUTHOR(S) BE LIABLE FOR ANY DIRECT, INDIRECT,
- * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
- * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
- * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
- * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
- * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 #include "bsdtar_platform.h"
-__FBSDID("$FreeBSD: src/usr.bin/tar/write.c,v 1.79 2008/11/27 05:49:52 kientzle Exp $");
 
 #ifdef HAVE_SYS_TYPES_H
 #include <sys/types.h>
@@ -33,7 +14,9 @@ __FBSDID("$FreeBSD: src/usr.bin/tar/write.c,v 1.79 2008/11/27 05:49:52 kientzle 
 #ifdef HAVE_SYS_STAT_H
 #include <sys/stat.h>
 #endif
-#ifdef HAVE_ATTR_XATTR_H
+#if HAVE_SYS_XATTR_H
+#include <sys/xattr.h>
+#elif HAVE_ATTR_XATTR_H
 #include <attr/xattr.h>
 #endif
 #ifdef HAVE_ERRNO_H
@@ -75,26 +58,17 @@ __FBSDID("$FreeBSD: src/usr.bin/tar/write.c,v 1.79 2008/11/27 05:49:52 kientzle 
 #endif
 
 #include "bsdtar.h"
-#include "err.h"
+#include "lafe_err.h"
+#include "lafe_setmode.h"
 #include "line_reader.h"
 
 #ifndef O_BINARY
 #define	O_BINARY 0
 #endif
 
-struct archive_dir_entry {
-	struct archive_dir_entry	*next;
-	time_t			 mtime_sec;
-	int			 mtime_nsec;
-	char			*name;
-};
-
-struct archive_dir {
-	struct archive_dir_entry *head, *tail;
-};
-
 static int		 append_archive(struct bsdtar *, struct archive *,
 			     struct archive *ina);
+static void		 edit_owner(struct bsdtar *, struct archive_entry *);
 static int		 append_archive_filename(struct bsdtar *,
 			     struct archive *, const char *fname);
 static void		 archive_names_from_file(struct bsdtar *bsdtar,
@@ -128,7 +102,32 @@ seek_file(int fd, int64_t offset, int whence)
 	return (SetFilePointerEx((HANDLE)_get_osfhandle(fd),
 		distance, NULL, FILE_BEGIN) ? 1 : -1);
 }
-#define	open _open
+
+static int
+_open_wrap_sopen(char const *const path, int const oflag, ...)
+{
+	va_list ap;
+	int r, pmode;
+
+	pmode = 0;
+	if (oflag & _O_CREAT)
+	{
+		va_start(ap, oflag);
+		pmode = va_arg(ap, int);
+		va_end(ap);
+	}
+
+	_sopen_s(&r, path, oflag, _SH_DENYNO, pmode & 0600);
+	if (r < 0)
+	{
+		/* _sopen_s populates errno */
+		return -1;
+	}
+
+	return r;
+}
+
+#define	open _open_wrap_sopen
 #define	close _close
 #define	read _read
 #ifdef lseek
@@ -155,7 +154,7 @@ set_writer_options(struct bsdtar *bsdtar, struct archive *a)
 		 * a format or filters which are not added to
 		 * the archive write object. */
 		memcpy(p, IGNORE_WRONG_MODULE_NAME, module_len);
-		memcpy(p, writer_options, opt_len);
+		memcpy(p + module_len, writer_options, opt_len);
 		r = archive_write_set_options(a, p);
 		free(p);
 		if (r < ARCHIVE_WARN)
@@ -182,13 +181,12 @@ set_reader_options(struct bsdtar *bsdtar, struct archive *a)
 		char *p;
 		/* Set default write options. */
 		if ((p = malloc(module_len + opt_len)) == NULL)
-		if (p == NULL)
 			lafe_errc(1, errno, "Out of memory");
 		/* Prepend magic code to ignore options for
 		 * a format or filters which are not added to
 		 * the archive write object. */
 		memcpy(p, IGNORE_WRONG_MODULE_NAME, module_len);
-		memcpy(p, reader_options, opt_len);
+		memcpy(p + module_len, reader_options, opt_len);
 		r = archive_read_set_options(a, p);
 		free(p);
 		if (r < ARCHIVE_WARN)
@@ -289,13 +287,12 @@ tar_mode_r(struct bsdtar *bsdtar)
 		lafe_errc(1, archive_errno(a),
 		    "Can't read archive %s: %s", bsdtar->filename,
 		    archive_error_string(a));
+	if (archive_filter_code(a, 0) != ARCHIVE_FILTER_NONE) {
+		archive_read_free(a);
+		close(bsdtar->fd);
+		lafe_errc(1, 0, "Cannot append to compressed archive");
+	}
 	while (0 == archive_read_next_header(a, &entry)) {
-		if (archive_filter_code(a, 0) != ARCHIVE_FILTER_NONE) {
-			archive_read_free(a);
-			close(bsdtar->fd);
-			lafe_errc(1, 0,
-			    "Cannot append to compressed archive.");
-		}
 		/* Keep going until we hit end-of-archive */
 		format = archive_format(a);
 	}
@@ -322,7 +319,7 @@ tar_mode_r(struct bsdtar *bsdtar)
 		if (format != (int)(archive_format(a) & ARCHIVE_FORMAT_BASE_MASK)
 		    && format != ARCHIVE_FORMAT_EMPTY) {
 			lafe_errc(1, 0,
-			    "Format %s is incompatible with the archive %s.",
+			    "Format %s is incompatible with the archive %s",
 			    cset_get_format(bsdtar->cset), bsdtar->filename);
 		}
 	} else {
@@ -353,11 +350,6 @@ tar_mode_u(struct bsdtar *bsdtar)
 	struct archive		*a;
 	struct archive_entry	*entry;
 	int			 format;
-	struct archive_dir_entry	*p;
-	struct archive_dir	 archive_dir;
-
-	bsdtar->archive_dir = &archive_dir;
-	memset(&archive_dir, 0, sizeof(archive_dir));
 
 	format = ARCHIVE_FORMAT_TAR_PAX_RESTRICTED;
 
@@ -387,12 +379,12 @@ tar_mode_u(struct bsdtar *bsdtar)
 			archive_read_free(a);
 			close(bsdtar->fd);
 			lafe_errc(1, 0,
-			    "Cannot append to compressed archive.");
+			    "Cannot append to compressed archive");
 		}
 		if (archive_match_exclude_entry(bsdtar->matching,
 		    ARCHIVE_MATCH_MTIME | ARCHIVE_MATCH_OLDER |
 		    ARCHIVE_MATCH_EQUAL, entry) != ARCHIVE_OK)
-			lafe_errc(1, 0, "Error : %s",
+			lafe_errc(1, 0, "%s",
 			    archive_error_string(bsdtar->matching));
 		/* Record the last format determination we see */
 		format = archive_format(a);
@@ -421,14 +413,6 @@ tar_mode_u(struct bsdtar *bsdtar)
 
 	close(bsdtar->fd);
 	bsdtar->fd = -1;
-
-	while (bsdtar->archive_dir->head != NULL) {
-		p = bsdtar->archive_dir->head->next;
-		free(bsdtar->archive_dir->head->name);
-		free(bsdtar->archive_dir->head);
-		bsdtar->archive_dir->head = p;
-	}
-	bsdtar->archive_dir->tail = NULL;
 }
 
 
@@ -443,8 +427,11 @@ write_archive(struct archive *a, struct bsdtar *bsdtar)
 
 	/* Choose a suitable copy buffer size */
 	bsdtar->buff_size = 64 * 1024;
-	while (bsdtar->buff_size < (size_t)bsdtar->bytes_per_block)
-	  bsdtar->buff_size *= 2;
+	while (bsdtar->buff_size < (size_t)bsdtar->bytes_per_block) {
+		bsdtar->buff_size *= 2;
+		if (bsdtar->buff_size < 64 * 1024)
+			lafe_errc(1, 0, "cannot allocate memory");
+	}
 	/* Try to compensate for space we'll lose to alignment. */
 	bsdtar->buff_size += 16 * 1024;
 
@@ -553,6 +540,8 @@ write_archive(struct archive *a, struct bsdtar *bsdtar)
 		 * without failure.
 		 */
 		entry2 = archive_entry_new();
+		if (entry2 == NULL)
+			lafe_errc(1, errno, "Out of memory");
 		r = archive_read_next_header2(disk, entry2);
 		archive_entry_free(entry2);
 		if (r != ARCHIVE_OK) {
@@ -586,8 +575,8 @@ cleanup:
 	bsdtar->diskreader = NULL;
 
 	if (bsdtar->flags & OPTFLAG_TOTALS) {
-		fprintf(stderr, "Total bytes written: %s\n",
-		    tar_i64toa(archive_filter_bytes(a, -1)));
+		fprintf(stderr, "Total bytes written: %jd\n",
+		    (intmax_t)archive_filter_bytes(a, -1));
 	}
 
 	archive_write_free(a);
@@ -660,15 +649,16 @@ append_archive_filename(struct bsdtar *bsdtar, struct archive *a,
 	set_reader_options(bsdtar, ina);
 	archive_read_set_options(ina, "mtree:checkfs");
 	if (bsdtar->passphrase != NULL)
-		rc = archive_read_add_passphrase(a, bsdtar->passphrase);
+		rc = archive_read_add_passphrase(ina, bsdtar->passphrase);
 	else
 		rc = archive_read_set_passphrase_callback(ina, bsdtar,
 			&passphrase_callback);
 	if (rc != ARCHIVE_OK)
-		lafe_errc(1, 0, "%s", archive_error_string(a));
+		lafe_errc(1, 0, "%s", archive_error_string(ina));
 	if (archive_read_open_filename(ina, filename,
 					bsdtar->bytes_per_block)) {
 		lafe_warnc(0, "%s", archive_error_string(ina));
+		archive_read_free(ina);
 		bsdtar->return_value = 1;
 		return (0);
 	}
@@ -685,6 +675,32 @@ append_archive_filename(struct bsdtar *bsdtar, struct archive *a,
 	return (rc);
 }
 
+/*
+ * Apply --uid, --gid, --uname and --gname options.
+ */
+static void
+edit_owner(struct bsdtar *bsdtar, struct archive_entry *entry)
+{
+	if (bsdtar->uid >= 0) {
+		archive_entry_set_uid(entry, bsdtar->uid);
+		if (!bsdtar->uname)
+			archive_entry_set_uname(entry,
+			    archive_read_disk_uname(bsdtar->diskreader,
+				bsdtar->uid));
+	}
+	if (bsdtar->gid >= 0) {
+		archive_entry_set_gid(entry, bsdtar->gid);
+		if (!bsdtar->gname)
+			archive_entry_set_gname(entry,
+			    archive_read_disk_gname(bsdtar->diskreader,
+				bsdtar->gid));
+	}
+	if (bsdtar->uname)
+		archive_entry_set_uname(entry, bsdtar->uname);
+	if (bsdtar->gname)
+		archive_entry_set_gname(entry, bsdtar->gname);
+}
+
 static int
 append_archive(struct bsdtar *bsdtar, struct archive *a, struct archive *ina)
 {
@@ -692,17 +708,33 @@ append_archive(struct bsdtar *bsdtar, struct archive *a, struct archive *ina)
 	int e;
 
 	while (ARCHIVE_OK == (e = archive_read_next_header(ina, &in_entry))) {
-		if (archive_match_excluded(bsdtar->matching, in_entry))
+		e = archive_match_excluded(bsdtar->matching, in_entry);
+		if (e < 0) {
+			if (!bsdtar->verbose)
+				lafe_errc(1, 0, "%s",
+				    archive_error_string(bsdtar->matching));
+			else {
+				fprintf(stderr, ": %s",
+				    archive_error_string(bsdtar->matching));
+				exit(1);
+			}
+		}
+		if (e)
+			continue;
+		if(edit_pathname(bsdtar, in_entry))
 			continue;
 		if ((bsdtar->flags & OPTFLAG_INTERACTIVE) &&
 		    !yes("copy '%s'", archive_entry_pathname(in_entry)))
 			continue;
+		edit_owner(bsdtar, in_entry);
+		edit_mtime(bsdtar, in_entry);
 		if (bsdtar->verbose > 1) {
-			safe_fprintf(stderr, "a ");
+			fputs("a ", stderr);
 			list_item_verbose(bsdtar, stderr, in_entry);
-		} else if (bsdtar->verbose > 0)
-			safe_fprintf(stderr, "a %s",
-			    archive_entry_pathname(in_entry));
+		} else if (bsdtar->verbose > 0) {
+			fputs("a ", stderr);
+			safe_fputs(archive_entry_pathname(in_entry), stderr);
+		}
 		if (need_report())
 			report_write(bsdtar, a, in_entry, 0);
 
@@ -776,7 +808,7 @@ copy_file_data_block(struct bsdtar *bsdtar, struct archive *a,
 					 * continue. */
 					lafe_warnc(0,
 					    "%s: Truncated write; file may "
-					    "have grown while being archived.",
+					    "have grown while being archived",
 					    archive_entry_pathname(entry));
 					return (0);
 				}
@@ -795,15 +827,22 @@ copy_file_data_block(struct bsdtar *bsdtar, struct archive *a,
 			/* Write was truncated; warn but continue. */
 			lafe_warnc(0,
 			    "%s: Truncated write; file may have grown "
-			    "while being archived.",
+			    "while being archived",
 			    archive_entry_pathname(entry));
 			return (0);
 		}
 		progress += bytes_written;
 	}
 	if (r < ARCHIVE_WARN) {
-		lafe_warnc(archive_errno(a), "%s", archive_error_string(a));
+		lafe_warnc(archive_errno(in_a), "%s",
+		    archive_error_string(in_a));
 		return (-1);
+	}
+	if (r == ARCHIVE_WARN) {
+		lafe_warnc(archive_errno(in_a), "%s: %s",
+		    archive_entry_pathname(entry),
+		    archive_error_string(in_a));
+		bsdtar->return_value = 1;
 	}
 	return (0);
 }
@@ -877,7 +916,6 @@ write_hierarchy(struct bsdtar *bsdtar, struct archive *a, const char *path)
 		bsdtar->return_value = 1;
 		return;
 	}
-	bsdtar->first_fs = -1;
 
 	for (;;) {
 		archive_entry_free(entry);
@@ -897,24 +935,13 @@ write_hierarchy(struct bsdtar *bsdtar, struct archive *a, const char *path)
 				continue;
 		}
 
-		if (bsdtar->uid >= 0) {
-			archive_entry_set_uid(entry, bsdtar->uid);
-			if (!bsdtar->uname)
-				archive_entry_set_uname(entry,
-				    archive_read_disk_uname(bsdtar->diskreader,
-					bsdtar->uid));
+		edit_owner(bsdtar, entry);
+
+		if (bsdtar->file_mode) {
+			mode_t m = archive_entry_mode(entry);
+			m = lafe_getmode(bsdtar->file_mode, m);
+			archive_entry_set_mode(entry, m);
 		}
-		if (bsdtar->gid >= 0) {
-			archive_entry_set_gid(entry, bsdtar->gid);
-			if (!bsdtar->gname)
-				archive_entry_set_gname(entry,
-				    archive_read_disk_gname(bsdtar->diskreader,
-					bsdtar->gid));
-		}
-		if (bsdtar->uname)
-			archive_entry_set_uname(entry, bsdtar->uname);
-		if (bsdtar->gname)
-			archive_entry_set_gname(entry, bsdtar->gname);
 
 		/*
 		 * Rewrite the pathname to be archived.  If rewrite
@@ -923,14 +950,17 @@ write_hierarchy(struct bsdtar *bsdtar, struct archive *a, const char *path)
 		if (edit_pathname(bsdtar, entry))
 			continue;
 
+		/* Rewrite the mtime. */
+		edit_mtime(bsdtar, entry);
+
 		/* Display entry as we process it. */
 		if (bsdtar->verbose > 1) {
-			safe_fprintf(stderr, "a ");
+			fputs("a ", stderr);
 			list_item_verbose(bsdtar, stderr, entry);
 		} else if (bsdtar->verbose > 0) {
-		/* This format is required by SUSv2. */
-			safe_fprintf(stderr, "a %s",
-			    archive_entry_pathname(entry));
+			/* This format is required by SUSv2. */
+			fputs("a ", stderr);
+			safe_fputs(archive_entry_pathname(entry), stderr);
 		}
 
 		/* Non-regular files get archived with zero size. */
@@ -941,7 +971,9 @@ write_hierarchy(struct bsdtar *bsdtar, struct archive *a, const char *path)
 
 		while (entry != NULL) {
 			write_file(bsdtar, a, entry);
-			archive_entry_free(entry);
+			if (entry != spare_entry) {
+				archive_entry_free(entry);
+			}
 			entry = spare_entry;
 			spare_entry = NULL;
 		}
@@ -976,15 +1008,14 @@ write_entry(struct bsdtar *bsdtar, struct archive *a,
 	e = archive_write_header(a, entry);
 	if (e != ARCHIVE_OK) {
 		if (bsdtar->verbose > 1) {
-			safe_fprintf(stderr, "a ");
+			fputs("a ", stderr);
 			list_item_verbose(bsdtar, stderr, entry);
 			lafe_warnc(0, ": %s", archive_error_string(a));
-		} else if (bsdtar->verbose > 0) {
+		} else {
 			lafe_warnc(0, "%s: %s",
 			    archive_entry_pathname(entry),
 			    archive_error_string(a));
-		} else
-			fprintf(stderr, ": %s", archive_error_string(a));
+		}
 	}
 
 	if (e == ARCHIVE_FATAL)
@@ -1013,21 +1044,19 @@ report_write(struct bsdtar *bsdtar, struct archive *a,
 		fprintf(stderr, "\n");
 	comp = archive_filter_bytes(a, -1);
 	uncomp = archive_filter_bytes(a, 0);
-	fprintf(stderr, "In: %d files, %s bytes;",
-	    archive_file_count(a), tar_i64toa(uncomp));
+	fprintf(stderr, "In: %d files, %ju bytes;",
+	    archive_file_count(a), (uintmax_t)uncomp);
 	if (comp >= uncomp)
 		compression = 0;
 	else
 		compression = (int)((uncomp - comp) * 100 / uncomp);
 	fprintf(stderr,
-	    " Out: %s bytes, compression %d%%\n",
-	    tar_i64toa(comp), compression);
-	/* Can't have two calls to tar_i64toa() pending, so split the output. */
-	safe_fprintf(stderr, "Current: %s (%s",
-	    archive_entry_pathname(entry),
-	    tar_i64toa(progress));
-	fprintf(stderr, "/%s bytes)\n",
-	    tar_i64toa(archive_entry_size(entry)));
+	    " Out: %ju bytes, compression %d%%\nCurrent: ",
+	    (uintmax_t)comp, compression);
+	safe_fputs(archive_entry_pathname(entry), stderr);
+	fprintf(stderr, " (%jd/%jd bytes)\n",
+	    (intmax_t)progress,
+	    (intmax_t)archive_entry_size(entry));
 }
 
 static void
@@ -1038,14 +1067,14 @@ test_for_append(struct bsdtar *bsdtar)
 	if (*bsdtar->argv == NULL && bsdtar->names_from_file == NULL)
 		lafe_errc(1, 0, "no files or directories specified");
 	if (bsdtar->filename == NULL)
-		lafe_errc(1, 0, "Cannot append to stdout.");
+		lafe_errc(1, 0, "Cannot append to stdout");
 
 	if (stat(bsdtar->filename, &s) != 0)
 		return;
 
 	if (!S_ISREG(s.st_mode) && !S_ISBLK(s.st_mode))
 		lafe_errc(1, 0,
-		    "Cannot append to %s: not a regular file.",
+		    "Cannot append to %s: not a regular file",
 		    bsdtar->filename);
 
 /* Is this an appropriate check here on Windows? */
