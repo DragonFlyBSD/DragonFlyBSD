@@ -24,7 +24,7 @@
 .\"
 .\" $FreeBSD: head/share/man/man8/uefi.8 295522 2016-02-11 14:45:18Z emaste $
 .\"
-.Dd December 7, 2026
+.Dd December 8, 2026
 .Dt UEFI 8
 .Os
 .Sh NAME
@@ -73,36 +73,36 @@ as
 .Pa /EFI/BOOT/BOOTX64.EFI .
 .It
 .Pa boot1.efi
-reads boot configuration from
-.Pa /boot.config
+looks for
+.Pa /loader.efi
 or
-.Pa /boot/config .
-Unlike other first-stage boot loaders,
-.Pa boot1.efi
-passes the configuration to the next stage boot loader and does not
-itself act on the contents of the file.
-.It
-.Pa boot1.efi
-searches partitions of type
-.Sq DragonFly UFS1
-and the first
+.Pa /boot/loader.efi
+on the device from which the firmware loaded
+.Pa boot1.efi .
+It tries UFS first, then HAMMER2.
+If neither yields a loader, it tries UFS on all remaining devices
+before trying HAMMER2 on those devices.
+.Pp
+UFS may reside directly on a GPT partition or on partition
+.Sq a
+of a
 .Xr disklabel64 5
-partition in GPT partitions of type
-.Sq DragonFly Label64
-for
-.Pa loader.efi .
-The search begins with partitions on the device from which
+slice.
+HAMMER2 must reside directly on a GPT partition and have an uncompressed
+.Dq BOOT
+PFS.
+Paths on HAMMER2 are relative to the root of that PFS.
+.It
+After finding the loader,
 .Pa boot1.efi
-was loaded, and continues with other available partitions.
-.\"If both
-.\".Li DragonFly UFS1
-.\"and
-.\".Li DragonFly Label64
-.\"partitions exist on the same device
-.\"...
-.Pa boot1.efi
-then loads and executes
-.Pa loader.efi .
+reads
+.Pa /boot.config
+or, if absent,
+.Pa /boot/config
+from the same file system.
+It passes the contents to
+.Pa loader.efi
+without interpreting them.
 .It
 .Pa loader.efi
 loads and boots the kernel, as described in
@@ -130,16 +130,84 @@ default kernel
 .It Pa /boot/kernel.old/kernel
 typical non-default kernel (optional)
 .El
+.Sh EXAMPLES
+.Ss Booting from HAMMER2
+Assume that
+.Pa /dev/da0s1
+is a GPT partition containing a HAMMER2 file system with a
+.Dq ROOT
+PFS mounted on
+.Pa / .
+Create a separate boot PFS on that file system:
+.Pp
+.Dl hammer2 -s / pfs-create BOOT
+.Pp
+The name
+.Dq BOOT
+disables data compression by default.
+When creating a new file system, the
+.Fl L Cm BOOT
+option of
+.Xr newfs_hammer2 8
+can create this PFS instead.
+.Pp
+Add the following line to
+.Pa /etc/fstab :
+.Bd -literal -offset indent
+/dev/da0s1@BOOT  /boot  hammer2  rw  0  0
+.Ed
+.Pp
+If
+.Pa /boot
+already contains boot files, mount the new PFS elsewhere first
+and copy the contents of
+.Pa /boot
+to its root, preserving permissions and symbolic links.
+Mounting the PFS on
+.Pa /boot
+hides the original files.
+.Pp
+Mount the new PFS on
+.Pa /boot
+before installing the boot files, including
+.Pa /boot/loader.efi
+and the kernel.
+Set the kernel's root file system in
+.Pa /boot/loader.conf :
+.Bd -literal -offset indent
+vfs.root.mountfrom="hammer2:da0s1@ROOT"
+.Ed
+.Ss Starting the loader directly
+With the EFI system partition mounted on
+.Pa /mnt
+and a copy of
+.Pa loader.efi
+in
+.Pa /mnt/EFI/DragonFly ,
+create a firmware entry that selects the partition containing the boot files.
+Replace the example GUID with the unique partition GUID reported by
+.Dq Cm gpt -r show -g da0 .
+.Bd -literal -offset indent
+efibootmgr -a -c -L DragonFly \\
+    -l /mnt/EFI/DragonFly/loader.efi \\
+    -e currdev=guid=50d749bb-8e71-11f1-91b8-05d4c44b3992
+.Ed
 .Sh SEE ALSO
 .\".Xr boot.config 5 ,
 .Xr efivar 3 ,
 .Xr disklabel64 5 ,
+.Xr fstab 5 ,
+.Xr loader.conf 5 ,
 .Xr msdos 5 ,
 .Xr boot 8 ,
 .Xr efibootmgr 8 ,
 .Xr efidp 8 ,
 .Xr efisetup 8 ,
 .Xr efivar 8 ,
+.Xr gpt 8 ,
+.Xr hammer2 8 ,
+.Xr loader 8 ,
+.Xr newfs_hammer2 8 ,
 .Xr uefisign 8
 .Sh HISTORY
 .Nm

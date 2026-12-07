@@ -96,6 +96,7 @@ typedef struct boot_module_t
 } boot_module_t;
 
 /* Standard boot modules. */
+extern const boot_module_t hammer2_module;
 #ifdef EFI_UFS_BOOT
 extern const boot_module_t ufs_module;
 #endif

@@ -27,6 +27,7 @@
  */
 
 #include <sys/param.h>
+#ifndef EFI_BOOT1
 #include <sys/time.h>
 #include <sys/disklabel64.h>
 #include <sys/dtype.h>
@@ -34,15 +35,16 @@
 #include <stdarg.h>
 
 #include <bootstrap.h>
+#endif
 
 #include <efi.h>
 #include <efilib.h>
 
+#ifndef EFI_BOOT1
 static EFI_GUID blkio_guid = BLOCK_IO_PROTOCOL;
 static EFI_GUID devpath_guid = DEVICE_PATH_PROTOCOL;
 
 static int efipart_init(void);
-static int efipart_strategy(void *, int, off_t, size_t, char *, size_t *);
 static int efipart_open(struct open_file *, ...);
 static int efipart_close(struct open_file *);
 static void efipart_print(int);
@@ -260,6 +262,8 @@ efipart_close(struct open_file *f)
 	return (0);
 }
 
+#endif /* !EFI_BOOT1 */
+
 /*
  * efipart_readwrite()
  * Internal equivalent of efipart_strategy(), which operates on the
@@ -300,7 +304,7 @@ efipart_readwrite(EFI_BLOCK_IO *blkio, int rw, EFI_LBA blk, daddr_t nblks,
 	return (efi_status_to_errno(status));
 }
 
-static int 
+int
 efipart_strategy(void *devdata, int rw, off_t blk, size_t size, char *buf,
     size_t *rsize)
 {

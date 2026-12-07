@@ -35,6 +35,7 @@ extern EFI_BOOT_SERVICES	*BS;
 extern EFI_RUNTIME_SERVICES	*RS;
 
 extern struct devsw efipart_dev;
+int efipart_strategy(void *, int, off_t, size_t, char *, size_t *);
 int efipart_find_uuid(const EFI_GUID *, int *);
 const HARDDRIVE_DEVICE_PATH *efi_gpt_partition(EFI_DEVICE_PATH *);
 extern struct devsw efinet_dev;

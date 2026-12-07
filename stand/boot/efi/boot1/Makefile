@@ -8,6 +8,8 @@ WARNS?=		6
 
 # architecture-specific loader code
 SRCS=	boot1.c self_reloc.c start.S ufs_module.c
+SRCS+=	hammer2_module.c efipart.c
+.PATH:		${.CURDIR}/../libefi
 
 # DO NOT USE -static, this is a special case
 .undef NOSHARED
@@ -19,7 +21,7 @@ CFLAGS+=	-I${.CURDIR}/../../../../sys/contrib/dev/acpica/source/include
 CFLAGS+=	-I${.CURDIR}/../../../contrib/edk2/MdePkg/Include
 CFLAGS+=	-I${.CURDIR}/../../../contrib/edk2/MdeModulePkg/Include
 CFLAGS+=	-I${.CURDIR}/../../../../sys
-CFLAGS+=	-DEFI_UFS_BOOT
+CFLAGS+=	-DEFI_UFS_BOOT -DEFI_BOOT1
 
 .if ${MACHINE_ARCH} == "x86_64"
 CFLAGS+=	-I${.CURDIR}/../../../contrib/edk2/MdePkg/Include/X64
