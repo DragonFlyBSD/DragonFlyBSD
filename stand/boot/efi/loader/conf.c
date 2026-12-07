@@ -40,6 +40,7 @@ struct devsw *devsw[] = {
 
 struct fs_ops *file_system[] = {
 	&dosfs_fsops,
+	&hammer2_fsops,
 	&ufs_fsops,
 	&cd9660_fsops,
 	&nfs_fsops,
