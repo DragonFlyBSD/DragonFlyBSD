@@ -150,6 +150,7 @@ character strings at the same time.
 .Fn archive_entry_set_XXX
 is an alias for
 .Fn archive_entry_copy_XXX .
+The strings are copied, and don't need to outlive the call.
 .Ss File Flags
 File flags are transparently converted between a bitmap
 representation and a textual format.
@@ -204,6 +205,6 @@ The platform types
 .Vt uid_t
 and
 .Vt gid_t
-are often 16 or 32 bit wide.
+are often 16 or 32 bits wide.
 In this case it is possible that the ids can not be correctly restored
 from archives and get truncated.
