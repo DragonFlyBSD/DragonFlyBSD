@@ -243,14 +243,12 @@ boot2_ufs_read_size(boot2_ino_t boot2_inode, void *buf, size_t nbyte,
 		if (boot2_ufs_init() == 0)
 			dsk_meta++;
 	}
+	if (!dsk_meta)
+		return -1;
 #endif
 
 	if (!ufs_inode)
 		return 0;
-#ifndef BOOT2
-	else if (!dsk_meta)
-		return -1;
-#endif
 	if (inomap != ufs_inode) {
 		n = IPERVBLK(fs);
 		if (dskread(blkbuf, INO_TO_VBA(fs, n, ufs_inode), DBPERVBLK))
