@@ -202,9 +202,23 @@ _queue_work_worker(struct workqueue_struct *wq, struct workqueue_worker *worker,
 static struct workqueue_worker *
 _workqueue_worker(struct workqueue_struct *wq)
 {
-	if (wq->num_workers > 1)
-		return (&(*wq->workers)[mycpuid]);
-	return (&(*wq->workers)[0]);
+	struct workqueue_worker *worker;
+
+	if (wq->num_workers <= 1)
+		return (&(*wq->workers)[0]);
+
+	worker = &(*wq->workers)[mycpuid];
+
+	/*
+	 * Do not append to the list of the worker that is calling us: it does
+	 * not look at that list again until its current item returns, so an
+	 * item that queues more work and then waits for it would only be
+	 * released by its own timeout.
+	 */
+	if (worker->worker_thread == curthread)
+		worker = &(*wq->workers)[(mycpuid + 1) % wq->num_workers];
+
+	return (worker);
 }
 
 bool
