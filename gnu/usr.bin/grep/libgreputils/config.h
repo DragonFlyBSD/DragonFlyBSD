@@ -1748,7 +1748,9 @@
 /* #undef HAVE_WMEMPCPY */
 
 /* Define if the c32rtomb function basically works. */
-#define HAVE_WORKING_C32RTOMB 1
+/* DragonFly's c32rtomb() needs the UTF-32-INTERNAL esdb entry, which older
+   esdb data lacks; use gnulib's wcrtomb-based replacement.  */
+#define HAVE_WORKING_C32RTOMB 0
 
 /* Define to 1 if fstatat (..., 0) works. For example, it does not work in AIX
    7.1. */
