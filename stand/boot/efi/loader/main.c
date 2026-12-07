@@ -189,6 +189,34 @@ out:
 	return retval;
 }
 
+/* Find the unit number of a GPT partition by GUID. */
+static int
+find_gpt_unit(const char *id, int *unit)
+{
+	uuid_t uuid;
+	uint32_t status;
+	char guid[37];
+	int error;
+
+	if (strlen(id) == sizeof(guid) && id[sizeof(guid) - 1] == ':') {
+		memcpy(guid, id, sizeof(guid) - 1);
+		guid[sizeof(guid) - 1] = '\0';
+		id = guid;
+	}
+	uuid_from_string(id, &uuid, &status);
+	if (status != uuid_s_ok || uuid_is_nil(&uuid, NULL))
+		goto invalid;
+	error = efipart_find_uuid((const EFI_GUID *)&uuid, unit);
+	if (error)
+		printf("GPT partition not found: %s\n", id);
+	else
+		printf("Boot device: guid=%s -> part%d:\n", id, *unit);
+	return (error);
+invalid:
+	printf("Invalid GPT GUID: %s\n", id);
+	return (EINVAL);
+}
+
 EFI_STATUS
 main(int argc, CHAR16 *argv[])
 {
@@ -380,8 +408,22 @@ main(int argc, CHAR16 *argv[])
 	 * ESP with an explicit boot partition override.
 	 */
 	{
+		static const char prefix[] = "guid=";
 		const char *cdev = getenv("currdev");
+
 		if (cdev != NULL) {
+			if (strncasecmp(cdev, prefix,
+			    sizeof(prefix) - 1) == 0) {
+				if (find_gpt_unit(cdev + sizeof(prefix) - 1,
+				    &unit) == 0) {
+					snprintf(var, sizeof(var),
+					    "part%d:", unit);
+				} else {
+					var[0] = '\0';
+					setenv("autoboot_delay", "NO", 1);
+				}
+				cdev = var;
+			}
 			/* Save the value before recreating currdev with hooks. */
 			env_setenv("loaddev", EV_VOLATILE, cdev,
 				   env_noset, env_nounset);

@@ -27,7 +27,7 @@
  */
 
 #include <efi.h>
-#include <stand.h>
+#include <efilib.h>
 
 EFI_HANDLE		IH;
 EFI_SYSTEM_TABLE	*ST;
@@ -53,4 +53,28 @@ OpenProtocolByHandle(EFI_HANDLE handle, EFI_GUID *protocol, void **interface)
 {
 	return (BS->OpenProtocol(handle, protocol, interface, IH, NULL,
 	    EFI_OPEN_PROTOCOL_BY_HANDLE_PROTOCOL));
+}
+
+/* Only the last node identifies the partition represented by this handle. */
+const HARDDRIVE_DEVICE_PATH *
+efi_gpt_partition(EFI_DEVICE_PATH *path)
+{
+	const HARDDRIVE_DEVICE_PATH *hd;
+
+	while (!IsDevicePathEnd(path)) {
+		if (DevicePathNodeLength(path) < sizeof(*path))
+			return (NULL);
+		if (IsDevicePathEnd(NextDevicePathNode(path)))
+			break;
+		path = NextDevicePathNode(path);
+	}
+	if (DevicePathType(path) != MEDIA_DEVICE_PATH ||
+	    DevicePathSubType(path) != MEDIA_HARDDRIVE_DP ||
+	    DevicePathNodeLength(path) < sizeof(*hd))
+		return (NULL);
+	hd = (const void *)path;
+	if (hd->MBRType != MBR_TYPE_EFI_PARTITION_TABLE_HEADER ||
+	    hd->SignatureType != SIGNATURE_TYPE_GUID)
+		return (NULL);
+	return (hd);
 }

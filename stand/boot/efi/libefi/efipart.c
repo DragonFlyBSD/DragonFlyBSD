@@ -147,6 +147,27 @@ efipart_init(void)
 	return (err);
 }
 
+int
+efipart_find_uuid(const EFI_GUID *uuid, int *unit)
+{
+	const HARDDRIVE_DEVICE_PATH *hd;
+	EFI_DEVICE_PATH *path;
+	EFI_HANDLE handle;
+	int i;
+
+	for (i = 0; (handle = efi_find_handle(&efipart_dev, i)) != NULL; i++) {
+		if (EFI_ERROR(OpenProtocolByHandle(handle, &devpath_guid,
+		    (void **)&path)))
+			continue;
+		hd = efi_gpt_partition(path);
+		if (hd == NULL || memcmp(hd->Signature, uuid, sizeof(*uuid)))
+			continue;
+		*unit = i;
+		return (0);
+	}
+	return (ENOENT);
+}
+
 static void
 efipart_print(int verbose)
 {
