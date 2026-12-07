@@ -58,6 +58,9 @@
 
 static inline void __free_page(struct page *page)
 {
+	if (page == NULL)
+		return;
+
 	/*
 	 * vm_page_free_contig() frees ordinary pages like vm_page_freezwq()
 	 * and returns pages from the low DMA reserve to that reserve.
