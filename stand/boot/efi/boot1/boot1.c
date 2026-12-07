@@ -41,8 +41,9 @@
 static const boot_module_t *boot_modules[] =
 {
 #ifdef EFI_UFS_BOOT
-	&ufs_module
+	&ufs_module,
 #endif
+	&hammer2_module,
 };
 
 #define NUM_BOOT_MODULES NELEM(boot_modules)

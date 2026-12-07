@@ -24,7 +24,7 @@
 .\"
 .\" $FreeBSD: head/share/man/man8/uefi.8 295522 2016-02-11 14:45:18Z emaste $
 .\"
-.Dd December 7, 2026
+.Dd December 8, 2026
 .Dt UEFI 8
 .Os
 .Sh NAME
@@ -55,7 +55,7 @@ FAT file system with a specified file hierarchy.
 The
 .Nm
 boot process proceeds as follows:
-.Bl -enum -offset indent -compact
+.Bl -enum -offset indent
 .It
 .Nm
 firmware runs at power up and searches for an OS loader in the EFI system
@@ -73,36 +73,36 @@ as
 .Pa /EFI/BOOT/BOOTX64.EFI .
 .It
 .Pa boot1.efi
-reads boot configuration from
-.Pa /boot.config
+looks for
+.Pa /loader.efi
 or
-.Pa /boot/config .
-Unlike other first-stage boot loaders,
-.Pa boot1.efi
-passes the configuration to the next stage boot loader and does not
-itself act on the contents of the file.
-.It
-.Pa boot1.efi
-searches partitions of type
-.Sq DragonFly UFS1
-and the first
+.Pa /boot/loader.efi
+on the device from which the firmware loaded
+.Pa boot1.efi .
+It tries UFS first, then HAMMER2.
+If neither yields a loader, it tries UFS on all remaining devices
+before trying HAMMER2 on those devices.
+.Pp
+UFS may reside directly on a GPT partition or on partition
+.Sq a
+of a
 .Xr disklabel64 5
-partition in GPT partitions of type
-.Sq DragonFly Label64
-for
-.Pa loader.efi .
-The search begins with partitions on the device from which
+slice.
+HAMMER2 must reside directly on a GPT partition and have an uncompressed
+.Dq BOOT
+PFS.
+Paths on HAMMER2 are relative to the root of that PFS.
+.It
+After finding the loader,
 .Pa boot1.efi
-was loaded, and continues with other available partitions.
-.\"If both
-.\".Li DragonFly UFS1
-.\"and
-.\".Li DragonFly Label64
-.\"partitions exist on the same device
-.\"...
-.Pa boot1.efi
-then loads and executes
-.Pa loader.efi .
+reads
+.Pa /boot.config
+or, if absent,
+.Pa /boot/config
+from the same file system.
+It passes the contents to
+.Pa loader.efi
+without interpreting them.
 .It
 .Pa loader.efi
 loads and boots the kernel, as described in

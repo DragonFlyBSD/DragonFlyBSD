@@ -172,7 +172,8 @@ extern struct open_file files[];
 #define	F_READ		0x0001	/* file opened for reading */
 #define	F_WRITE		0x0002	/* file opened for writing */
 #define	F_RAW		0x0004	/* raw device open - no file system */
-#define F_DEVDESC	0x0008	/* generic devdesc, else specific */
+#define	F_DEVDESC	0x0008	/* generic devdesc, else specific */
+#define	F_PROBE		0x0010	/* probing for a boot file system */
 
 #define isascii(c)	(((c) & ~0x7F) == 0)
 

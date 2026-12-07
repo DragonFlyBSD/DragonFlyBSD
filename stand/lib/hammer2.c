@@ -693,6 +693,10 @@ h2init(struct hammer2_fs *hfs)
 		     HAMMER2_BOOT_KEY | HAMMER2_DIRHASH_LOMASK,
 		     &hfs->sroot, &data);
 	if (r <= 0) {
+#ifdef LIBSTAND
+		if (hfs->f->f_flags & F_PROBE)
+			return(-1);
+#endif
 		printf("hammer2: 'BOOT' PFS not found\n");
 		return(-1);
 	}

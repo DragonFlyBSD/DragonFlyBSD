@@ -7,7 +7,7 @@ INTERNALPROG=
 WARNS?=		6
 
 # architecture-specific loader code
-SRCS=	boot1.c self_reloc.c start.S ufs_module.c
+SRCS=	boot1.c self_reloc.c start.S ufs_module.c hammer2_module.c
 
 # DO NOT USE -static, this is a special case
 .undef NOSHARED
