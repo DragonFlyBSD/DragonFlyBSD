@@ -27,7 +27,7 @@
  */
 
 #include <efi.h>
-#include <stand.h>
+#include <efilib.h>
 
 EFI_HANDLE		IH;
 EFI_SYSTEM_TABLE	*ST;

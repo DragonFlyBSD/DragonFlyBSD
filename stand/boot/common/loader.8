@@ -25,7 +25,7 @@
 .\"
 .\" $FreeBSD: src/sys/boot/common/loader.8,v 1.57 2003/06/29 20:57:55 brueffer Exp $
 .\"
-.Dd September 30, 2026
+.Dd December 7, 2026
 .Dt LOADER 8
 .Os
 .Sh NAME
@@ -497,6 +497,45 @@ Defines the current console.
 .It Va currdev
 Selects the default device.
 Syntax for devices is odd.
+.Pp
+For legacy BIOS boot, the following examples select partition
+.Sq a
+of slice 1 on disk 0, partition
+.Sq a
+of slice 2 on disk 1, and the first CD-ROM drive, respectively:
+.Bd -literal -offset indent
+set currdev=disk0s1a:
+set currdev=disk1s2a:
+set currdev=cd0:
+.Ed
+.Pp
+For UEFI boot that starts
+.Pa loader.efi
+from a UEFI boot entry, specify the device by its unit number:
+.Bd -literal -compact -offset indent
+currdev=part1:
+.Ed
+or by its GPT partition GUID:
+.Bd -literal -compact -offset indent
+currdev=guid=50d749bb-8e71-11f1-91b8-05d4c44b3992
+.Ed
+.Pp
+In the second GUID syntax, the
+.Dq Li guid=
+prefix is case-insensitive, and a trailing colon after the GUID is optional.
+.Pp
+Use command
+.Dq Cm gpt -r show -g Ar disk
+to obtain the partition GUID.
+The EFI loader resolves it to a
+.Dq Li part Ns Ar N Ns Li \&:
+device at startup, before reading any files.
+If several partitions have the same GUID, the loader selects the first
+match in EFI enumeration order.
+An invalid or unmatched GUID leaves the loader at the command prompt.
+.Pp
+This selects the boot files, independently of
+.Va vfs.root.mountfrom .
 .It Va default_kernel
 Selects default kernel loaded by
 .Ic menu

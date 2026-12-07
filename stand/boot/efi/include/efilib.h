@@ -79,3 +79,5 @@ EFI_STATUS main(int argc, CHAR16 *argv[]);
 void delay(int usecs);
 
 EFI_STATUS OpenProtocolByHandle(EFI_HANDLE, EFI_GUID *, void **);
+
+const HARDDRIVE_DEVICE_PATH *efi_devpath_gpt_partition(EFI_DEVICE_PATH *);

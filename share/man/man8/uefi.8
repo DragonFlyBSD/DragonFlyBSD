@@ -24,7 +24,7 @@
 .\"
 .\" $FreeBSD: head/share/man/man8/uefi.8 295522 2016-02-11 14:45:18Z emaste $
 .\"
-.Dd June 13, 2020
+.Dd December 7, 2026
 .Dt UEFI 8
 .Os
 .Sh NAME
@@ -108,6 +108,19 @@ then loads and executes
 loads and boots the kernel, as described in
 .Xr loader 8 .
 .El
+.Pp
+Alternatively, a firmware boot entry may start
+.Pa loader.efi
+directly on the ESP and pass
+.Va currdev
+to specify the partition containing the boot files.
+See
+.Sx EXAMPLES
+for an example setup, and
+.Xr loader 8
+for the
+.Va currdev
+syntax.
 .Sh FILES
 .Bl -tag -width /boot/loader -compact
 .It Pa /boot/boot1.efi
@@ -121,6 +134,42 @@ default kernel
 .It Pa /boot/kernel.old/kernel
 typical non-default kernel (optional)
 .El
+.Sh EXAMPLES
+.Ss HAMMER2 BOOT PFS Creation
+To create a
+.Dq BOOT
+PFS on an existing HAMMER2 filesystem mounted on
+.Pa / :
+.Pp
+.Dl hammer2 -s / pfs-create BOOT
+.Pp
+The name
+.Dq BOOT
+disables compression by default.
+.Pp
+To create a new HAMMER2 filesystem with the
+.Dq BOOT
+PFS on a GPT partition (e.g.,
+.Pa /dev/da0s1 ) :
+.Pp
+.Dl newfs_hammer2 -L BOOT /dev/da0s1
+.Ss Starting the Loader Directly
+Assume the ESP is mounted on
+.Pa /boot/efi .
+Install the
+.Pa loader.efi
+file and create a firmware boot entry:
+.Bd -literal -offset indent
+mkdir -p /boot/efi/EFI/dragonfly
+cp /boot/loader.efi /boot/efi/EFI/dragonfly/
+efibootmgr -a -c -L DragonFly \\
+    -l /boot/efi/EFI/dragonfly/loader.efi \\
+    -e currdev=guid=50d749bb-8e71-11f1-91b8-05d4c44b3992
+.Ed
+.Pp
+The GUID refers to the GPT partition where the HAMMER2 BOOT PFS resides on.
+The partition GUID can be obtained with command
+.Dq Cm gpt -r show -g Ar disk .
 .Sh SEE ALSO
 .\".Xr boot.config 5 ,
 .Xr efivar 3 ,
@@ -131,6 +180,7 @@ typical non-default kernel (optional)
 .Xr efidp 8 ,
 .Xr efisetup 8 ,
 .Xr efivar 8 ,
+.Xr loader 8 ,
 .Xr uefisign 8
 .Sh HISTORY
 .Nm

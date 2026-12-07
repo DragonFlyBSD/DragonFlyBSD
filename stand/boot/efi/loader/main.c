@@ -189,6 +189,51 @@ out:
 	return retval;
 }
 
+/*
+ * Translate a GPT partition GUID into the device name of the matching
+ * part device, e.g. "part2:".
+ */
+static int
+gpt_guid_to_currdev(const char *id, char *buf, size_t bufsz)
+{
+	EFI_DEVICE_PATH *path;
+	const HARDDRIVE_DEVICE_PATH *hd;
+	EFI_HANDLE handle;
+	uuid_t uuid;
+	uint32_t status;
+	char guid[37];
+	int i;
+
+	/* Ignore an optional trailing colon. */
+	if (strlen(id) == sizeof(guid) && id[sizeof(guid) - 1] == ':') {
+		memcpy(guid, id, sizeof(guid) - 1);
+		guid[sizeof(guid) - 1] = '\0';
+		id = guid;
+	}
+
+	uuid_from_string(id, &uuid, &status);
+	if (status != uuid_s_ok || uuid_is_nil(&uuid, NULL) != 0) {
+		printf("Invalid GPT GUID: %s\n", id);
+		return (EINVAL);
+	}
+
+	for (i = 0; (handle = efi_find_handle(&efipart_dev, i)) != NULL; i++) {
+		if (EFI_ERROR(OpenProtocolByHandle(handle, &devid,
+		    (void **)&path)))
+			continue;
+		hd = efi_devpath_gpt_partition(path);
+		if (hd == NULL ||
+		    memcmp(hd->Signature, &uuid, sizeof(uuid)) != 0)
+			continue;
+		snprintf(buf, bufsz, "%s%d:", efipart_dev.dv_name, i);
+		printf("Boot device: guid=%s -> %s\n", id, buf);
+		return (0);
+	}
+
+	printf("GPT partition not found: %s\n", id);
+	return (ENOENT);
+}
+
 EFI_STATUS
 main(int argc, CHAR16 *argv[])
 {
@@ -382,14 +427,32 @@ main(int argc, CHAR16 *argv[])
 	 */
 	cdev = getenv("currdev");
 	if (cdev != NULL) {
-		/*
-		 * Set loaddev first: resetting currdev releases
-		 * the storage cdev points into.
-		 */
-		env_setenv("loaddev", EV_VOLATILE, cdev,
-			   env_noset, env_nounset);
-		env_setenv("currdev", EV_VOLATILE, cdev,
-			   efi_setcurrdev, env_nounset);
+		static const char prefix[] = "guid=";
+
+		if (strncasecmp(cdev, prefix, sizeof(prefix) - 1) == 0) {
+			if (gpt_guid_to_currdev(cdev + sizeof(prefix) - 1,
+			    var, sizeof(var)) == 0) {
+				cdev = var;
+			} else {
+				/*
+				 * currdev cannot be resolved; leave the
+				 * command line value in place and drop to
+				 * the prompt.
+				 */
+				setenv("autoboot_delay", "NO", 1);
+				cdev = NULL;
+			}
+		}
+		if (cdev != NULL) {
+			/*
+			 * Set loaddev first: resetting currdev releases
+			 * the storage cdev points into.
+			 */
+			env_setenv("loaddev", EV_VOLATILE, cdev,
+				   env_noset, env_nounset);
+			env_setenv("currdev", EV_VOLATILE, cdev,
+				   efi_setcurrdev, env_nounset);
+		}
 	} else {
 		if (efi_handle_lookup(img->DeviceHandle, &dev, &unit,
 		    &pool_guid) != 0)
