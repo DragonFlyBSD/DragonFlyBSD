@@ -16,6 +16,8 @@
 
 #ifndef LOCORE
 
+#include <sys/cpumask.h>
+
 /* global data in apic_vector.s */
 extern volatile cpumask_t	stopped_cpus;
 extern int			optcpus;	/* from main() */

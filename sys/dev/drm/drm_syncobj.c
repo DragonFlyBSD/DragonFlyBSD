@@ -417,6 +417,7 @@ int drm_syncobj_get_fd(struct drm_syncobj *syncobj, int *p_fd)
 		return PTR_ERR(file);
  	}
 #else
+	put_unused_fd(fd);
 	return -ENOSYS;
 #endif
 

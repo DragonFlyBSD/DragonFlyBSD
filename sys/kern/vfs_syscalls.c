@@ -1916,8 +1916,8 @@ sys_fchdir(struct sysmsg *sysmsg, const struct fchdir_args *uap)
 		cache_drop(&nch);
 		vput(vp);
 	}
-	fdrop(fp);
 done:
+	fdrop(fp);
 	lwkt_reltoken(&p->p_token);
 	return (error);
 }

@@ -191,7 +191,6 @@ void radeon_driver_irq_uninstall_kms(struct drm_device *dev)
 	spin_unlock_irqrestore(&rdev->irq.lock, irqflags);
 }
 
-#if 0
 /**
  * radeon_msi_ok - asic specific msi checks
  *
@@ -209,7 +208,7 @@ static bool radeon_msi_ok(struct radeon_device *rdev)
 		return false;
 
 	/* MSIs don't work on AGP */
-	if (drm_pci_device_is_agp(rdev))
+	if (drm_pci_device_is_agp(rdev->ddev))
 		return false;
 
 	/*
@@ -273,7 +272,6 @@ static bool radeon_msi_ok(struct radeon_device *rdev)
 
 	return true;
 }
-#endif
 
 /**
  * radeon_irq_kms_init - init driver interrupt info
@@ -300,7 +298,6 @@ int radeon_irq_kms_init(struct radeon_device *rdev)
 	/* enable msi */
 	rdev->msi_enabled = (rdev->ddev->pdev->_irq_type == PCI_INTR_TYPE_MSI);
 
-#ifndef __DragonFly__
 	if (radeon_msi_ok(rdev)) {
 		int ret = pci_enable_msi(rdev->pdev);
 		if (!ret) {
@@ -308,7 +305,6 @@ int radeon_irq_kms_init(struct radeon_device *rdev)
 			dev_info(rdev->dev, "radeon: using MSI.\n");
 		}
 	}
-#endif
 
 	INIT_DELAYED_WORK(&rdev->hotplug_work, radeon_hotplug_work_func);
 	INIT_WORK(&rdev->dp_work, radeon_dp_work_func);
@@ -338,10 +334,8 @@ void radeon_irq_kms_fini(struct radeon_device *rdev)
 	if (rdev->irq.installed) {
 		drm_irq_uninstall(rdev->ddev);
 		rdev->irq.installed = false;
-#ifndef __DragonFly__
 		if (rdev->msi_enabled)
 			pci_disable_msi(rdev->pdev);
-#endif
 		flush_delayed_work(&rdev->hotplug_work);
 	}
 }

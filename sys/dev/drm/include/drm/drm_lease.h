@@ -26,6 +26,8 @@
 #ifndef _DRM_LEASE_H
 #define _DRM_LEASE_H
 
+#include <drm/drm_auth.h>
+
 struct drm_file;
 struct drm_master;
 
@@ -49,6 +51,14 @@ drm_lease_destroy(struct drm_master *lessee)
 static inline void
 drm_lease_revoke(struct drm_master *master)
 {
+}
+
+static inline struct drm_master *
+drm_lease_owner(struct drm_master *master)
+{
+	while (master->lessor != NULL)
+		master = master->lessor;
+	return master;
 }
 
 #endif	/* _DRM_LEASE_H */

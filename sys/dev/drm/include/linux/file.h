@@ -33,38 +33,56 @@
 
 #ifdef __DragonFly__
 #include <sys/filedesc.h>
+#include <sys/file.h>
+#include <sys/proc.h>
 #endif
 
 static inline int
 get_unused_fd_flags(unsigned flags)
 {
-kprintf("get_unused_fd_flags: is incomplete\n");
-	struct file *file;
+	struct proc *p = curthread->td_lwp->lwp_proc;
 	int error;
 	int fd;
 
-	error = falloc(curthread->td_lwp, &file, &fd);
+	error = fdalloc(p, 0, &fd);
 	if (error)
 		return -error;
+
+	/*
+	 * The descriptor is not yet visible to userland, so the flag can be
+	 * set without the filedesc lock, as socket() does.
+	 */
+	if (flags & O_CLOEXEC)
+		p->p_fd->fd_files[fd].fileflags |= UF_EXCLOSE;
+
 	return fd;
 }
 
+/*
+ * Consumes the caller's reference on file.
+ */
 static inline void
 fd_install(unsigned int fd, struct file *file)
 {
-	kprintf("fd_install(): not implemented\n");
+	struct filedesc *fdp = curthread->td_lwp->lwp_proc->p_fd;
+
+	/* fsetfd() installs the file pointer and adds a ref. */
+	fsetfd(fdp, file, fd);
+	fdrop(file);
 }
 
 static inline void
 fput(struct file *file)
 {
-	kprintf("fput(): not implemented\n");
+	fdrop(file);
 }
 
 static inline void
 put_unused_fd(unsigned int fd)
 {
-	kprintf("put_unused_fd(): not implemented\n");
+	struct filedesc *fdp = curthread->td_lwp->lwp_proc->p_fd;
+
+	fsetfd(fdp, NULL, fd);
 }
 
 #endif	/* _LINUX_FILE_H_ */

@@ -104,10 +104,6 @@ char *kasprintf(int flags, const char *format, ...)
 
 static void drm_fill_pdev(device_t dev, struct pci_dev *pdev)
 {
-	int msi_enable = 1;
-	u_int irq_flags;
-	int slot, func;
-
 	pdev->dev.bsddev = dev;
 	pdev->devfn = PCI_DEVFN(pci_get_slot(dev), pci_get_function(dev));
 	pdev->vendor = pci_get_vendor(dev);
@@ -116,6 +112,12 @@ static void drm_fill_pdev(device_t dev, struct pci_dev *pdev)
 	pdev->subsystem_device = pci_get_subdevice(dev);
 
 	pdev->revision = pci_get_revid(dev) & 0xff;
+}
+
+static void
+drm_alloc_pdev_irq(device_t dev, struct pci_dev *pdev, int msi_enable)
+{
+	u_int irq_flags;
 
 	pdev->_irq_type = pci_alloc_1intr(dev, msi_enable,
 	    &pdev->_irqrid, &irq_flags);
@@ -126,10 +128,7 @@ static void drm_fill_pdev(device_t dev, struct pci_dev *pdev)
 		return;
 
 	pdev->irq = (int)rman_get_start(pdev->_irqr);
-
-	slot = pci_get_slot(dev);
-	func = pci_get_function(dev);
-	pdev->devfn = PCI_DEVFN(slot, func);
+	pdev->msi_enabled = (pdev->_irq_type == PCI_INTR_TYPE_MSI);
 }
 
 void drm_init_pdev(device_t dev, struct pci_dev **pdev)
@@ -139,9 +138,17 @@ void drm_init_pdev(device_t dev, struct pci_dev **pdev)
 	*pdev = kzalloc(sizeof(struct pci_dev), GFP_KERNEL);
 	drm_fill_pdev(dev, *pdev);
 
+	/*
+	 * Start on the legacy interrupt.  A driver which wants MSI calls
+	 * pci_enable_msi() once it knows the device.  The per-device
+	 * msi.enable tunable still overrides the initial choice.
+	 */
+	drm_alloc_pdev_irq(dev, *pdev, 0);
+
 	(*pdev)->bus = kzalloc(sizeof(struct pci_bus), GFP_KERNEL);
 	(*pdev)->bus->self = kzalloc(sizeof(struct pci_dev), GFP_KERNEL);
 
+	/* The bridge does not use an interrupt itself. */
 	drm_fill_pdev(device_get_parent(dev), (*pdev)->bus->self);
 	(*pdev)->bus->number = pci_get_bus(dev);
 }
@@ -158,6 +165,70 @@ drm_release_pdev_irq(struct pci_dev *pdev)
 		pci_release_msi(pdev->dev.bsddev);
 		pdev->_irq_type = 0;
 	}
+}
+
+/*
+ * Linux-style MSI enablement.  Only the allocation happens here; whether
+ * MSI should be used is decided by the driver.  Must be called before
+ * request_irq(), because the legacy resource is released and replaced.
+ */
+int
+pci_enable_msi(struct pci_dev *pdev)
+{
+	device_t dev;
+	struct resource *irqr;
+	u_int irq_flags;
+	int irq_type, irqrid;
+
+	if (pdev->_irq_type == PCI_INTR_TYPE_MSI && pdev->_irqr != NULL)
+		return 0;
+	if (pdev->_irq_handler)
+		return -EBUSY;
+
+	dev = pdev->dev.bsddev;
+
+	/*
+	 * pci_alloc_msi() refuses to allocate while the legacy interrupt
+	 * is still held, so release it first and put it back on failure.
+	 */
+	drm_release_pdev_irq(pdev);
+
+	irq_type = pci_alloc_1intr(dev, 1, &irqrid, &irq_flags);
+	if (irq_type != PCI_INTR_TYPE_MSI) {
+		drm_alloc_pdev_irq(dev, pdev, 0);
+		return -ENODEV;
+	}
+
+	irqr = bus_alloc_resource_any(dev, SYS_RES_IRQ, &irqrid, irq_flags);
+	if (irqr == NULL) {
+		pci_release_msi(dev);
+		drm_alloc_pdev_irq(dev, pdev, 0);
+		return -ENOMEM;
+	}
+
+	pdev->_irq_type = irq_type;
+	pdev->_irqrid = irqrid;
+	pdev->_irqr = irqr;
+	pdev->irq = (int)rman_get_start(irqr);
+	pdev->msi_enabled = 1;
+
+	return 0;
+}
+
+/*
+ * Drop the MSI vector and leave the device without an interrupt
+ * resource.  All callers are on error or teardown paths; the device must
+ * not have an interrupt handler installed.
+ */
+void
+pci_disable_msi(struct pci_dev *pdev)
+{
+	if (pdev->_irq_handler)
+		return;
+
+	if (pdev->_irq_type == PCI_INTR_TYPE_MSI)
+		drm_release_pdev_irq(pdev);
+	pdev->msi_enabled = 0;
 }
 
 void drm_fini_pdev(struct pci_dev **pdev)

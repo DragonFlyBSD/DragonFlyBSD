@@ -1059,12 +1059,11 @@ amdgpu_attach_dfly(device_t kdev)
 
 	drm_init_pdev(bsddev, &pdev);
 
-	/* Print the contents of pdev struct. */
-	drm_print_pdev(pdev);
-
 	error = amdgpu_pci_probe(pdev, ent);
 	if (error != 0)
 		drm_fini_pdev(&pdev);
+	else
+		drm_print_pdev(pdev);
 
 	return error;
 }
