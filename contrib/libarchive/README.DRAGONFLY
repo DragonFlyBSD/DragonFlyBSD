@@ -1,13 +1,13 @@
-LIBARCHIVE 3.6.1
-================
+LIBARCHIVE 3.8.11
+=================
 
 Original source can be downloaded from:
 http://www.libarchive.org/
 
-file = libarchive-3.6.1.tar.gz
-date = 8 April 2022
-size = 7431598
-sha1 = f1d2fa288d7afd30a83e76d524db7a6c90b6c966
+file   = libarchive-3.8.11.tar.gz
+date   = 30 October 2026
+size   = 9341028
+sha256 = 900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b
 
 A list of deleted files is in README.DELETED.
 
@@ -19,11 +19,16 @@ This source is used in:
 	usr.bin/bsdcat
 	usr.bin/cpio
 	usr.bin/tar
+	usr.bin/unzip
 
 Configured with
 ===============
-./configure --without-nettle --with-openssl --without-xml2 --without-zstd \
-	    --without-lz4 --without-lzo2 \
-	    ac_cv_lib_md_MD5Init=no ac_cv_lzma_has_mt=no
+./configure --with-openssl --with-expat --with-zstd --with-zlib \
+            --with-bz2lib --with-lzma --with-iconv \
+            --without-xml2 --without-md --without-lz4 --without-lzo2
 
-NOTE: test_read_disk_directory_traversals is expected to fail atime restore
+
+Modify config.h (located at lib/libarchive/config.h)
+====================================================
+1) Undefine HAVE_EXPAT_H
+2) Define HAVE_BSDXML_H=1

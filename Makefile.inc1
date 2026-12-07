@@ -1111,6 +1111,7 @@ _compiler_libs_${_cc}: ${_compiler_libs_${_cc}:S/$/__L/}
 _startup_libs=		lib/csu lib/libc lib/libc_rtld
 
 _prebuild_libs=		lib/libbz2 lib/liblzma lib/libz lib/libzstd
+_prebuild_libs+=	lib/libexpat
 _prebuild_libs+=	lib/libutil
 _prebuild_libs+=	lib/libpcap
 _prebuild_libs+=	lib/libcrypt lib/libncurses/libncurses

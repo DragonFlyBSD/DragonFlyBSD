@@ -19,7 +19,6 @@ cpio/test/
 doc/
 examples/
 libarchive/CMakeLists.txt
-libarchive/archive_crc32.h
 libarchive/archive_disk_acl_darwin.c
 libarchive/archive_disk_acl_freebsd.c
 libarchive/archive_disk_acl_linux.c
@@ -34,8 +33,16 @@ libarchive/config_freebsd.h
 libarchive/filter_fork_windows.c
 libarchive/test/
 tar/CMakeLists.txt
+tar/bsdtar.exe.manifest
+tar/bsdtar.rc
 tar/bsdtar_windows.c
 tar/bsdtar_windows.h
 tar/config_freebsd.h
 tar/test/
 test_utils/
+unzip/CMakeLists.txt
+unzip/bsdunzip.exe.manifest
+unzip/bsdunzip.rc
+unzip/bsdunzip_windows.c
+unzip/bsdunzip_windows.h
+unzip/test/

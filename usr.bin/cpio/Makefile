@@ -1,6 +1,6 @@
 PROG=	bsdcpio
 SRCS=	cmdline.c cpio.c
-SRCS+=	err.c line_reader.c passphrase.c
+SRCS+=	lafe_err.c line_reader.c passphrase.c
 DPADD=	${LIBARCHIVE} ${LIBBZ2} ${LIBLZMA} ${LIBCRYPTO} ${LIBZ} ${LIBZSTD}
 LDADD=	-larchive -lbz2 -llzma -lprivate_crypto -lz -lprivate_zstd
 LDFLAGS+=	${PRIVATELIB_LDFLAGS}

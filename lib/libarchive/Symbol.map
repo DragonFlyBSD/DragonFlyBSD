@@ -473,6 +473,43 @@ ARCHIVE_3.6.1 {
     archive_write_set_format_cpio_pwb;
 };
 
+ARCHIVE_3.8.11 {
+    archive_cng_version;
+    archive_commoncrypto_version;
+    archive_entry_copy_fflags_text_len;
+    archive_entry_digest;
+    archive_entry_filetype_is_set;
+    archive_entry_gid_is_set;
+    archive_entry_hardlink_is_set;
+    archive_entry_perm_is_set;
+    archive_entry_rdev_is_set;
+    archive_entry_set_digest;
+    archive_entry_set_link_to_hardlink;
+    archive_entry_set_link_to_symlink;
+    archive_entry_uid_is_set;
+    archive_libacl_version;
+    archive_libattr_version;
+    archive_libbsdxml_version;
+    archive_libexpat_version;
+    archive_libiconv_version;
+    archive_liblzo2_version;
+    archive_libmd_version;
+    archive_libpcre2_version;
+    archive_libpcre_version;
+    archive_librichacl_version;
+    archive_libxml2_version;
+    archive_mbedtls_version;
+    archive_nettle_version;
+    archive_openssl_version;
+    archive_parse_date;
+    archive_wincrypt_version;
+    archive_write_zip_set_compression_bzip2;
+    archive_write_zip_set_compression_lzma;
+    archive_write_zip_set_compression_xz;
+    archive_write_zip_set_compression_zstd;
+    archive_xmllite_version;
+};
+
 ARCHIVEprivate_1.0 {
     __archive_check_child;
     __archive_check_magic;

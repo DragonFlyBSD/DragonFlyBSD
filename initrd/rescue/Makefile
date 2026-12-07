@@ -292,6 +292,7 @@ CRUNCH_LIBS+= -lprop  # cryptsetup, dmsetup, lvm, tcplay
 CRUNCH_LIBS+= -lsbuf  # camcontrol, ifconfig
 CRUNCH_LIBS+= -lkiconv  # mount_{cd9660,msdos,ntfs}
 CRUNCH_LIBS+= -larchive  # cpio, tar
+CRUNCH_LIBS+= -lbsdxml  # cpio, tar
 CRUNCH_LIBS+= -llzma  # cpio, tar, xz
 CRUNCH_LIBS+= -lbz2  # bzip2, cpio, tar
 CRUNCH_LIBS+= -lkvm  # ccdconfig, dmesg, pkill, ps

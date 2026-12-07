@@ -411,8 +411,14 @@ static int
 aes_ctr_release(archive_crypto_ctx *ctx)
 {
 	EVP_CIPHER_CTX_free(ctx->ctx);
+# if defined(__DragonFly__) && defined(LIBRESSL_VERSION_NUMBER) && \
+     LIBRESSL_VERSION_NUMBER < 0x4040100fL
+	explicit_bzero(ctx->key, ctx->key_len);
+	explicit_bzero(ctx->nonce, sizeof(ctx->nonce));
+# else
 	OPENSSL_cleanse(ctx->key, ctx->key_len);
 	OPENSSL_cleanse(ctx->nonce, sizeof(ctx->nonce));
+# endif
 	return 0;
 }
 

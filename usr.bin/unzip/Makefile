@@ -1,12 +1,19 @@
-# $FreeBSD: head/usr.bin/unzip/Makefile 275042 2014-11-25 14:29:10Z bapt $
+PROG=	bsdunzip
+SRCS=	bsdunzip.c cmdline.c
+SRCS+=	lafe_err.c passphrase.c
 
-PROG=	unzip
-LDADD=	-larchive
 DPADD=	${LIBARCHIVE}
+LDADD=	-larchive
 
-# for static libarchive.a
-DPADD+=		${LIBBZ2} ${LIBZ} ${LIBCRYPTO}
-LDADD+=		-lbz2 -lz -lprivate_crypto
-LDFLAGS+=	${PRIVATELIB_LDFLAGS}
+CONTRIBDIR=	${.CURDIR}/../../contrib/libarchive/unzip
+.PATH:	${CONTRIBDIR} ${CONTRIBDIR}/../libarchive_fe
+
+CFLAGS+=	-DHAVE_CONFIG_H -DHAVE_FNMATCH=1
+CFLAGS+=	-I${.CURDIR}/../../lib/libarchive
+CFLAGS+=	-I${CONTRIBDIR}
+CFLAGS+=	-I${CONTRIBDIR}/../libarchive -I${CONTRIBDIR}/../libarchive_fe
+
+SYMLINKS=	bsdunzip ${BINDIR}/unzip
+MLINKS=		bsdunzip.1 unzip.1
 
 .include <bsd.prog.mk>

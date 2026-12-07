@@ -15,8 +15,8 @@ CFLAGS+=	-I${.CURDIR}/../../contrib/zstd/lib
 SHARED_CFLAGS+=	-DHAVE_ICONV=1 -DHAVE_ICONV_H=1
 WARNS?=	2
 
-DPADD=	${LIBBZ2} ${LIBLZMA} ${LIBCRYPTO} ${LIBZ} ${LIBZSTD}
-LDADD=	-lbz2 -llzma -lprivate_crypto -lz -lprivate_zstd
+DPADD=	${LIBBZ2} ${LIBLZMA} ${LIBCRYPTO} ${LIBZ} ${LIBZSTD} ${LIBBSDXML}
+LDADD=	-lbz2 -llzma -lprivate_crypto -lz -lprivate_zstd -lbsdxml
 LDFLAGS+=	${PRIVATELIB_LDFLAGS}
 CFLAGS+=	-I${.CURDIR}/../../crypto/libressl/include
 
@@ -27,6 +27,7 @@ SRCS=	archive_acl.c					\
 	archive_blake2sp_ref.c				\
 	archive_check_magic.c				\
 	archive_cmdline.c				\
+	archive_crc32.c					\
 	archive_cryptor.c				\
 	archive_digest.c				\
 	archive_entry.c					\
@@ -36,11 +37,11 @@ SRCS=	archive_acl.c					\
 	archive_entry_stat.c				\
 	archive_entry_strmode.c				\
 	archive_entry_xattr.c				\
-	archive_getdate.c				\
 	archive_hmac.c					\
 	archive_match.c					\
 	archive_options.c				\
 	archive_pack_dev.c				\
+	archive_parse_date.c				\
 	archive_pathmatch.c				\
 	archive_ppmd7.c					\
 	archive_ppmd8.c					\
@@ -95,6 +96,8 @@ SRCS=	archive_acl.c					\
 	archive_read_support_format_zip.c		\
 	archive_string.c				\
 	archive_string_sprintf.c			\
+	archive_time.c					\
+	archive_umask.c					\
 	archive_util.c					\
 	archive_version_details.c			\
 	archive_virtual.c				\
@@ -315,9 +318,6 @@ MLINKS=	archive_entry.3 archive_entry_clear.3 \
 	archive_read_disk.3 archive_read_disk_set_uname_lookup.3 \
 	archive_read_disk.3 archive_read_disk_set_gname_lookup.3 \
 	archive_read_disk.3 archive_read_disk_set_standard_lookup.3 \
-	archive_read_disk.3 archive_read_close.3 \
-	archive_read_disk.3 archive_read_finish.3 \
-	archive_read_disk.3 archive_read_free.3 \
 	archive_read_extract.3 archive_read_extract2.3 \
 	archive_read_extract.3 archive_read_extract_set_progress_callback.3 \
 	archive_read_filter.3 archive_read_support_filter_all.3 \
@@ -381,13 +381,7 @@ MLINKS=	archive_entry.3 archive_entry_clear.3 \
 	archive_write_disk.3 archive_write_disk_set_group_lookup.3 \
 	archive_write_disk.3 archive_write_disk_set_standard_lookup.3 \
 	archive_write_disk.3 archive_write_disk_set_user_lookup.3 \
-	archive_write_disk.3 archive_write_header.3 \
-	archive_write_disk.3 archive_write_data.3 \
 	archive_write_disk.3 archive_write_data_block.3 \
-	archive_write_disk.3 archive_write_finish_entry.3 \
-	archive_write_disk.3 archive_write_close.3 \
-	archive_write_disk.3 archive_write_finish.3 \
-	archive_write_disk.3 archive_write_free.3 \
 	archive_write_filter.3 archive_write_add_filter_bzip2.3 \
 	archive_write_filter.3 archive_write_add_filter_zstd.3 \
 	archive_write_filter.3 archive_write_add_filter_compress.3 \

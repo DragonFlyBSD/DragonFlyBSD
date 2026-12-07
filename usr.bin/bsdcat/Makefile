@@ -1,6 +1,6 @@
 PROG=	bsdcat
 SRCS=	bsdcat.c cmdline.c
-SRCS+=	err.c
+SRCS+=	lafe_err.c
 
 WARNS?=	2
 DPADD=	${LIBARCHIVE} ${LIBBZ2} ${LIBLZMA} ${LIBZ} ${LIBZSTD}

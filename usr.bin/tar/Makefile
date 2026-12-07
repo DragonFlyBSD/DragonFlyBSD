@@ -1,6 +1,6 @@
 PROG=	bsdtar
 SRCS=	bsdtar.c cmdline.c creation_set.c read.c subst.c util.c write.c
-SRCS+=	err.c line_reader.c passphrase.c
+SRCS+=	lafe_err.c lafe_setmode.c line_reader.c passphrase.c
 DPADD=	${LIBARCHIVE} ${LIBBZ2} ${LIBLZMA} ${LIBCRYPTO} ${LIBZ} ${LIBZSTD}
 LDADD=	-larchive -lbz2 -llzma -lprivate_crypto -lz -lprivate_zstd
 LDFLAGS+=	${PRIVATELIB_LDFLAGS}
