@@ -2727,6 +2727,25 @@ process_error:
 			ccb = &ap->ap_ccbs[err_slot];
 
 			/*
+			 * Some implementations do not report the errored
+			 * command in CCS at all (e.g. QEMU's ICH9 emulation
+			 * never updates it).  A failed command does not
+			 * complete, so its bit remains set in the outstanding
+			 * command register; if CCS is bogus and only one
+			 * command is still outstanding it must be the errored
+			 * one.  Otherwise we cannot determine the errored slot.
+			 */
+			if (ccb->ccb_xa.state != ATA_S_ONCHIP) {
+				u_int32_t	mask;
+
+				mask = ci_saved & *active;
+				if (mask && powerof2(mask)) {
+					err_slot = ffs(mask) - 1;
+					ccb = &ap->ap_ccbs[err_slot];
+				}
+			}
+
+			/*
 			 * Validate the errored ccb.  Note that ccb_at can
 			 * be NULL for direct-attached ccb's.
 			 *
@@ -2759,20 +2778,20 @@ process_error:
 				offset *= 512;
 				bytes = rfis->sector_count * 512;
 
-				/* NOTE: expect type == 0x34 */
-				kprintf("%s: TFES ccb=%p slot=%d RFIS-%02x "
-					"flg=%02x "
-					"st=%02x err=%02x dev=%02x "
-					"off=%jd/%d\n",
-					PORTNAME(ap),
-					ccb->ccb_xa.atascsi_private,
-					ccb->ccb_slot,
-					rfis->type,
-					rfis->flags,
-					rfis->status,
-					rfis->error,
-					rfis->device,
-					offset, bytes);
+				if (bootverbose) {
+					kprintf("%s: TFES ccb=%p slot=%d "
+						"RFIS-%02x flg=%02x st=%02x "
+						"err=%02x dev=%02x off=%jd/%d\n",
+						PORTNAME(ap),
+						ccb->ccb_xa.atascsi_private,
+						ccb->ccb_slot,
+						rfis->type,
+						rfis->flags,
+						rfis->status,
+						rfis->error,
+						rfis->device,
+						offset, bytes);
+				}
 			} else {
 				kprintf("%s: Cannot copy rfis, CCB slot "
 					"%d is not on-chip (state=%d)\n",
