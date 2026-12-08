@@ -419,8 +419,6 @@ try_boot(void)
 			goto errout;
 		memcpy(cmd, buf, bufsize);
 		cmd[bufsize] = '\0';
-		free(buf);
-		buf = NULL;
 	}
 
 	status = BS->LoadImage(TRUE, IH, devpath_last(dev->devpath),
