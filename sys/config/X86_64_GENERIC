@@ -318,7 +318,6 @@ device		kue		# Kawasaki LSI USB ethernet
 # FireWire support
 device		firewire	# FireWire bus code
 device		sbp		# SCSI over FireWire (Requires scbus and da)
-device		fwe		# Ethernet over FireWire (non-standard!)
 
 # MMC/SD
 device		mmc

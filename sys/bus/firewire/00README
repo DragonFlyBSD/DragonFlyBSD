@@ -28,9 +28,6 @@ IEEE 1394 support for FreeBSD-5.X and 4.X.
 	- sbp.c
 		SBP-II[3] (a.k.a. SCSI over FireWire) driver
 
-	- if_fwe.c
-		NON-Standard implementation of Ethernet over FireWire.
-
 	- bus_mgm.c (userland)
 		Bus management function for user. 
 		show topology map, change gap count, bus reset, etc.
@@ -61,21 +58,7 @@ IEEE 1394 support for FreeBSD-5.X and 4.X.
 
 		- ./bus_mgm -g 8
 
-4. Ethernet over FireWire (if_fwe)
-
-	  This is a sample driver for ethernet emulation. Please note this
-	does NOT conform to any standards like IP over FireWire(RFC2734[4]).
-	It just sends ethernet frames encapsulated in asynchronous stream
-	packets. It doesn't scale because it does something like unicast over		multicast, but it's easy to be implemented and you can use any
-	facilities what ethernet can do. (ipv6, bridging, vlan etc.)
-
-	  It also has IFPOLL_ENABLE[5] support. To enable it, edit your
-	kernel config file and Makefile.fwe then rebuild kernel and if_fwe.ko.
-	Note this driver checks kern.polling.enable only when enabling the
-	interface. When you enable polling after the interface is up,
-	try 'ifconfig fwe0 down;ifconfig fwe0 up'.
-
-5. FireWire for Kernel Hackers
+4. FireWire for Kernel Hackers
 
           As you know, IEEE1394 is a bus and OHCI supports physical access
 	to the host memory. This means that you can access the remote
@@ -103,10 +86,10 @@ IEEE 1394 support for FreeBSD-5.X and 4.X.
 	remote gdb at 400,000,000 bps :-)
 
 	
-6. DV
+5. DV
 	I have not tested yet.
 
-7. Tested HW
+6. Tested HW
 
 	OS
 	- FreeBSD-4/i386
@@ -140,16 +123,10 @@ IEEE 1394 support for FreeBSD-5.X and 4.X.
 		Now works!!
 		Sane-backend needs a patch(SANE-patch in this archive).
 
-	if_fwe
-	- IPv4, IPv6, bridging, vlan.
-	- You need at least two FreeBSD machines with this driver to use.
-
 References:
 [1] ftp://ftp.uec.ac.jp/pub/firewire/beta/ 
 [2] http://developer.intel.com/technology/1394/download/ohci_11.htm
 [3] http://www.t10.org/scsi-3.htm
-[4] http://www.faqs.org/rfcs/rfc2734.html
-[5] http://info.iet.unipi.it/~luigi/polling/
 
 
 Hidetoshi Shimokawa

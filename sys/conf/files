@@ -371,7 +371,6 @@ bus/firewire/fwdma.c		optional firewire
 bus/firewire/fwmem.c		optional firewire
 bus/firewire/fwohci.c		optional firewire
 bus/firewire/fwohci_pci.c	optional firewire pci
-dev/netif/fwe/if_fwe.c		optional fwe
 dev/disk/sbp/sbp.c		optional sbp
 dev/netif/fxp/if_fxp.c		optional fxp
 dev/raid/mrsas/mrsas.c		optional mrsas

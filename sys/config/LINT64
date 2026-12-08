@@ -1996,7 +1996,6 @@ makeoptions	UKBD_DFLT_KEYMAP=it.iso
 # Firewire support
 device		firewire	# Firewire bus code
 device		sbp		# SCSI over Firewire (Requires scbus and da)
-device		fwe		# Ethernet over Firewire (non-standard!)
 
 # dcons support (Dumb Console Device)
 device		dcons			# dumb console driver
