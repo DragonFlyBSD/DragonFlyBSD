@@ -590,6 +590,8 @@ probe_handle_status(EFI_HANDLE h, EFI_DEVICE_PATH *imgpath)
 EFI_STATUS
 efi_main(EFI_HANDLE Ximage, EFI_SYSTEM_TABLE *Xsystab)
 {
+	const size_t heapsize = 64 * 1024;
+	void *heap;
 	EFI_HANDLE *handles;
 	EFI_LOADED_IMAGE *img;
 	EFI_DEVICE_PATH *imgpath;
@@ -637,6 +639,13 @@ efi_main(EFI_HANDLE Ximage, EFI_SYSTEM_TABLE *Xsystab)
 
 	printf("\n>> DragonFly EFI boot block\n");
 	printf("   Loader path: %s:%s\n\n", PATH_LOADER, PATH_LOADER_ALT);
+
+	/* libstand allocates boot arguments and filesystem buffers here. */
+	status = BS->AllocatePool(EfiLoaderData, heapsize, &heap);
+	if (status != EFI_SUCCESS)
+		panic("Failed to allocate boot1 heap (0x%llx)", status);
+	setheap(heap, (char *)heap + heapsize);
+
 	printf("   Initializing modules:");
 	for (i = 0; i < NUM_BOOT_MODULES; i++) {
 		if (boot_modules[i] == NULL)
