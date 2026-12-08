@@ -44,7 +44,7 @@ _pthread_kill(pthread_t pthread, int sig)
 	int ret;
 
 	/* Check for invalid signal numbers: */
-	if (sig < 0 || sig > _SIG_MAXSIG)
+	if (sig != 0 && !_SIG_VALID(sig))
 		/* Invalid signal: */
 		return (EINVAL);
 
@@ -57,8 +57,11 @@ _pthread_kill(pthread_t pthread, int sig)
 	 */
 	if ((ret = _thr_ref_add(curthread, pthread, /*include dead*/0))
 	    == 0) {
-		if (sig > 0)
-			_thr_send_sig(pthread, sig);
+		if (sig > 0) {
+			ret = _thr_send_sig(pthread, sig);
+			if (ret == -1)
+				ret = errno;
+		}
 		_thr_ref_delete(curthread, pthread);
 	}
 
