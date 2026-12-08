@@ -117,7 +117,7 @@ static void	bd_printbsdslice(struct open_disk *od, daddr_t offset,
 		    char *prefix, int verbose);
 
 static int	bd_init(void);
-static int	bd_strategy(void *devdata, int flag, daddr_t dblk,
+static int	bd_strategy(void *devdata, int flag, off_t dblk,
 		    size_t size, char *buf, size_t *rsize);
 static int	bd_realstrategy(void *devdata, int flag, daddr_t dblk,
 		    size_t size, char *buf, size_t *rsize);
@@ -937,11 +937,16 @@ bd_closedisk(struct open_disk *od)
 }
 
 static int 
-bd_strategy(void *devdata, int rw, daddr_t dblk, size_t size, char *buf, size_t *rsize)
+bd_strategy(void *devdata, int rw, off_t dblk, size_t size, char *buf, size_t *rsize)
 {
     struct bcache_devdata	bcd;
     struct open_disk	*od = (struct open_disk *)(((struct i386_devdesc *)devdata)->d_kind.biosdisk.data);
+    off_t extra = size ? (size - 1) / BIOSDISK_SECSIZE : 0;
 
+    /* The BIOS block cache still uses signed 32-bit block numbers. */
+    if (dblk < 0 || od->od_boff < 0 ||
+	dblk > INT32_MAX - od->od_boff - extra)
+	return (EIO);
     bcd.dv_strategy = bd_realstrategy;
     bcd.dv_devdata = devdata;
     return(bcache_strategy(&bcd, od->od_unit, rw, dblk+od->od_boff, size, buf, rsize));

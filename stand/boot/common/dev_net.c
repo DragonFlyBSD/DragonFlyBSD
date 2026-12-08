@@ -83,7 +83,7 @@ static int netdev_opens;
 static int	net_init(void);
 static int	net_open(struct open_file *, ...);
 static int	net_close(struct open_file *);
-static int	net_strategy(void *, int, daddr_t, size_t, char *, size_t *);
+static int	net_strategy(void *, int, off_t, size_t, char *, size_t *);
 static void	net_print(int);
 
 static int net_getparams(int sock);
@@ -179,7 +179,7 @@ net_close(struct open_file *f)
 }
 
 int
-net_strategy(void *devdata, int rw, daddr_t blk, size_t size, char *buf,
+net_strategy(void *devdata, int rw, off_t blk, size_t size, char *buf,
     size_t *rsize)
 {
     return EIO;

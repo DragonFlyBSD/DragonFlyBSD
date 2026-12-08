@@ -42,7 +42,7 @@ static EFI_GUID blkio_guid = BLOCK_IO_PROTOCOL;
 static EFI_GUID devpath_guid = DEVICE_PATH_PROTOCOL;
 
 static int efipart_init(void);
-static int efipart_strategy(void *, int, daddr_t, size_t, char *, size_t *);
+static int efipart_strategy(void *, int, off_t, size_t, char *, size_t *);
 static int efipart_open(struct open_file *, ...);
 static int efipart_close(struct open_file *);
 static void efipart_print(int);
@@ -247,14 +247,14 @@ efipart_close(struct open_file *f)
  * the case.
  */
 static int
-efipart_readwrite(EFI_BLOCK_IO *blkio, int rw, daddr_t blk, daddr_t nblks,
+efipart_readwrite(EFI_BLOCK_IO *blkio, int rw, EFI_LBA blk, daddr_t nblks,
     char *buf)
 {
 	EFI_STATUS status;
 
 	if (blkio == NULL)
 		return (ENXIO);
-	if (blk < 0 || blk > blkio->Media->LastBlock)
+	if (blk > blkio->Media->LastBlock)
 		return (EIO);
 	if ((blk + nblks - 1) > blkio->Media->LastBlock)
 		return (EIO);
@@ -280,7 +280,7 @@ efipart_readwrite(EFI_BLOCK_IO *blkio, int rw, daddr_t blk, daddr_t nblks,
 }
 
 static int 
-efipart_strategy(void *devdata, int rw, daddr_t blk, size_t size, char *buf,
+efipart_strategy(void *devdata, int rw, off_t blk, size_t size, char *buf,
     size_t *rsize)
 {
 	struct efi_devdesc *dev = (struct efi_devdesc *)devdata;

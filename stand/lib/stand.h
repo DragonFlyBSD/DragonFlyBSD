@@ -137,7 +137,7 @@ struct devsw {
     const char	dv_name[8];
     int		dv_type;		/* opaque type constant, arch-dependant */
     int		(*dv_init)(void);	/* early probe call */
-    int		(*dv_strategy)(void *, int, daddr_t, size_t, char *, size_t *);
+    int		(*dv_strategy)(void *, int, off_t, size_t, char *, size_t *);
     int		(*dv_open)(struct open_file *, ...);
     int		(*dv_close)(struct open_file *);
     int		(*dv_ioctl)(struct open_file *, u_long, void *);
