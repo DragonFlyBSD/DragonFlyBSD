@@ -382,10 +382,12 @@ main(int argc, CHAR16 *argv[])
 	{
 		const char *cdev = getenv("currdev");
 		if (cdev != NULL) {
-			env_setenv("currdev", EV_VOLATILE, cdev,
-				   efi_setcurrdev, env_nounset);
+			/* Save the value before recreating currdev with hooks. */
 			env_setenv("loaddev", EV_VOLATILE, cdev,
 				   env_noset, env_nounset);
+			unsetenv("currdev");
+			env_setenv("currdev", EV_VOLATILE, getenv("loaddev"),
+				   efi_setcurrdev, env_nounset);
 			goto currdev_done;
 		}
 	}
