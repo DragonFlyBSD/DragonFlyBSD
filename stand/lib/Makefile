@@ -99,7 +99,7 @@ SRCS+=	closeall.c dev.c ioctl.c nullfs.c stat.c \
 	fstat.c close.c lseek.c open.c read.c write.c readdir.c
 
 # uuid routines
-SRCS+=	uuid_from_string.c uuid_to_string.c
+SRCS+=	uuid_equal.c uuid_from_string.c uuid_is_nil.c uuid_to_string.c
 
 # uuid routines from libc
 .PATH: ${LIBC_SRC}/uuid

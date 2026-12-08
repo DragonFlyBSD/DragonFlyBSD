@@ -24,7 +24,7 @@
 .\"
 .\" $FreeBSD: src/lib/libstand/libstand.3,v 1.5.2.11 2002/06/26 19:14:43 schweikh Exp $
 .\"
-.Dd April 8, 2019
+.Dd December 7, 2026
 .Dt LIBSTAND 3
 .Os
 .Sh NAME
@@ -458,6 +458,28 @@ Convert an ethernet address to its human readable notation as specified in IEEE 
 .Pp
 Successive calls emit the characters in the sequence |, /, -, \\ followed by a
 backspace in order to provide reassurance to the user.
+.It Xo
+.Ft int32_t
+.Fn uuid_equal "const uuid_t *uuid1" "const uuid_t *uuid2" "uint32_t *status"
+.Xc
+.It Xo
+.Ft void
+.Fn uuid_from_string "const char *str" "uuid_t *uuid" "uint32_t *status"
+.Xc
+.It Xo
+.Ft int32_t
+.Fn uuid_is_nil "const uuid_t *uuid" "uint32_t *status"
+.Xc
+.It Xo
+.Ft void
+.Fn uuid_to_string "const uuid_t *uuid" "char **str" "uint32_t *status"
+.Xc
+.Pp
+These functions are identical to the version in library
+.Sy libc ;
+see
+.Xr uuid 3
+for details.
 .El
 .Sh REQUIRED LOW-LEVEL SUPPORT
 The following resources are consumed by
