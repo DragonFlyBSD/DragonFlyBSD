@@ -122,7 +122,13 @@ process_spawnattr(const posix_spawnattr_t sa)
 	}
 
 	if (sa->sa_flags & POSIX_SPAWN_SETSIGDEF) {
-		for (i = 1; i <= _SIG_MAXSIG; i++) {
+		for (i = 1; i < _SIG_MAXSIG; i++) {
+			/*
+			 * SIGTHR is reserved for thread cancellation and
+			 * _sigaction() rejects it.
+			 */
+			if (!_SIG_VALID(i) || i == SIGTHR)
+				continue;
 			if (sigismember(&sa->sa_sigdefault, i))
 				if (_sigaction(i, &sigact, NULL) != 0)
 					return (errno);
