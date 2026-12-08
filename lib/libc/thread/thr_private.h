@@ -64,7 +64,7 @@ void	_thr_log(const char *buf, size_t bytes);
 #include "thread_db.h"
 
 /* Signal to do cancellation */
-#define	SIGCANCEL		32
+#define	SIGCANCEL		SIGTHR
 
 /*
  * Kernel fatal error handler macro.

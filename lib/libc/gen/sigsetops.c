@@ -40,7 +40,7 @@ int
 sigaddset(sigset_t *set, int signo)
 {
 
-	if (signo <= 0 || signo > _SIG_MAXSIG) {
+	if (!_SIG_VALID(signo)) {
 		errno = EINVAL;
 		return (-1);
 	}
@@ -52,7 +52,7 @@ int
 sigdelset(sigset_t *set, int signo)
 {
 
-	if (signo <= 0 || signo > _SIG_MAXSIG) {
+	if (!_SIG_VALID(signo)) {
 		errno = EINVAL;
 		return (-1);
 	}
@@ -77,6 +77,7 @@ sigfillset(sigset_t *set)
 
 	for (i = 0; i < _SIG_WORDS; i++)
 		set->__bits[i] = ~0U;
+	set->__bits[_SIG_WORD(_SIG_MAXSIG)] &= ~_SIG_BIT(_SIG_MAXSIG);
 	return (0);
 }
 
@@ -84,7 +85,7 @@ int
 sigismember(const sigset_t *set, int signo)
 {
 
-	if (signo <= 0 || signo > _SIG_MAXSIG) {
+	if (!_SIG_VALID(signo)) {
 		errno = EINVAL;
 		return (-1);
 	}

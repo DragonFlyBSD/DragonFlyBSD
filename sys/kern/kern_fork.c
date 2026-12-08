@@ -1086,8 +1086,12 @@ release_again:
 			int dsig = 0;
 
 			error = copyin(uap->data, &dsig, sizeof(dsig));
-			if (error == 0 && dsig >= 0 && dsig <= _SIG_MAXSIG)
-				p->p_deathsig = dsig;
+			if (error == 0) {
+				if (dsig == 0 || _SIG_VALID(dsig))
+					p->p_deathsig = dsig;
+				else
+					error = EINVAL;
+			}
 		}
 		break;
 
