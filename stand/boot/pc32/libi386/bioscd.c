@@ -89,7 +89,7 @@ static int nbcinfo = 0;
 
 static int	bc_read(int unit, daddr_t dblk, int blks, caddr_t dest);
 static int	bc_init(void);
-static int	bc_strategy(void *devdata, int flag, daddr_t dblk,
+static int	bc_strategy(void *devdata, int flag, off_t dblk,
 		    size_t size, char *buf, size_t *rsize);
 static int	bc_open(struct open_file *f, ...);
 static int	bc_close(struct open_file *f);
@@ -210,7 +210,7 @@ bc_close(struct open_file *f)
 }
 
 static int 
-bc_strategy(void *devdata, int rw, daddr_t dblk, size_t size, char *buf,
+bc_strategy(void *devdata, int rw, off_t dblk, size_t size, char *buf,
     size_t *rsize)
 {
 	struct i386_devdesc *dev;
@@ -235,7 +235,9 @@ bc_strategy(void *devdata, int rw, daddr_t dblk, size_t size, char *buf,
 	if (dblk % (BIOSCD_SECSIZE / DEV_BSIZE) != 0)
 		return (EINVAL);
 	dblk /= (BIOSCD_SECSIZE / DEV_BSIZE);
-	DEBUG("read %d from %d to %p", blks, dblk, buf);
+	if (dblk < 0 || dblk > INT32_MAX - (blks ? blks - 1 : 0))
+		return (EIO);
+	DEBUG("read %d from %d to %p", blks, (int)dblk, buf);
 
 	if (rsize)
 		*rsize = 0;
@@ -245,7 +247,7 @@ bc_strategy(void *devdata, int rw, daddr_t dblk, size_t size, char *buf,
 	}
 #ifdef BD_SUPPORT_FRAGS
 	DEBUG("bc_strategy: frag read %d from %d+%d to %p", 
-	    fragsize, dblk, blks, buf + (blks * BIOSCD_SECSIZE));
+	    fragsize, (int)dblk, blks, buf + (blks * BIOSCD_SECSIZE));
 	if (fragsize && bc_read(unit, dblk + blks, 1, fragsize)) {
 		DEBUG("frag read error");
 		return(EIO);

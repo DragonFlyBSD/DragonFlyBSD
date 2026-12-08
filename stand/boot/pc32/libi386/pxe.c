@@ -73,7 +73,7 @@ static void	pxenv_call(int func);
 static void	bangpxe_call(int func);
 
 static int	pxe_init(void);
-static int	pxe_strategy(void *devdata, int flag, daddr_t dblk,
+static int	pxe_strategy(void *devdata, int flag, off_t dblk,
 			     size_t size, char *buf, size_t *rsize);
 static int	pxe_open(struct open_file *f, ...);
 static int	pxe_close(struct open_file *f);
@@ -243,7 +243,7 @@ pxe_init(void)
 
 
 static int
-pxe_strategy(void *devdata, int flag, daddr_t dblk, size_t size,
+pxe_strategy(void *devdata, int flag, off_t dblk, size_t size,
 		char *buf, size_t *rsize)
 {
 	return (EIO);
