@@ -72,10 +72,15 @@ cons_probe(void)
 		    active = cons;
 	    }
 	}
-	unsetenv("console");
+	/*
+	 * Install the set hook on the existing variable; unsetenv() is
+	 * only needed when the preference named no present console.
+	 */
 	if (active >= 0) {
 	    env_setenv("console", EV_VOLATILE, consoles[active]->c_name,
 			cons_set, env_nounset);
+	} else {
+	    unsetenv("console");
 	}
     }
 
