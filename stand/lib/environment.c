@@ -95,6 +95,16 @@ env_setenv(const char *name, int flags, const void *value,
 		free(newval);
 	    return(rv);
 	}
+
+	/*
+	 * Install hooks supplied by the caller on an existing variable.
+	 * NULL hooks leave the installed ones alone, so that setenv()
+	 * and the re-entry from hooks do not clobber them.
+	 */
+	if (sethook != NULL)
+	    ev->ev_sethook = sethook;
+	if (unsethook != NULL)
+	    ev->ev_unsethook = unsethook;
     } else {
 
 	/*
