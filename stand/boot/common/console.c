@@ -24,7 +24,6 @@
  * SUCH DAMAGE.
  *
  * $FreeBSD: src/sys/boot/common/console.c,v 1.6 2003/08/25 23:30:41 obrien Exp $
- * $DragonFly: src/sys/boot/common/console.c,v 1.5 2004/06/26 02:26:20 dillon Exp $
  */
 
 #include <stand.h>
@@ -72,10 +71,11 @@ cons_probe(void)
 		    active = cons;
 	    }
 	}
-	unsetenv("console");
 	if (active >= 0) {
 	    env_setenv("console", EV_VOLATILE, consoles[active]->c_name,
 			cons_set, env_nounset);
+	} else {
+	    unsetenv("console");
 	}
     }
 
