@@ -38,7 +38,6 @@ ftperr.c:	ftp.errors
 	    echo "  { $${NUM}, \"$${STRING}\" },"; \
 	  done >> ${.TARGET}
 	@echo "};" >> ${.TARGET}
-	@echo -n "int const ftpErrListLength = " >> ${.TARGET}
-	@echo "sizeof(ftpErrList) / sizeof(*ftpErrList);" >> ${.TARGET}
+	@echo "int const ftpErrListLength = sizeof(ftpErrList) / sizeof(*ftpErrList);" >> ${.TARGET}
 
 .include <bsd.lib.mk>
