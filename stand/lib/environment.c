@@ -1,4 +1,4 @@
-/* 
+/*
  * Copyright (c) 1998 Michael Smith.
  * All rights reserved.
  *
@@ -24,8 +24,6 @@
  * SUCH DAMAGE.
  *
  * $FreeBSD: src/lib/libstand/environment.c,v 1.3.2.1 2000/09/10 01:24:16 ps Exp $
- * $DragonFly: src/lib/libstand/environment.c,v 1.2 2003/06/17 04:26:51 dillon Exp $
- *
  */
 
 /*
@@ -45,11 +43,11 @@ struct env_var	*environ = NULL;
 /*
  * Look up (name) and return it's env_var structure.
  */
-struct env_var	*
+struct env_var *
 env_getenv(const char *name)
 {
     struct env_var	*ev;
-    
+
     for (ev = environ; ev != NULL; ev = ev->ev_next)
 	if (!strcmp(ev->ev_name, name))
 	    break;
@@ -69,23 +67,32 @@ env_setenv(const char *name, int flags, const void *value,
 	   ev_sethook_t sethook, ev_unsethook_t unsethook)
 {
     struct env_var	*ev, *curr, *last;
+    char		*newval;
 
     if ((ev = env_getenv(name)) != NULL) {
 	/*
 	 * If there's a set hook, let it do the work (unless we are working
-	 * for one already.
+	 * for one already).
 	 */
 	if ((ev->ev_sethook != NULL) && !(flags & EV_NOHOOK))
 	    return(ev->ev_sethook(ev, flags, value));
-    } else {
 
+	/*
+	 * Install hooks supplied by the caller on an existing variable.
+	 * NULL hooks leave the installed ones alone, so that setenv()
+	 * and the re-entry from hooks do not clobber them.
+	 */
+	if (sethook != NULL)
+	    ev->ev_sethook = sethook;
+	if (unsethook != NULL)
+	    ev->ev_unsethook = unsethook;
+    } else {
 	/*
 	 * New variable; create and sort into list
 	 */
 	ev = malloc(sizeof(struct env_var));
 	ev->ev_name = strdup(name);
 	ev->ev_value = NULL;
-	/* hooks can only be set when the variable is instantiated */
 	ev->ev_sethook = sethook;
 	ev->ev_unsethook = unsethook;
 
@@ -93,8 +100,8 @@ env_setenv(const char *name, int flags, const void *value,
 	ev->ev_prev = NULL;
 	ev->ev_next = NULL;
 	/* Search for the record to insert before */
-	for (last = NULL, curr = environ; 
-	     curr != NULL; 
+	for (last = NULL, curr = environ;
+	     curr != NULL;
 	     last = curr, curr = curr->ev_next) {
 
 	    if (strcmp(ev->ev_name, curr->ev_name) < 0) {
@@ -118,17 +125,25 @@ env_setenv(const char *name, int flags, const void *value,
 	    }
 	}
     }
-    
-    /* If there is data in the variable, discard it */
-    if (ev->ev_value != NULL)
-	free(ev->ev_value);
 
-    /* If we have a new value, use it */
-    if (flags & EV_VOLATILE) {
-	ev->ev_value = strdup(value);
+    /*
+     * Take a copy of a volatile value just before discarding the old
+     * one: the caller may have obtained it from getenv() for this very
+     * variable, in which case the two alias.
+     */
+    if ((flags & EV_VOLATILE) && (value != NULL)) {
+	newval = strdup(value);
     } else {
-	ev->ev_value = (char *)value;
+	newval = (char *)value;
     }
+
+    /*
+     * If there is data in the variable, discard it.  Skip when the new
+     * value is the same buffer, which can only happen for EV_DYNAMIC.
+     */
+    if ((ev->ev_value != NULL) && (ev->ev_value != newval))
+	free(ev->ev_value);
+    ev->ev_value = newval;
 
     /* Keep the flag components that are relevant */
     ev->ev_flags = flags & (EV_DYNAMIC);
