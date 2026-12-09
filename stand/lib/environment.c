@@ -69,14 +69,32 @@ env_setenv(const char *name, int flags, const void *value,
 	   ev_sethook_t sethook, ev_unsethook_t unsethook)
 {
     struct env_var	*ev, *curr, *last;
+    char		*newval;
+    int			rv;
+
+    /*
+     * Take the new value up front, before the set hook runs or the old
+     * value is released.  The caller may have obtained it from getenv()
+     * for this very variable, in which case it aliases storage that we
+     * are about to free.
+     */
+    if ((flags & EV_VOLATILE) && (value != NULL)) {
+	newval = strdup(value);
+    } else {
+	newval = (char *)value;
+    }
 
     if ((ev = env_getenv(name)) != NULL) {
 	/*
 	 * If there's a set hook, let it do the work (unless we are working
-	 * for one already.
+	 * for one already.  The hook is responsible for storing the value.
 	 */
-	if ((ev->ev_sethook != NULL) && !(flags & EV_NOHOOK))
-	    return(ev->ev_sethook(ev, flags, value));
+	if ((ev->ev_sethook != NULL) && !(flags & EV_NOHOOK)) {
+	    rv = ev->ev_sethook(ev, flags, value);
+	    if (newval != (char *)value)
+		free(newval);
+	    return(rv);
+	}
     } else {
 
 	/*
@@ -85,7 +103,6 @@ env_setenv(const char *name, int flags, const void *value,
 	ev = malloc(sizeof(struct env_var));
 	ev->ev_name = strdup(name);
 	ev->ev_value = NULL;
-	/* hooks can only be set when the variable is instantiated */
 	ev->ev_sethook = sethook;
 	ev->ev_unsethook = unsethook;
 
@@ -119,16 +136,15 @@ env_setenv(const char *name, int flags, const void *value,
 	}
     }
     
-    /* If there is data in the variable, discard it */
-    if (ev->ev_value != NULL)
+    /*
+     * If there is data in the variable, discard it.  Skip when the new
+     * value is the same buffer, which can only happen for EV_DYNAMIC.
+     */
+    if ((ev->ev_value != NULL) && (ev->ev_value != newval))
 	free(ev->ev_value);
 
     /* If we have a new value, use it */
-    if (flags & EV_VOLATILE) {
-	ev->ev_value = strdup(value);
-    } else {
-	ev->ev_value = (char *)value;
-    }
+    ev->ev_value = newval;
 
     /* Keep the flag components that are relevant */
     ev->ev_flags = flags & (EV_DYNAMIC);
