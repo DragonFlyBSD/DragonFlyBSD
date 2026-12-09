@@ -28,17 +28,18 @@
 #include <sys/param.h>
 #include <sys/disklabel32.h>
 #include <sys/diskmbr.h>
+#ifndef MAKEFS
 #include <sys/diskslice.h>
+#include <machine/ioctl_fd.h>
+#include <disktab.h>
+#endif
 #include <sys/mount.h>
 #include <sys/stat.h>
 //#include <sys/sysctl.h>
 #include <sys/time.h>
 
-#include <machine/ioctl_fd.h>
-
 #include <assert.h>
 #include <ctype.h>
-#include <disktab.h>
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
