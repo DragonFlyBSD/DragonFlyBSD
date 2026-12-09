@@ -577,7 +577,8 @@ menu_display(void)
 	if (dvar_istrue(dvar_get("loader_plain")))
 		logo = logo_mono;
 
-	if (strcmp(console_val, "comconsole") == 0)
+	/* console is unset unless a preference was given */
+	if ((console_val != NULL) && (strcmp(console_val, "comconsole") == 0))
 		logo = logo_mono;
 
 	if (dvar_istrue(dvar_get("fred_disable")))

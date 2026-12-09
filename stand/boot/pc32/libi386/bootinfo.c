@@ -101,12 +101,16 @@ bi_getboothowto(char *kargs)
     for (i = 0; howto_names[i].ev != NULL; i++)
 	if (getenv(howto_names[i].ev) != NULL)
 	    howto |= howto_names[i].mask;
-    if (!strcmp(getenv("console"), "comconsole"))
-	howto |= RB_SERIAL;
-    if (!strcmp(getenv("console"), "nullconsole"))
-	howto |= RB_MUTE;
-    if (!strcmp(getenv("console"), "vidconsole"))
-	howto |= RB_VIDEO;
+    /* console is unset when the preferred console is not present */
+    cp = getenv("console");
+    if (cp != NULL) {
+	if (!strcmp(cp, "comconsole"))
+	    howto |= RB_SERIAL;
+	if (!strcmp(cp, "nullconsole"))
+	    howto |= RB_MUTE;
+	if (!strcmp(cp, "vidconsole"))
+	    howto |= RB_VIDEO;
+    }
     return(howto);
 }
 
