@@ -31,10 +31,9 @@
 # SUCH DAMAGE.
 #
 
-# Exit if any untested command fails in non-interactive mode
-set -e
-# Exit when an undefined variable is referenced
-set -u
+set -eu
+
+LC_ALL=C; export LC_ALL
 
 # Usage: add_users <etcdir> <master.passwd> <group>
 #
