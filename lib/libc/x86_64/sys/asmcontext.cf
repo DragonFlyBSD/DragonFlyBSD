@@ -7,7 +7,6 @@ include <machine/segments.h>
 include <stddef.h>
 
 define UC_SIGMASK offsetof(ucontext_t, uc_sigmask)
-define UC_LINK offsetof(ucontext_t, uc_link)
 define UC_MCONTEXT offsetof(ucontext_t, uc_mcontext)
 define SIG_BLOCK SIG_BLOCK
 

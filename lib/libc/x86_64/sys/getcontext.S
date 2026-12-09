@@ -58,7 +58,6 @@ ENTRY(_getcontext)
 	 * Save what we need because our stack context is going stale.
 	 */
 	popq	%rdi
-	movq	$0,UC_LINK(%rdi)	/* make sure UC_LINK is clear */
 	movq	%rdi,%r9		/* save ucontext in %r9 */
 	movq	(%rsp),%r8		/* save return PC in %r8 */
 	addq	$UC_MCONTEXT,%rdi
