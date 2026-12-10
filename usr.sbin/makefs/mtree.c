@@ -537,8 +537,8 @@ read_mtree_keywords(FILE *fp, fsnode *node)
 				flset = flclr = 0;
 #if HAVE_STRUCT_STAT_ST_FLAGS
 				if (!strtofflags(&value, &flset, &flclr)) {
-					st->st_flags &= ~flclr;
-					st->st_flags |= flset;
+					node->inode->file_flags &= ~flclr;
+					node->inode->file_flags |= flset;
 				} else
 					error = errno;
 #endif
