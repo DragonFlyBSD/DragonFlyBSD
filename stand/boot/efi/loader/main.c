@@ -193,6 +193,7 @@ EFI_STATUS
 main(int argc, CHAR16 *argv[])
 {
 	char var[128];
+	const char *cdev;
 	EFI_LOADED_IMAGE *img;
 	EFI_GUID *guid;
 	int i, j, vargood, unit, howto;
@@ -379,34 +380,30 @@ main(int argc, CHAR16 *argv[])
 	 * DeviceHandle.  This supports placing loader.efi directly on the
 	 * ESP with an explicit boot partition override.
 	 */
-	{
-		const char *cdev = getenv("currdev");
-		if (cdev != NULL) {
-			/*
-			 * Set loaddev first: resetting currdev releases
-			 * the storage cdev points into.
-			 */
-			env_setenv("loaddev", EV_VOLATILE, cdev,
-				   env_noset, env_nounset);
-			env_setenv("currdev", EV_VOLATILE, cdev,
-				   efi_setcurrdev, env_nounset);
-			goto currdev_done;
-		}
+	cdev = getenv("currdev");
+	if (cdev != NULL) {
+		/*
+		 * Set loaddev first: resetting currdev releases
+		 * the storage cdev points into.
+		 */
+		env_setenv("loaddev", EV_VOLATILE, cdev,
+			   env_noset, env_nounset);
+		env_setenv("currdev", EV_VOLATILE, cdev,
+			   efi_setcurrdev, env_nounset);
+	} else {
+		if (efi_handle_lookup(img->DeviceHandle, &dev, &unit,
+		    &pool_guid) != 0)
+			return (EFI_NOT_FOUND);
+
+		currdev.d_dev = dev;
+		currdev.d_kind.efidisk.unit = unit;
+		currdev.d_kind.efidisk.data = NULL;
+		currdev.d_type = currdev.d_dev->dv_type;
+		env_setenv("currdev", EV_VOLATILE, efi_fmtdev(&currdev),
+			   efi_setcurrdev, env_nounset);
+		env_setenv("loaddev", EV_VOLATILE, efi_fmtdev(&currdev),
+			   env_noset, env_nounset);
 	}
-
-	if (efi_handle_lookup(img->DeviceHandle, &dev, &unit, &pool_guid) != 0)
-		return (EFI_NOT_FOUND);
-
-	currdev.d_dev = dev;
-	currdev.d_kind.efidisk.unit = unit;
-	currdev.d_kind.efidisk.data = NULL;
-	currdev.d_type = currdev.d_dev->dv_type;
-	env_setenv("currdev", EV_VOLATILE, efi_fmtdev(&currdev),
-		   efi_setcurrdev, env_nounset);
-	env_setenv("loaddev", EV_VOLATILE, efi_fmtdev(&currdev),
-		   env_noset, env_nounset);
-
-currdev_done:
 
 	/* enable EHCI */
 	setenv("ehci_load", "YES", 1);
