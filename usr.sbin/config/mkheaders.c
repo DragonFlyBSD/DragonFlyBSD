@@ -226,13 +226,15 @@ toheader(const char *dev)
 static char *
 tomacro(const char *dev)
 {
-	static char mbuf[20];
+	static char mbuf[MAXPATHLEN];
 	char *cp;
 
+	if (strlen(dev) > sizeof(mbuf) - 2)
+		errx(1, "Device name too long: %s", dev);
 	cp = mbuf;
 	*cp++ = 'N';
-	while (*dev != 0)
-		*cp++ = islower(*dev) ? toupper(*dev++) : *dev++;
+	for (; *dev != 0; dev++)
+		*cp++ = toupper((unsigned char)*dev);
 	*cp++ = 0;
 	return(mbuf);
 }
