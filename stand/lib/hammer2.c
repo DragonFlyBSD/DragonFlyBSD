@@ -643,8 +643,15 @@ h2init(struct hammer2_fs *hfs)
 	best = -1;
 	for (i = 0; i < HAMMER2_NUM_VOLHDRS; ++i) {
 		off = i * HAMMER2_ZONE_BYTES64;
+#ifdef BOOT2
+		/*
+		 * Reading past the end of the media while looking for
+		 * backup volume headers is expected; tell the boot2
+		 * device layer to keep quiet about it.
+		 */
 		if (i)
 			no_io_error = 1;
+#endif
 		if (h2read(hfs, &media, sizeof(media.voldata), off))
 			break;
 		if (media.voldata.magic != HAMMER2_VOLUME_ID_HBO)
@@ -654,7 +661,9 @@ h2init(struct hammer2_fs *hfs)
 			best_tid = media.voldata.mirror_tid;
 		}
 	}
+#ifdef BOOT2
 	no_io_error = 0;
+#endif
 	if (best < 0)
 		return(-1);
 
