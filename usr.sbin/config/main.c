@@ -54,6 +54,7 @@
 #endif
 
 #define	CDIR	"../compile/"
+#define	CONFIG_MAXLEN	1024
 
 char *	platformname;
 char *	machinename;
@@ -271,7 +272,7 @@ usage(void)
 char *
 get_word(FILE *fp)
 {
-	static char line[80];
+	static char line[CONFIG_MAXLEN];
 	int ch;
 	char *cp;
 	int escaped_nl = 0;
@@ -299,6 +300,8 @@ begin:
 	while ((ch = getc(fp)) != EOF) {
 		if (isspace(ch))
 			break;
+		if (cp == line + sizeof(line) - 1)
+			errx(2, "word too long: `%.64s...'", line);
 		*cp++ = ch;
 	}
 	*cp = 0;
@@ -316,7 +319,7 @@ begin:
 char *
 get_quoted_word(FILE *fp)
 {
-	static char line[256];
+	static char line[CONFIG_MAXLEN];
 	int ch;
 	char *cp;
 	int escaped_nl = 0;
@@ -352,6 +355,8 @@ begin:
 					line);
 				exit(2);
 			}
+			if (cp == line + sizeof(line) - 1)
+				errx(2, "word too long: `%.64s...'", line);
 			*cp++ = ch;
 		}
 	} else {
@@ -359,6 +364,8 @@ begin:
 		while ((ch = getc(fp)) != EOF) {
 			if (isspace(ch))
 				break;
+			if (cp == line + sizeof(line) - 1)
+				errx(2, "word too long: `%.64s...'", line);
 			*cp++ = ch;
 		}
 		if (ch != EOF)
