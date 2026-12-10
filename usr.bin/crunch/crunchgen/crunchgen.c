@@ -103,7 +103,7 @@ static libspec_t *libspecs  = NULL;
 
 static char confname[MAXPATHLEN - 32], infilename[MAXPATHLEN];
 static char outmkname[MAXPATHLEN], outcfname[MAXPATHLEN], execfname[MAXPATHLEN];
-static char tempfname[MAXPATHLEN], cachename[MAXPATHLEN], curfilename[MAXPATHLEN];
+static char cachename[MAXPATHLEN], curfilename[MAXPATHLEN];
 static char outhdrname[MAXPATHLEN]; /* user-supplied header for *.mk */
 static char *objprefix;		/* where are the objects ? */
 static char *path_make;
@@ -228,8 +228,6 @@ main(int argc, char **argv)
 		snprintf(execfname, sizeof(execfname), "%s", confname);
 
 	snprintf(cachename, sizeof(cachename), "%s.cache", confname);
-	snprintf(tempfname, sizeof(tempfname), "%s/crunchgen_%sXXXXXX",
-		 getenv("TMPDIR") ? getenv("TMPDIR") : _PATH_TMP, confname);
 
 	parse_conf_file();
 	if (list_mode)
@@ -812,10 +810,13 @@ fillin_program_objs(prog_t *p, char *path)
 	FILE *f;
 	char *objvar = "OBJS";
 	strlst_t *s;
-	char line[MAXLINELEN];
+	char line[MAXLINELEN], tempfname[MAXPATHLEN];
 
-	/* discover the objs from the srcdir Makefile */
-
+	/* mkstemp replaces the Xs on every object list lookup. */
+	if (snprintf(tempfname, sizeof(tempfname), "%s/crunchgen_%sXXXXXX",
+	    getenv("TMPDIR") ? getenv("TMPDIR") : _PATH_TMP, confname) >=
+	    (int)sizeof(tempfname))
+		errx(1, "Temporary file name too long");
 	if ((fd = mkstemp(tempfname)) == -1) {
 		perror(tempfname);
 		exit(1);
