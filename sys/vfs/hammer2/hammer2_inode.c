@@ -445,6 +445,8 @@ hammer2_inode_chain_and_parent(hammer2_inode_t *ip, int clindex,
 			hammer2_chain_lock(chain, how);
 		} else {
 			hammer2_spin_unsh(&ip->cluster_spin);
+			*parentp = NULL;
+			return NULL;
 		}
 
 		/*
