@@ -114,6 +114,9 @@ static	int		sc_console_unit = -1;
 static  scr_stat    	*sc_console;
 static	struct tty	*sc_console_tty;
 static	void		*kernel_console_ts;
+/* Console interrupts cannot wait for a sleepable framebuffer resize. */
+static u_char		sc_resize_output[4096];
+static unsigned int	sc_resize_used;
 
 static  char        	init_done = COLD;
 static  char		shutdown_in_progress = FALSE;
@@ -1859,7 +1862,7 @@ scstart(struct tty *tp)
     scr_stat *scp = SC_STAT(tp->t_dev);
 
     syscons_lock();
-    if (scp->status & SLKED ||
+    if (scp->resizing || scp->status & SLKED ||
 	(scp == scp->sc->cur_scp && scp->sc->blink_in_progress))
     {
 	syscons_unlock();
@@ -1974,6 +1977,12 @@ sccnputc(void *private, int c)
 
     if (syscons_lock_nonblock() != 0)
 	return;
+    if (scp->resizing) {
+	if (sc_resize_used < sizeof(sc_resize_output))
+	    sc_resize_output[sc_resize_used++] = c;
+	syscons_unlock();
+	return;
+    }
 #ifndef SC_NO_HISTORY
     if (scp == scp->sc->cur_scp && scp->status & SLKED) {
 	scp->status &= ~SLKED;
@@ -3630,6 +3639,44 @@ sc_clean_up(scr_stat *scp, int need_unlock)
     sc_remove_cutmarking(scp);
     lwkt_reltoken(&vga_token);
     return 0;
+}
+
+/*
+ * Drain any current writer before changing geometry.  The resize can sleep,
+ * so leave the spinlock available to console interrupts and tty starts.
+ */
+void
+sc_hold_output(scr_stat *scp)
+{
+    syscons_lock();
+    ++scp->resizing;
+    syscons_unlock();
+}
+
+void
+sc_resume_output(scr_stat *scp)
+{
+    struct tty *tp;
+    void *save;
+
+    syscons_lock();
+    KKASSERT(scp->resizing > 0);
+    if (--scp->resizing == 0 && scp == sc_console && sc_resize_used) {
+	save = scp->ts;
+	if (kernel_console_ts != NULL)
+	    scp->ts = kernel_console_ts;
+	sc_puts(scp, sc_resize_output, sc_resize_used);
+	sc_resize_used = 0;
+	scp->ts = save;
+    }
+    syscons_unlock();
+    tp = VIRTUAL_TTY(scp->sc, scp->index);
+    if (tp != NULL) {
+	lwkt_gettoken(&tp->t_token);
+	if (ISTTYOPEN(tp) && tp->t_outq.c_cc)
+	    scstart(tp);
+	lwkt_reltoken(&tp->t_token);
+    }
 }
 
 void
