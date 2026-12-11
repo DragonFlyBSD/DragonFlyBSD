@@ -211,10 +211,11 @@ kern_execve(struct nlookupdata *nd, struct file *fp, char fileflags,
 	struct sigacts *nps;
 	struct image_params image_params, *imgp;
 	struct filedesc *fds;
-	struct nchandle *nch;
+	struct nchandle cur_nch;
+	struct nchandle *nch = &cur_nch;
 	struct nlookupdata nd_interpreter;
 	struct vattr_lite lva;
-	int error, len, i;
+	int error, len, i, preopened = 0;
 	int (*img_first) (struct image_params *);
 
 	if (debug_execve_args) {
@@ -244,7 +245,10 @@ kern_execve(struct nlookupdata *nd, struct file *fp, char fileflags,
 	imgp->resident = 0;
 	imgp->vmspace_destroyed = 0;
 	imgp->interpreted = 0;
-	imgp->interpreter_name[0] = 0;
+	imgp->interpreter_name = NULL;
+	imgp->interpreter_vp = NULL;
+	bzero(&imgp->interpreter_nch, sizeof(imgp->interpreter_nch));
+	bzero(&cur_nch, sizeof(cur_nch));
 	imgp->auxargs = NULL;
 	imgp->vp = NULL;
 	imgp->firstpage = NULL;
@@ -255,29 +259,53 @@ kern_execve(struct nlookupdata *nd, struct file *fp, char fileflags,
 
 interpret:
 
-	if (nd) {
+	if (imgp->interpreter_vp != NULL) {
+		/*
+		 * Take ownership of the pre-opened interpreter vnode and
+		 * namecache handle.  Caller already holds a vref on
+		 * interpreter_vp.
+		 */
+		imgp->vp = imgp->interpreter_vp;
+		imgp->interpreter_vp = NULL;
+		cur_nch = imgp->interpreter_nch;
+		bzero(&imgp->interpreter_nch, sizeof(imgp->interpreter_nch));
+		preopened = 1;
+		error = vn_lock(imgp->vp, LK_SHARED | LK_FAILRECLAIM);
+		if (error)
+			goto failed;
+	} else if (nd) {
 		/*
 		 * Translate the file name to a vnode.  Unlock the cache
 		 * entry to improve parallelism for programs exec'd in
 		 * parallel.
 		 */
-		nch = &nd->nl_nch;
 		nd->nl_flags |= NLC_SHAREDLOCK;
 		if ((error = nlookup(nd)) != 0)
 			goto failed;
 
-		error = cache_vget(nch, nd->nl_cred, LK_SHARED, &imgp->vp);
+		error = cache_vget(&nd->nl_nch, nd->nl_cred, LK_SHARED,
+				   &imgp->vp);
 		KKASSERT(nd->nl_flags & NLC_NCPISLOCKED);
 		nd->nl_flags &= ~NLC_NCPISLOCKED;
-		cache_unlock(nch);
+		cache_unlock(&nd->nl_nch);
+		if (error == 0 && nd->nl_nch.ncp != NULL)
+			cache_copy(&nd->nl_nch, &cur_nch);
+		if (nd == &nd_interpreter)
+			nlookup_done(nd);
+		nd = NULL;
+		if (error) {
+			imgp->vp = NULL;
+			goto failed;
+		}
 	} else {
-		nch = &fp->f_nchandle;
 		imgp->vp = fp->f_data;
 		error = vget(imgp->vp, LK_SHARED);
-	}
-	if (error) {
-		imgp->vp = NULL;
-		goto failed;
+		if (error) {
+			imgp->vp = NULL;
+			goto failed;
+		}
+		if (fp->f_nchandle.ncp != NULL)
+			cache_copy(&fp->f_nchandle, &cur_nch);
 	}
 
 	/*
@@ -299,7 +327,8 @@ interpret:
 
 	if (debug_execve_args && imgp->interpreted) {
 		kprintf("    target is interpreted -- recursive pass\n");
-		kprintf("    interpreter: %s\n", imgp->interpreter_name);
+		kprintf("    interpreter: %s\n",
+		    imgp->interpreter_name ? imgp->interpreter_name : "(none)");
 		print_execve_args(args);
 	}
 
@@ -345,20 +374,33 @@ interpret:
 		exec_unmap_first_page(imgp);
 		vrele(imgp->vp);
 		imgp->vp = NULL;
+		if (cur_nch.ncp != NULL)
+			cache_drop(&cur_nch);
 
-		nd = &nd_interpreter;
-		error = nlookup_init(nd, imgp->interpreter_name,
-				     UIO_SYSSPACE, NLC_FOLLOW);
-		if (error)
-			goto failed;
+		if (fp != NULL) {
+			if (fileflags & UF_EXCLOSE) {
+				/*
+				 * Fexecve'ing an interpreted file opened with
+				 * O_CLOEXEC flag, return ENOENT.
+				 */
+				error = ENOENT;
+				goto failed;
+			}
+			fp = NULL;
+		}
 
-		if (fp && (fileflags & UF_EXCLOSE)) {
-			/*
-			 * Fexecve'ing an interpreted file opened with
-			 * O_CLOEXEC flag, return ENOENT.
-			 */
-			error = ENOENT;
+		if (strlcpy(args->fname, imgp->interpreter_name, PATH_MAX) >=
+		    PATH_MAX) {
+			error = ENAMETOOLONG;
 			goto failed;
+		}
+
+		if (imgp->interpreter_vp == NULL) {
+			nd = &nd_interpreter;
+			error = nlookup_init(nd, imgp->interpreter_name,
+					     UIO_SYSSPACE, NLC_FOLLOW);
+			if (error)
+				goto failed;
 		}
 
 		goto interpret;
@@ -451,8 +493,10 @@ interpret:
 
 	/* name this process */
 	if (nch->ncp) {
+		cache_lock_maybe_shared(nch, 0);
 		len = min(nch->ncp->nc_nlen, MAXCOMLEN);
 		bcopy(nch->ncp->nc_name, p->p_comm, len);
+		cache_unlock(nch);
 	} else {
 		len = sizeof(proctitle) - 1;
 		bcopy(proctitle, p->p_comm, len);
@@ -483,7 +527,10 @@ interpret:
 	 */
 	if ((((lva.va_mode & VSUID) && p->p_ucred->cr_uid != lva.va_uid) ||
 	     ((lva.va_mode & VSGID) && p->p_ucred->cr_gid != lva.va_gid)) &&
+	    !preopened &&
 	    (imgp->vp->v_mount->mnt_flag & MNT_NOSUID) == 0 &&
+	    (nch->mount == NULL ||
+	     (nch->mount->mnt_flag & MNT_NOSUID) == 0) &&
 	    (p->p_flags & P_TRACED) == 0) {
 		/*
 		 * Turn off syscall tracing for set-id programs, except for
@@ -616,10 +663,16 @@ failed:
 		exec_unmap_first_page(imgp);
 	if (imgp->vp)
 		vrele(imgp->vp);
+	if (cur_nch.ncp != NULL)
+		cache_drop(&cur_nch);
 	if (imgp->freepath)
 		kfree(imgp->freepath, M_TEMP);
 	if (nd == &nd_interpreter)
 		nlookup_done(nd);
+	if (imgp->interpreter_vp != NULL)
+		vrele(imgp->interpreter_vp);
+	if (imgp->interpreter_nch.ncp != NULL)
+		cache_drop(&imgp->interpreter_nch);
 
 	if (error == 0) {
 		++mycpu->gd_cnt.v_exec;
@@ -675,7 +728,7 @@ sys_execve(struct sysmsg *sysmsg, const struct execve_args *uap)
 
 	error = nlookup_init(&nd, uap->fname, UIO_USERSPACE, NLC_FOLLOW);
 	if (error == 0) {
-		error = exec_copyin_args(&args, uap->fname, PATH_USERSPACE,
+		error = exec_copyin_args(&args, nd.nl_path, PATH_SYSSPACE,
 					 uap->argv, uap->envv);
 	}
 	if (error == 0)
@@ -749,6 +802,7 @@ sys_fexecve(struct sysmsg *sysmsg, const struct fexecve_args *uap)
 
 	if (error < 0) {
 		/* We hit a lethal error condition.  Let's die now. */
+		fdrop(fp);
 		exit1(W_EXITCODE(0, SIGABRT));
 		/* NOTREACHED */
 	}
@@ -1109,6 +1163,25 @@ exec_copyin_args(struct image_args *args, char *fname,
 	}
 
 	return (error);
+}
+
+int
+exec_args_adjust_args(struct image_args *args, size_t consume, ssize_t extend)
+{
+	ssize_t offset;
+
+	KKASSERT(args->endp != NULL);
+	KKASSERT(args->begin_argv != NULL);
+
+	offset = extend - (ssize_t)consume;
+	if (args->space < offset)
+		return (E2BIG);
+	bcopy(args->begin_argv + consume, args->begin_argv + extend,
+	      args->endp - (args->begin_argv + consume));
+	args->begin_envv += offset;
+	args->endp += offset;
+	args->space -= offset;
+	return (0);
 }
 
 static void
