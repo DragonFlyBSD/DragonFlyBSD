@@ -466,7 +466,7 @@ hammer2_xop_helper_cleanup(hammer2_pfs_t *pmp)
 		return;
 	}
 
-	for (i = 0; i < pmp->pfs_nmasters; ++i) {
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
 		for (j = 0; j < hammer2_xop_nthreads; ++j) {
 			if (pmp->xop_groups[j].thrs[i].td)
 				hammer2_thr_delete(&pmp->xop_groups[j].thrs[i]);
