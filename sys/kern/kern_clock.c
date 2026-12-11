@@ -355,6 +355,15 @@ initclocks_pcpu(void)
 		gd->gd_cpuclock_base = globaldata_find(0)->gd_cpuclock_base;
 	}
 
+	/*
+	 * getnanouptime() & friends derive the sub-second part from
+	 * (gd_hardclock.time - gd_cpuclock_base).  The periodic hardclock
+	 * systimer is only installed later by initclocks_other(), so keep
+	 * gd_hardclock.time in sync with the base until then; otherwise the
+	 * unsigned delta would wrap around during this time.
+	 */
+	gd->gd_hardclock.time = gd->gd_cpuclock_base;
+
 	systimer_intr_enable();
 
 	crit_exit();
