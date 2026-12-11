@@ -699,6 +699,18 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			hammer2_chain_unlock(parent);
 			hammer2_chain_drop(parent);
 			/* XXX */
+
+			/*
+			 * The chains of this inode on node idx were changed
+			 * directly, without dirtying the inode, and flushes
+			 * stop at inode boundaries.  Queue the inode so the
+			 * next filesystem sync flushes its chains.  A shared
+			 * lock has no SYNCQ semantics, so this can't block
+			 * on a sync in progress.
+			 */
+			hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
+			hammer2_inode_delayed_sideq(ip);
+			hammer2_inode_unlock(ip);
 		}
 		hammer2_xop_retire(&xop2->head, HAMMER2_XOPMASK_VOP);
 	}
