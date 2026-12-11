@@ -3822,6 +3822,20 @@ hammer2_chain_create_indirect(hammer2_chain_t *parent,
 	}
 
 	/*
+	 * The new indirect block must stay inside the key range of an
+	 * indirect parent.  The range calculated above is widened to hold
+	 * ncount elements and can exceed the parent's, e.g. for a full
+	 * 4KB block of inode numbers.  In that case cover the parent's
+	 * whole range: all of its elements move into the new block, which
+	 * is at least as large.
+	 */
+	if (parent->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
+	    keybits >= parent->bref.keybits) {
+		keybits = parent->bref.keybits;
+		key = parent->bref.key;
+	}
+
+	/*
 	 * Normalize the key for the radix being represented, keeping the
 	 * high bits and throwing away the low bits.
 	 */
