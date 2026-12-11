@@ -208,6 +208,16 @@ static int hammer2_vfs_checkexp(struct mount *mp, struct sockaddr *nam,
 				int *exflagsp, struct ucred **credanonp);
 static int hammer2_vfs_modifying(struct mount *mp);
 
+/*
+ * Non-zero for the PFS types that are read-only copies of a cluster.
+ */
+static __inline int
+hammer2_pfstype_isslave(uint8_t pfs_type)
+{
+	return (pfs_type == HAMMER2_PFSTYPE_SLAVE ||
+		pfs_type == HAMMER2_PFSTYPE_SOFT_SLAVE);
+}
+
 static void hammer2_update_pmps(hammer2_dev_t *hmp);
 
 static void hammer2_mount_helper(struct mount *mp, hammer2_pfs_t *pmp);
@@ -934,6 +944,7 @@ hammer2_vfs_mount(struct mount *mp, char *path, caddr_t data,
 	int ronly = ((mp->mnt_flag & MNT_RDONLY) != 0);
 	int error;
 	int i;
+	uint8_t pfs_type = HAMMER2_PFSTYPE_NONE;
 
 	hmp = NULL;
 	pmp = NULL;
@@ -962,6 +973,17 @@ hammer2_vfs_mount(struct mount *mp, char *path, caddr_t data,
 
 		error = 0;
 		pmp = MPTOPMP(mp);
+
+		/*
+		 * A locally mounted SLAVE stays read-only, see below.  For a
+		 * local mount pfs_types[] says MASTER, iroot holds the type.
+		 */
+		if (pmp->force_local &&
+		    hammer2_pfstype_isslave(pmp->iroot->meta.pfs_type) &&
+		    (mp->mnt_kern_flag & MNTK_WANTRDWR))
+		{
+			return EROFS;
+		}
 		pmp->hflags = info.hflags;
 		cluster = &pmp->iroot->cluster;
 		for (i = 0; i < cluster->nchains; ++i) {
@@ -1429,6 +1451,7 @@ next_hmp:
 		kprintf("hammer2_mount: PFS label I/O error\n");
 	} else {
 		ripdata = &chain->data->ipdata;
+		pfs_type = ripdata->meta.pfs_type;
 		pmp = hammer2_pfsalloc(NULL, ripdata, force_local);
 	}
 	hammer2_chain_unlock(chain);
@@ -1459,6 +1482,17 @@ next_hmp:
 		return EBUSY;
 	}
 
+	/*
+	 * A local mount runs no cluster protocol.  A SLAVE or SOFT_SLAVE
+	 * mounted this way is a copy of the cluster on its own, and a
+	 * write would make it differ from its masters: mount it read-only,
+	 * as hammer2(8) documents.
+	 */
+	if (force_local && hammer2_pfstype_isslave(pfs_type) && ronly == 0) {
+		kprintf("hammer2_mount: local mount of a SLAVE, read-only\n");
+		ronly = 1;
+		mp->mnt_flag |= MNT_RDONLY;
+	}
 	pmp->ronly = ronly;
 	pmp->hflags = info.hflags;
 	mp->mnt_flag |= MNT_LOCAL;
