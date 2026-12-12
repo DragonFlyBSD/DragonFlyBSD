@@ -40,6 +40,78 @@
 #include <sys/file.h>
 #endif
 
+#include <sys/systm.h>
+
+/*
+ * get - lock and return the f_offset field.
+ * set - set and unlock the f_offset field.
+ *
+ * These routines serve the dual purpose of serializing access to the
+ * f_offset field (at least on x86) and guaranteeing operational integrity
+ * when multiple read()ers and write()ers are present on the same fp.
+ *
+ * MPSAFE
+ */
+static __inline off_t
+foffset_lock(struct file *fp)
+{
+	u_int	flags;
+	u_int	nflags;
+
+	/*
+	 * Shortcut critical path.
+	 */
+	flags = fp->f_flag & ~FOFFSETLOCK;
+	if (atomic_cmpset_int(&fp->f_flag, flags, flags | FOFFSETLOCK))
+		return(fp->f_offset);
+
+	/*
+	 * The hard way
+	 */
+	for (;;) {
+		flags = fp->f_flag;
+		if (flags & FOFFSETLOCK) {
+			nflags = flags | FOFFSETWAKE;
+			tsleep_interlock(&fp->f_flag, 0);
+			if (atomic_cmpset_int(&fp->f_flag, flags, nflags))
+				tsleep(&fp->f_flag, PINTERLOCKED, "fpoff", 0);
+		} else {
+			nflags = flags | FOFFSETLOCK;
+			if (atomic_cmpset_int(&fp->f_flag, flags, nflags))
+				break;
+		}
+	}
+	return(fp->f_offset);
+}
+
+/*
+ * MPSAFE
+ */
+static __inline void
+foffset_unlock(struct file *fp, off_t offset)
+{
+	u_int	flags;
+	u_int	nflags;
+
+	/*
+	 * We hold the lock so we can set the offset without interference.
+	 */
+	fp->f_offset = offset;
+
+	/*
+	 * Normal release is already a reasonably critical path.
+	 */
+	for (;;) {
+		flags = fp->f_flag;
+		nflags = flags & ~(FOFFSETLOCK | FOFFSETWAKE);
+		if (atomic_cmpset_int(&fp->f_flag, flags, nflags)) {
+			if (flags & FOFFSETWAKE)
+				wakeup(&fp->f_flag);
+			break;
+		}
+	}
+}
+
 static __inline int
 fo_read(
 	struct file *fp,

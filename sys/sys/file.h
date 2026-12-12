@@ -60,7 +60,11 @@
 #ifndef _SYS__UIO_H_
 #include <sys/_uio.h>
 #endif
+#ifndef _VM_VM_H_
+#include <vm/vm.h>
+#endif
 
+struct vm_map;
 struct stat;
 struct proc;
 struct thread;
@@ -72,6 +76,9 @@ struct vnode;
 struct lwkt_port;
 struct namecache;
 struct sysmsg;
+
+typedef int fo_mmap_t(struct file *, struct vm_map *, vm_offset_t *, vm_size_t,
+	vm_prot_t, vm_prot_t, int, vm_ooffset_t, struct thread *);
 
 struct	fileops {
 	int (*fo_read)	(struct file *fp, struct uio *uio,
@@ -86,6 +93,7 @@ struct	fileops {
 	int (*fo_close)	(struct file *fp);
 	int (*fo_shutdown)(struct file *fp, int how);
 	int (*fo_seek)	(struct file *fp, off_t offset, int whence, off_t *res);
+	fo_mmap_t *fo_mmap;
 };
 
 /*
@@ -148,6 +156,8 @@ int fp_read(struct file *, void *, size_t, ssize_t *, int, enum uio_seg);
 int fp_write(struct file *, void *, size_t, ssize_t *, enum uio_seg);
 int fp_stat(struct file *, struct stat *);
 int fp_mmap(void *, size_t, int, int, struct file *, off_t, void **);
+int vn_mmap(struct file *, struct vm_map *, vm_offset_t *, vm_size_t,
+    vm_prot_t, vm_prot_t, int, vm_ooffset_t, struct thread *);
 
 int nofo_shutdown(struct file *, int);
 
@@ -173,6 +183,21 @@ int badfo_stat(struct file *fp, struct stat *sb, struct ucred *cred);
 int badfo_close(struct file *fp);
 int badfo_shutdown(struct file *fp, int how);
 int badfo_seek(struct file *fp, off_t offset, int whence, off_t *res);
+int badfo_mmap(struct file *fp, struct vm_map *map, vm_offset_t *addr, vm_size_t size,
+    vm_prot_t prot, vm_prot_t maxprot, int flags, vm_ooffset_t foff,
+    struct thread *td);
+
+static __inline int
+fo_mmap(struct file *fp, struct vm_map *map, vm_offset_t *addr, vm_size_t size,
+	vm_prot_t prot, vm_prot_t maxprot, int flags, vm_ooffset_t foff,
+	struct thread *td)
+{
+	if (fp->f_ops->fo_mmap == NULL)
+		return (badfo_mmap(fp, map, addr, size, prot, maxprot, flags,
+		    foff, td));
+	return (fp->f_ops->fo_mmap(fp, map, addr, size, prot, maxprot, flags,
+	    foff, td));
+}
 
 #endif /* _KERNEL */
 
