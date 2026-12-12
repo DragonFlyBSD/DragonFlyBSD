@@ -1366,7 +1366,9 @@ done2:
 /*
  * Repoint ip->cluster's chains to cluster's chains and fixup the default
  * focus.  All items, valid or invalid, are repointed.  hammer2_xop_start()
- * filters out invalid or non-matching elements.
+ * filters out invalid or non-matching elements.  A slot without a chain
+ * does not drop the chain of a node only the synchronization thread
+ * updates (see below).
  *
  * Caller must hold the inode and cluster exclusive locked, if not NULL,
  * must also be locked.
@@ -1422,6 +1424,26 @@ hammer2_inode_repoint(hammer2_inode_t *ip, hammer2_cluster_t *cluster)
 				continue;
 		} else {
 			ochain = NULL;
+		}
+
+		/*
+		 * Don't clear the chain of a node that isn't a MASTER,
+		 * SOFT_MASTER or the super-root, e.g. a SLAVE.  Frontend
+		 * modifications don't go to such a node, and a read may be
+		 * collected on the masters' quorum before it answers, so the
+		 * XOP can have no chain for it; a SLAVE lagging behind its
+		 * masters also answers "not found" for what it hasn't
+		 * synchronized yet.  Its synchronization thread updates its
+		 * chain in the inode (hammer2_inode_repoint_one()), and a
+		 * flush reaches that chain only through this slot.  A chain
+		 * from the XOP still replaces it.
+		 */
+		if (nchain == NULL && ochain && ip->pmp &&
+		    ip->pmp->pfs_types[i] != HAMMER2_PFSTYPE_MASTER &&
+		    ip->pmp->pfs_types[i] != HAMMER2_PFSTYPE_SOFT_MASTER &&
+		    ip->pmp->pfs_types[i] != HAMMER2_PFSTYPE_SUPROOT)
+		{
+			continue;
 		}
 
 		/*
