@@ -950,7 +950,7 @@ hammer2_sync_replace(hammer2_thread_t *thr,
 
 		if (chain->bytes != focus->bytes) {
 			/* XXX what if compressed? */
-			nradix = hammer2_getradix(chain->bytes);
+			nradix = hammer2_getradix(focus->bytes);
 			error = hammer2_chain_resize(chain, mtid, 0, nradix, 0);
 			if (error)
 				goto failed;
