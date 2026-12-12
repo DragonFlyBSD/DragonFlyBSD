@@ -5611,9 +5611,10 @@ pmap_unwire(pmap_t pmap, vm_offset_t *pva)
 		if (pmap_pte_v(pmap, ptep) && pmap_pte_w(pmap, ptep)) {
 			atomic_add_long(&pmap->pm_stats.wired_count, -1);
 			atomic_clear_long(ptep, pmap->pmap_bits[PG_W_IDX]);
-			pa = *ptep & PG_FRAME;
-			m = PHYS_TO_VM_PAGE(pa);
-			/* caller handles m->wire_count */
+			if (*ptep & pmap->pmap_bits[PG_MANAGED_IDX]) {
+				pa = *ptep & PG_FRAME;
+				m = PHYS_TO_VM_PAGE(pa);
+			}
 		}
 	} else {
 		/*
@@ -5642,9 +5643,10 @@ pmap_unwire(pmap_t pmap, vm_offset_t *pva)
 					-1);
 			atomic_clear_long(ptep, pmap->pmap_bits[PG_W_IDX]);
 
-			pa = *ptep & PG_FRAME;
-			m = PHYS_TO_VM_PAGE(pa);
-			/* caller handles m->wire_count */
+			if (*ptep & pmap->pmap_bits[PG_MANAGED_IDX]) {
+				pa = *ptep & PG_FRAME;
+				m = PHYS_TO_VM_PAGE(pa);
+			}
 		}
 		pv_put(pt_pv);
 	}

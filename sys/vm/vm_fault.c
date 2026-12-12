@@ -2582,7 +2582,6 @@ int
 vm_fault_wire(vm_map_t map, vm_map_entry_t entry,
 	      boolean_t user_wire, int kmflags)
 {
-	boolean_t fictitious;
 	vm_offset_t start;
 	vm_offset_t end;
 	vm_offset_t va;
@@ -2606,21 +2605,6 @@ vm_fault_wire(vm_map_t map, vm_map_entry_t entry,
 	start = entry->ba.start;
 	end = entry->ba.end;
 
-	switch(entry->maptype) {
-	case VM_MAPTYPE_NORMAL:
-	case VM_MAPTYPE_VPAGETABLE:
-		fictitious = entry->ba.object &&
-			    ((entry->ba.object->type == OBJT_DEVICE) ||
-			     (entry->ba.object->type == OBJT_MGTDEVICE));
-		break;
-	case VM_MAPTYPE_UKSMAP:
-		fictitious = TRUE;
-		break;
-	default:
-		fictitious = FALSE;
-		break;
-	}
-
 	if (entry->eflags & MAP_ENTRY_KSTACK)
 		start += PAGE_SIZE;
 	map->timestamp++;
@@ -2636,7 +2620,7 @@ vm_fault_wire(vm_map_t map, vm_map_entry_t entry,
 			vm_offset_t rva = start;
 			while (rva < va) {
 				m = pmap_unwire(pmap, &rva);
-				if (m && !fictitious) {
+				if (m != NULL) {
 					vm_page_busy_wait(m, FALSE, "vmwrpg");
 					vm_page_unwire(m, 1);
 					vm_page_wakeup(m);
@@ -2659,7 +2643,6 @@ done:
 void
 vm_fault_unwire(vm_map_t map, vm_map_entry_t entry)
 {
-	boolean_t fictitious;
 	vm_offset_t start;
 	vm_offset_t end;
 	vm_offset_t va;
@@ -2678,9 +2661,6 @@ vm_fault_unwire(vm_map_t map, vm_map_entry_t entry)
 	pmap = vm_map_pmap(map);
 	start = entry->ba.start;
 	end = entry->ba.end;
-	fictitious = entry->ba.object &&
-			((entry->ba.object->type == OBJT_DEVICE) ||
-			 (entry->ba.object->type == OBJT_MGTDEVICE));
 	if (entry->eflags & MAP_ENTRY_KSTACK)
 		start += PAGE_SIZE;
 
@@ -2688,10 +2668,11 @@ vm_fault_unwire(vm_map_t map, vm_map_entry_t entry)
 	 * Unwire any wired pages found.  Not all the pages in the
 	 * range will necessarily be wired.
 	 */
+	/* A managed device pager can return real RAM or fictitious pages. */
 	va = start;
 	while (va < end) {
 		m = pmap_unwire(pmap, &va);
-		if (m && !fictitious) {
+		if (m != NULL) {
 			vm_page_busy_wait(m, FALSE, "vmwrpg");
 			vm_page_unwire(m, 1);
 			vm_page_wakeup(m);
