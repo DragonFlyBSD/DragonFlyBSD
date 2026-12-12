@@ -2026,13 +2026,13 @@ vm_fault_object(struct faultstate *fs, vm_pindex_t first_pindex,
 			 * It is possible for the allocation to race, so
 			 * handle the case.
 			 *
-			 * Does not apply to OBJT_MGTDEVICE (e.g. gpu / drm
-			 * subsystem).  For OBJT_MGTDEVICE the pages are not
+			 * Does not apply to OBJT_VIEW (e.g. gpu / drm
+			 * subsystem).  For OBJT_VIEW the pages are not
 			 * indexed in the VM object at all but instead directly
 			 * entered into the pmap.
 			 */
 			fs->mary[0] = NULL;
-			if (fs->ba->object->type == OBJT_MGTDEVICE)
+			if (fs->ba->object->type == OBJT_VIEW)
 				goto readrest;
 
 			if (!vm_paging_severe()) {
@@ -2154,7 +2154,7 @@ readrest:
 			 * to fs->first_m on the retry.  If this is a
 			 * read fault we probably won't need the page.
 			 *
-			 * For OBJT_MGTDEVICE (and eventually all types),
+			 * For OBJT_VIEW (and eventually all types),
 			 * fs->mary[0] is not pre-allocated and may be set
 			 * to a vm_page (busied for us) without being inserted
 			 * into the object.  In this case we want to return
@@ -2166,7 +2166,7 @@ readrest:
 
 			if (rv == VM_PAGER_OK) {
 				++fs->hardfault;
-				if (object->type == OBJT_MGTDEVICE) {
+				if (object->type == OBJT_VIEW) {
 					break;
 				}
 

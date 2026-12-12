@@ -240,7 +240,7 @@ dev_pager_alloc(void *handle, off_t size, vm_prot_t prot, off_t foff)
 void
 cdev_pager_free_page(vm_object_t object, vm_page_t m)
 {
-	if (object->type == OBJT_MGTDEVICE) {
+	if (object->type == OBJT_VIEW) {
 		KKASSERT((m->flags & PG_FICTITIOUS) != 0);
 		pmap_page_protect(m, VM_PROT_NONE);
 		vm_page_remove(m);

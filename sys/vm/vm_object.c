@@ -1374,13 +1374,13 @@ vm_object_page_remove(vm_object_t object, vm_pindex_t start, vm_pindex_t end,
 	/*
 	 * Degenerate cases and assertions.
 	 *
-	 * NOTE: Don't shortcut on resident_page_count for MGTDEVICE objects.
+	 * NOTE: Don't shortcut on resident_page_count for views.
 	 *	 These objects do not have to have their pages entered into
 	 *	 them and are handled via their vm_map_backing lists.
 	 */
 	vm_object_hold(object);
 	if (object == NULL ||
-	    (object->type != OBJT_MGTDEVICE &&
+	    (object->type != OBJT_VIEW &&
 	     object->resident_page_count == 0 && object->swblock_count == 0)) {
 		vm_object_drop(object);
 		return;
@@ -1417,7 +1417,7 @@ vm_object_page_remove(vm_object_t object, vm_pindex_t start, vm_pindex_t end,
 	 * Efficiently remove pages from the pmap via a backing scan.
 	 *
 	 * NOTE: This is the only way pages can be removed and unwired
-	 *	 from OBJT_MGTDEVICE devices which typically do not enter
+	 *	 from OBJT_VIEW objects which typically do not enter
 	 *	 their pages into the vm_object's RB tree.  And possibly
 	 *	 other OBJT_* types in the future.
 	 */
@@ -1447,7 +1447,7 @@ vm_object_page_remove(vm_object_t object, vm_pindex_t start, vm_pindex_t end,
 			 *	 in the pmap, as the backing area may be
 			 *	 overloaded.
 			 *
-			 * NOTE! pages for MGTDEVICE objects are only removed
+			 * NOTE! pages for views are only removed
 			 *	 here, they aren't entered into rb_memq, so
 			 *	 we must use pmap_remove() instead of
 			 *	 the non-TLB-invalidating pmap_remove_pages().
@@ -1468,7 +1468,7 @@ vm_object_page_remove(vm_object_t object, vm_pindex_t start, vm_pindex_t end,
 
 	/*
 	 * Remove and free pages entered onto the object list.  Note that
-	 * for OBJT_MGTDEVICE objects, there are typically no pages entered.
+	 * for OBJT_VIEW objects, there are typically no pages entered.
 	 *
 	 * Loop until we are sure we have gotten them all.
 	 */

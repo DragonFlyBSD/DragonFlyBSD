@@ -213,7 +213,7 @@ efi_create_1t1_map(struct efi_md *map, int ndesc, int descsz)
 	 */
 	efi_vmspace = vmspace_alloc(VM_MIN_USER_ADDRESS, VM_MAX_USER_ADDRESS);
 	pmap_pinit2(vmspace_pmap(efi_vmspace));
-	efi_obj = cdev_pager_allocate(NULL, OBJT_MGTDEVICE, &efi_pager_ops,
+	efi_obj = cdev_pager_allocate(NULL, OBJT_VIEW, &efi_pager_ops,
 				  VM_MAX_USER_ADDRESS,
 				  VM_PROT_READ | VM_PROT_WRITE,
 				  0, proc0.p_ucred);

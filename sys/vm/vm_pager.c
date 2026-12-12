@@ -154,7 +154,7 @@ struct pagerops *pagertab[] = {
 	&swappagerops,		/* OBJT_SWAP */
 	&vnodepagerops,		/* OBJT_VNODE */
 	&devicepagerops,	/* OBJT_DEVICE */
-	&devicepagerops,	/* OBJT_MGTDEVICE */
+	&devicepagerops,	/* OBJT_VIEW */
 	&physpagerops,		/* OBJT_PHYS */
 	&deadpagerops		/* OBJT_DEAD */
 };

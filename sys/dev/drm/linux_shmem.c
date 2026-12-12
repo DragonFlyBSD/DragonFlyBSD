@@ -41,7 +41,7 @@
 /*
  * This code is typically called with a normal VM object to access
  * data from a userspace shared memory mapping.  However, handle the
- * case where it might be called with OBJT_MGTDEVICE anyway.
+ * case where it might be called with OBJT_VIEW anyway.
  */
 struct page *
 shmem_read_mapping_page(vm_object_t object, vm_pindex_t pindex)
@@ -50,7 +50,7 @@ shmem_read_mapping_page(vm_object_t object, vm_pindex_t pindex)
 	int rv;
 
 	VM_OBJECT_LOCK(object);
-	if (object->type == OBJT_MGTDEVICE) {
+	if (object->type == OBJT_VIEW) {
 		m = NULL;
 		rv = vm_pager_get_page(object, pindex, &m, 1);
 		if (m == NULL)

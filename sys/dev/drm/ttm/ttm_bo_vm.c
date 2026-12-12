@@ -533,7 +533,7 @@ ttm_bo_vm_fault_dfly(vm_object_t vm_obj, vm_ooffset_t offset,
 	vm_object_pip_add(vm_obj, 1);
 
 	/*
-	 * OBJT_MGTDEVICE does not pre-allocate the page.
+	 * OBJT_VIEW does not pre-allocate the page.
 	 */
 	KKASSERT(*mres == NULL);
 
@@ -791,7 +791,7 @@ ttm_bo_mmap_single(struct file *fp, struct drm_device *dev,
 
 	if (ret == 0) {
 		bo = vma.vm_private_data;
-		vm_obj = cdev_pager_allocate(bo, OBJT_MGTDEVICE,
+		vm_obj = cdev_pager_allocate(bo, OBJT_VIEW,
 					     &ttm_pager_ops,
 					     size, nprot, 0,
 					     curthread->td_ucred);
@@ -826,7 +826,7 @@ ttm_bo_release_mmap(struct ttm_buffer_object *bo)
 	/*
 	 * XXX REMOVED
 	 *
-	 * We no longer manage the vm pages inside the MGTDEVICE
+	 * We no longer manage the vm pages inside the view
 	 * objects.
 	 */
 	vm_page_t m;
