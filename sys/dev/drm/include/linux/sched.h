@@ -99,6 +99,13 @@ struct task_struct {
 	struct spinlock   kt_spin;
 };
 
+/*
+ * DragonFly has one task_struct per thread and no pid namespaces: the pid
+ * stored at allocation time is the process id, -1 for kernel threads.
+ */
+#define task_pid_nr(task)	((task)->pid)
+#define task_pid_vnr(task)	((task)->pid)
+
 #define __set_current_state(state_value)	current->state = (state_value);
 
 #define set_current_state(state_value)		\
