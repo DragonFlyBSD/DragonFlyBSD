@@ -1211,7 +1211,10 @@ exec_copyout_strings(struct image_params *imgp)
 
 		auxv = (uintptr_t)destp - AT_COUNT * sizeof(Elf_Auxinfo);
 		auxv = rounddown2(auxv, sizeof(void *));
+		imgp->proc->p_auxv = auxv;
 		vectp = (char **)auxv;
+	} else {
+		imgp->proc->p_auxv = 0;
 	}
 	vectp -= imgp->args->argc + imgp->args->envc + 2;
 
