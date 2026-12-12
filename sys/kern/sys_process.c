@@ -39,6 +39,7 @@
 #include <sys/caps.h>
 #include <sys/vnode.h>
 #include <sys/ptrace.h>
+#include <sys/imgact_elf.h>
 #include <sys/reg.h>
 #include <sys/lock.h>
 
@@ -447,6 +448,21 @@ kern_ptrace(struct proc *curp, int req, pid_t pid, void *addr,
 		case PIOD_READ_I:
 			uio.uio_rw = UIO_READ;
 			break;
+		case PIOD_READ_AUXV: {
+			size_t size = AT_COUNT * sizeof(Elf_Auxinfo);
+			uintptr_t off = (uintptr_t)piod->piod_offs;
+
+			if (p->p_auxv == NULL || off > size) {
+				lwkt_reltoken(&p->p_token);
+				PRELE(p);
+				return (EIO);
+			}
+			piod->piod_len = szmin(piod->piod_len, size - off);
+			iov.iov_len = uio.uio_resid = piod->piod_len;
+			uio.uio_offset = (uintptr_t)p->p_auxv + off;
+			uio.uio_rw = UIO_READ;
+			break;
+		}
 		case PIOD_WRITE_D:
 		case PIOD_WRITE_I:
 			uio.uio_rw = UIO_WRITE;
