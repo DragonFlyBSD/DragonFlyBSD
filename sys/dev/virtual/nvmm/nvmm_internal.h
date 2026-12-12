@@ -60,6 +60,9 @@ struct nvmm_cpu {
 
 	/* Comm page. */
 	struct nvmm_comm_page *comm;
+#ifdef __DragonFly__
+	os_vmobj_t *comm_view;
+#endif
 
 	/* Last host CPU on which the VCPU ran. */
 	int hcpu_last;
@@ -137,6 +140,9 @@ extern const struct nvmm_impl nvmm_x86_vmx;
 extern struct nvmm_owner nvmm_root_owner;
 extern volatile unsigned int nvmm_nmachines;
 extern const struct nvmm_impl *nvmm_impl;
+
+int os_comm_map(struct nvmm_machine *, struct nvmm_cpu *, vaddr_t *);
+void os_comm_revoke(struct nvmm_cpu *);
 
 const struct nvmm_impl *nvmm_ident(void);
 int nvmm_init(void);

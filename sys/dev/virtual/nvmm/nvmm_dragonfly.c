@@ -202,6 +202,42 @@ os_vmobj_map_user(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
 	return 0;
 }
 
+/*
+ * The kernel mapping wires this vCPU's portion of the machine object.
+ * Give each incarnation its own view, even when the CPU ID is reused.
+ */
+int
+os_comm_map(struct nvmm_machine *mach, struct nvmm_cpu *vcpu, vaddr_t *addr)
+{
+	vm_pindex_t count = OFF_TO_IDX(NVMM_COMM_PAGE_SIZE);
+	os_vmobj_t *view;
+	int error;
+
+	view = vm_view_create(mach->commvmobj, vcpu->cpuid * count, count);
+	if (view == NULL)
+		return ENOMEM;
+	error = os_vmobj_map_user(os_curproc_map, addr, NVMM_COMM_PAGE_SIZE,
+	    view, 0, false, false, true, PROT_READ | PROT_WRITE,
+	    PROT_READ | PROT_WRITE);
+	if (error) {
+		os_vmobj_rel(view);
+		return error;
+	}
+	vcpu->comm_view = view;
+	return 0;
+}
+
+/* Retire all aliases before the kernel mapping drops the provider wire. */
+void
+os_comm_revoke(struct nvmm_cpu *vcpu)
+{
+	if (vcpu->comm_view != NULL) {
+		vm_view_revoke(vcpu->comm_view);
+		os_vmobj_rel(vcpu->comm_view);
+		vcpu->comm_view = NULL;
+	}
+}
+
 int
 os_vmobj_map_kern(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
     os_vmobj_t *vmobj, voff_t offset, bool wired, bool fixed, bool shared,
