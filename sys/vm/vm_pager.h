@@ -182,6 +182,14 @@ vm_object_t cdev_pager_allocate(void *handle, enum obj_type tp,
 vm_object_t cdev_pager_lookup(void *handle);
 void cdev_pager_free_page(vm_object_t object, vm_page_t m);
 
+void vm_view_invalidate(vm_object_t object, vm_pindex_t start,
+    vm_pindex_t end);
+void vm_view_revoke(vm_object_t object);
+int vm_view_is_closed(vm_object_t object);
+int vm_view_access_enter(vm_object_t object);
+void vm_view_access_exit(vm_object_t object);
+void vm_view_access_wait(vm_object_t object);
+
 #endif	/* _KERNEL */
 
 #endif	/* _VM_VM_PAGER_H_ */
