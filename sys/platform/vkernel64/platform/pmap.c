@@ -2635,7 +2635,7 @@ pmap_unwire(pmap_t pmap, vm_offset_t *pva)
 	 */
 	vm_object_hold(pmap->pm_pteobj);
 	pte = pmap_pte(pmap, va);
-	if ((*pte & VPTE_V) == 0) {
+	if (pte == NULL || (*pte & VPTE_V) == 0) {
 		*pva = pmap_nextva(pmap, va);
 		vm_object_drop(pmap->pm_pteobj);
 
@@ -2649,14 +2649,15 @@ pmap_unwire(pmap_t pmap, vm_offset_t *pva)
 	 * the pmap_inval_*() API that is)... it's ok to do this for simple
 	 * wiring changes.
 	 */
+	m = NULL;
 	if (pmap_pte_w(pte)) {
 		atomic_add_long(&pmap->pm_stats.wired_count, -1);
 		atomic_clear_long(pte, VPTE_WIRED);
-		pa = *pte & VPTE_FRAME;
-		m = PHYS_TO_VM_PAGE(pa);	/* held by wired count */
+		if (*pte & VPTE_MANAGED) {
+			pa = *pte & VPTE_FRAME;
+			m = PHYS_TO_VM_PAGE(pa); /* held by wired count */
+		}
 		/* caller handles m->wire_count */
-	} else {
-		m = NULL;
 	}
 
 	vm_object_drop(pmap->pm_pteobj);
