@@ -1470,6 +1470,7 @@ kern/sysv_ipc.c		standard
 kern/sysv_msg.c		standard
 kern/sysv_sem.c		standard
 kern/sysv_shm.c		standard
+kern/uipc_shmfd.c	standard
 kern/tty.c		standard
 kern/tty_conf.c		standard
 kern/tty_cons.c		standard

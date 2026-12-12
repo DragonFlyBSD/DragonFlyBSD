@@ -1,0 +1,367 @@
+.\" Copyright (c) 2026 The DragonFly Project.  All rights reserved.
+.\"
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.Dd December 13, 2026
+.Dt SHMFD 9
+.Os
+.Sh NAME
+.Nm shmfd ,
+.Nm shmfd_create ,
+.Nm shmfd_open ,
+.Nm shmfd_notify ,
+.Nm shmfd_revoke ,
+.Nm shmfd_release
+.Nd revocable VM object exports
+.Sh SYNOPSIS
+.In sys/types.h
+.In sys/file.h
+.In sys/shmfd.h
+.In vm/vm.h
+.Bd -literal
+struct shmfd_ops {
+	int	(*sh_read)(void *arg, struct uio *, struct ucred *, int flags);
+	int	(*sh_write)(void *arg, struct uio *, struct ucred *, int flags);
+	int	(*sh_ioctl)(void *arg, u_long cmd, caddr_t data,
+		    struct ucred *, struct sysmsg *);
+	int	(*sh_stat)(void *arg, struct stat *, struct ucred *);
+	int	(*sh_poll)(void *arg, short filter, intptr_t *data);
+	void	(*sh_close)(void *arg);
+	void	(*sh_free)(void *arg);
+};
+.Ed
+.Ft "struct shmfd *"
+.Fn shmfd_create "const struct shmfd_ops *ops" "void *arg" "vm_object_t object" "off_t map_size"
+.Ft int
+.Fn shmfd_open "struct shmfd *sh" "struct file *fp" "int fflags"
+.Ft void
+.Fn shmfd_notify "struct shmfd *sh" "long hint"
+.Ft void
+.Fn shmfd_revoke "struct shmfd *sh"
+.Ft void
+.Fn shmfd_release "struct shmfd *sh"
+.Sh DESCRIPTION
+A
+.Nm
+exports a range of a VM object through one or more files.
+The kernel owns the file operations, mapping pager and knotes.
+A driver can supply optional operations through
+.Vt struct shmfd_ops
+or pass
+.Dv NULL
+for a mapping-only export.
+.Sh CREATION AND OPENING
+.Fn shmfd_create
+takes its own reference to the
+.Pf non- Dv NULL
+.Fa object
+and returns the provider reference.
+The caller retains its original reference.
+.Fa map_size
+must be positive, page aligned and no larger than the object.
+The caller must keep the exported range stable while in use.
+Creation may sleep and returns
+.Dv NULL
+on failure.
+.Pp
+For
+.Dv OBJT_DEFAULT
+and
+.Dv OBJT_SWAP ,
+each call creates an independent managed pager that borrows pages from
+the original object without copying them.
+Revocation affects only this export.
+The driver can continue using the original memory and other exports.
+The provider must fault in and wire every page in the exported range before
+calling
+.Fn shmfd_create .
+The provider owns the wires and must keep the pages valid and physically
+stable for as long as any export can reach them.
+Do not resize, migrate, clean, invalidate or reuse the exported range.
+The managed pager does not allocate, page in, or wire backing pages.
+If a page does not meet this contract, its fault fails.
+Because the pager does not report the final user write permission to the
+backing provider, the managed pager marks borrowed pages dirty
+conservatively.
+.Pp
+A driver with its own fault handler may instead supply a dedicated
+.Dv OBJT_VIEW
+pager.
+This pager is used directly and revocation affects all its mappings.
+The view must be live and must not be revoked concurrently with
+.Fn shmfd_create .
+Other object types are unsupported.
+.Pp
+.Fn shmfd_open
+attaches a file allocated with
+.Fn falloc
+but not yet published to a descriptor table.
+It sets the file type to
+.Dv DTYPE_SHM ,
+its flags to
+.Fa fflags ,
+which must include
+.Dv FREAD
+or
+.Dv FWRITE ,
+and its operations to the core's.
+It neither allocates nor sleeps, so a provider may call it while holding its
+own locks, for example to look up and open a named object atomically.
+It returns
+.Er ENXIO
+after
+.Fn shmfd_revoke .
+A
+.Nm
+may be opened any number of times; each file is independent, with its own
+flags and offset.
+Descriptors created by
+.Xr dup 2 ,
+.Xr fork 2 ,
+or descriptor passing share one file and do not open the
+.Nm
+again.
+.Pp
+For anonymous export, publish the file with
+.Fn fsetfd
+after a successful open.
+A devfs driver can instead use the file supplied to its
+.Fn d_open
+routine.
+The device must not use
+.Dv D_QUICK .
+The driver must serialize opening against shutdown.
+.Bd -literal -offset indent
+if (ap->a_fpp == NULL)
+	return (EOPNOTSUPP);
+error = shmfd_open(sh, *ap->a_fpp, ap->a_oflags & FMASK);
+return (error ? error : EALREADY);
+.Ed
+.Pp
+The file then uses the core operations, including close, rather than
+the device operations.
+.Sh OPERATIONS
+Except for the final
+.Fn sh_free ,
+every operation is called with
+.Fa arg
+while the core holds the
+.Nm
+lock shared.
+A
+.Dv NULL
+entry means the operation is unsupported:
+.Xr read 2
+and
+.Xr write 2
+fail with
+.Er EOPNOTSUPP ,
+.Xr ioctl 2
+with
+.Er ENOTTY ,
+and
+.Xr kevent 2
+registration with
+.Er EOPNOTSUPP .
+.Bl -tag -width ".Fn sh_write"
+.It Fn sh_read , Fn sh_write
+Transfer at
+.Va uio->uio_offset .
+The core supplies and updates the file offset and serializes it between
+concurrent transfers on one file.
+.It Fn sh_ioctl
+Called for every command except
+.Dv FIONBIO
+and
+.Dv FIOASYNC ,
+which the core accepts without effect.
+.It Fn sh_stat
+Fills in
+.Fa sb ,
+which the core has zeroed and preset to
+.Dv S_IFREG .
+Without it the object reports a regular file of size
+.Fa map_size .
+.Xr lseek 2
+with
+.Dv SEEK_END
+uses the reported
+.Va st_size .
+.It Fn sh_poll
+Reports readiness for
+.Dv EVFILT_READ
+or
+.Dv EVFILT_WRITE
+and stores the event data through
+.Fa data .
+It is called from event evaluation and must not sleep.
+When it returns nonzero the event is active.
+.It Fn sh_close
+Called once for each file when its last reference is dropped.
+It is not called for files closed after
+.Fn shmfd_revoke .
+.It Fn sh_free
+Called once when the last reference to the
+.Nm
+is dropped, if it was never revoked.
+It is called without locks and may run before
+.Fn shmfd_release
+returns.
+.El
+.Pp
+.Fn shmfd_notify
+wakes knotes registered on the
+.Nm
+so that
+.Fn sh_poll
+is evaluated again.
+The core owns the knote list and the filter operations; a knote that
+outlives the provider never calls into it.
+.Sh MAPPING
+.Xr mmap 2
+is implemented by the core.
+Only
+.Dv MAP_SHARED
+is supported.
+Writable mappings require
+.Dv FWRITE .
+The range must lie within
+.Fa map_size .
+.Dv MAP_STACK
+and
+.Dv MAP_VPAGETABLE
+are rejected.
+If future wiring fails, the new mapping is removed and the error is
+returned to the caller.
+A range already replaced by
+.Dv MAP_FIXED
+is not restored.
+Mappings reference the VM object, not the
+.Nm .
+A write fault that would require copying a fictitious backing page into a
+private shadow fails.
+.Sh REVOCATION AND RELEASE
+.Fn shmfd_revoke
+permanently stops new operations.
+Afterwards read, write, ioctl, fstat, lseek, mmap, and kevent
+registration on its descriptors fail with
+.Er ENXIO ,
+and registered knotes report
+.Dv EV_EOF .
+It does not wait for operations already executing, including a caller that
+revokes from inside one of its own operations, but may sleep while
+draining pager faults.
+The caller must be in a sleepable context.
+It may be called at most once and must precede
+.Fn shmfd_release .
+.Pp
+.Fn shmfd_revoke
+also calls
+.Fn vm_view_revoke :
+new faults on the object fail, faults already admitted are drained,
+the export's page table entries are removed, and the pager destructor
+runs before
+.Fn shmfd_revoke
+returns.
+.Pp
+An invalidation concurrent with revocation is not a no-op.
+It also drains admitted faults and removes its requested interval before
+returning; it may therefore complete after revocation has closed the object.
+The object becomes
+.Dv OBJT_DEAD ;
+accesses that still need the view raise a signal without calling the provider.
+Pages already copied into a private shadow remain accessible.
+An mmap admitted before revocation may return a mapping of the dead view
+or fail if it cannot finish wiring the range.
+The original RAM and its mappings through other exports are unaffected.
+.Pp
+.Fn shmfd_release
+drops the provider reference exactly once.
+After
+.Fn shmfd_revoke ,
+it waits for outstanding provider callbacks to finish;
+no new callbacks will be made.
+Without revocation, existing files can still invoke provider callbacks.
+The provider must not use its
+.Vt struct shmfd
+pointer afterwards.
+.Pp
+Files keep the
+.Nm
+alive after release.
+A
+.Nm
+that is never revoked continues to forward operations until its last file
+is closed and
+.Fn sh_free
+is called.
+Mappings may outlive the last file.
+The managed pager releases the RAM reference on revoke or final destruction.
+.Sh PROVIDER OBLIGATIONS
+.Bl -enum
+.It
+For RAM exports, neither the last file close nor
+.Fn sh_free
+indicates that the last mapping has disappeared.
+A provider that needs a definite point to unwire the pages must stop new
+opens, revoke every export of the range and release each one before
+dropping its wires.
+Revocation alone drains pager faults, not file operations.
+Without revocation the provider must independently guarantee residency
+until all files and mappings are gone.
+.It
+If an operation uses the provider's backing (pages, device memory, or pager
+state), the provider must itself ensure that
+.Fn shmfd_revoke
+and its teardown of that backing do not overlap such an operation, for
+example with its own lock or state flag.
+.It
+A provider that revokes from inside an operation must not be using the
+backing at that point.
+A write handler, for example, copies its user data into provider memory
+before revoking; if the user buffer lies in a mapping of the same object,
+copying after the revoke may fail with
+.Er EFAULT .
+.It
+.Fn shmfd_release
+must not be called from one of the
+.Nm Ns 's
+own operations, which would deadlock.
+An operation must not re-enter the same
+.Nm
+through the file layer.
+.It
+A provider in a loadable module must revoke before releasing; otherwise
+.Fn sh_free
+may be called after the module is unloaded.
+.It
+Stop publishing files and wake blocked operations before shutdown.
+For a dedicated device pager, also retire kernel mappings and page holds
+that depend on the pager before revoking it.
+.It
+A fault handler must not revoke or invalidate its own view.
+Callers of
+.Fn shmfd_revoke ,
+.Fn vm_view_revoke ,
+or
+.Fn vm_view_invalidate
+must not hold a lock or busy page needed by an admitted fault.
+Even a partial invalidation waits for all admitted faults on the view.
+A provider changes the state its fault handler consults before it
+invalidates.
+.El
+.Pp
+After stopping new opens, call
+.Fn shmfd_revoke ,
+optionally revoke descriptors with
+.Fn fdrevoke "sh" "DTYPE_SHM" "cred" ,
+then call
+.Fn shmfd_release
+before freeing provider state.
+Check the return value of
+.Fn fdrevoke ;
+descriptor revocation alone does not revoke mappings or drain callbacks.
+.Sh SEE ALSO
+.Xr kqueue 2 ,
+.Xr mmap 2 ,
+.Xr devfs 5
