@@ -569,6 +569,24 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 		 *     address possible races against inode updates which
 		 *     might NULL-out a chain.
 		 */
+		/*
+		 * Frontend modifications only go to the nodes that may take
+		 * them, the ones hammer2_cluster_check() marks FEMOD:
+		 * MASTERs, SOFT_MASTERs and the super-root.  A SLAVE is a
+		 * read-only copy that the synchronization thread updates.
+		 * Part of a change sent to it with the master's mirror_tid
+		 * would look synchronized and never be completed.  Flushes
+		 * still go to every node, to write what the synchronizer
+		 * copied.
+		 */
+		if ((xop->flags & HAMMER2_XOP_MODIFYING) &&
+		    desc != &hammer2_inode_flush_desc &&
+		    pmp->pfs_types[i] != HAMMER2_PFSTYPE_MASTER &&
+		    pmp->pfs_types[i] != HAMMER2_PFSTYPE_SOFT_MASTER &&
+		    pmp->pfs_types[i] != HAMMER2_PFSTYPE_SUPROOT)
+		{
+			continue;
+		}
 		if (i != notidx && ip1->cluster.array[i].chain) {
 			thr = &pmp->xop_groups[ng].thrs[i];
 			atomic_set_64(&xop->run_mask, 1LLU << i);
