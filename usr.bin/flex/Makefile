@@ -5,8 +5,8 @@ CONTRIBDIR=	${.CURDIR}/../../contrib/flex
 PROG=	flex
 
 VMAJ=	2
-VMIN=	6
-VPT=	4
+VMIN=	7
+VPT=	19
 
 LINKS+= ${BINDIR}/flex ${BINDIR}/lex
 LINKS+= ${BINDIR}/flex ${BINDIR}/lex++
@@ -20,13 +20,12 @@ INCS=		FlexLexer.h
 
 SUBDIR=		lib
 
-CFLAGS+= 	-I${CONTRIBDIR}/src -I${.OBJDIR} -I${.CURDIR}
+CFLAGS+=	-I${CONTRIBDIR}/src -I${.OBJDIR} -I${.CURDIR}
 CFLAGS+=	-DHAVE_CONFIG_H
 
-WARNS?= 	1
+WARNS?=	1
 
-# verbatim from vendor makefile
-flex_SOURCES = \
+flex_SOURCES= \
 	ccl.c \
 	dfa.c \
 	ecs.c \
@@ -48,15 +47,28 @@ flex_SOURCES = \
 	filter.c \
 	regex.c
 
-SRCS=	${flex_SOURCES} skel.c
+SKELHDRS=	c99-flex.h cpp-flex.h go-flex.h flexlexer-flex.h
+SRCS=	${flex_SOURCES} skeletons.c ${SKELHDRS}
 
-skel.c: flex.skl mkskel.sh flexint.h tables_shared.h
+skeletons.o: ${SKELHDRS}
+main.o scan.o yylex.o: parse.h
+
+cpp-flex.h: flexint_shared.h tables_shared.h tables_shared.c
+.for _lang in c99 cpp go
+${_lang}-flex.h: ${_lang}-flex.skl mkskel.sh chkskel.sh
 	sh ${CONTRIBDIR}/src/mkskel.sh \
-		${CONTRIBDIR}/src m4 ${VMAJ}.${VMIN}.${VPT} > skel.c
+	    ${_lang} ${CONTRIBDIR}/src m4 ${VMAJ}.${VMIN}.${VPT} > ${.TARGET}.tmp
+	sh ${CONTRIBDIR}/src/chkskel.sh ${.TARGET}.tmp
+	mv -f ${.TARGET}.tmp ${.TARGET}
+.endfor
+
+flexlexer-flex.h: FlexLexer.h
+	sed -e 's/[\\"]/\\&/g' -e 's/.*/  "&",/' ${.ALLSRC} > ${.TARGET}.tmp
+	mv -f ${.TARGET}.tmp ${.TARGET}
 
 DPADD=	${LIBM}
 LDADD=	-lm
 
-CLEANFILES=	skel.c
+CLEANFILES=	${SKELHDRS} ${SKELHDRS:S/$/.tmp/}
 
 .include <bsd.prog.mk>

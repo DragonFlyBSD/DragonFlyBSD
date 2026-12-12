@@ -1,13 +1,13 @@
-FLEX 2.6.4
-==========
+FLEX 2.7.19
+===========
 
 Original source can be downloaded from:
 https://github.com/westes/flex/releases
 
-file = flex-2.6.4.tar.gz
-date = May 6, 2017
-size = 1419096
-sha1 = fafece095a0d9890ebd618adb1f242d8908076e1
+file   = flex-2.7.19.tar.gz
+date   = 10 DEC 2026
+size   = 1919847
+sha256 = ae52943671ebb4dc355a722729b84d78b2dfe1b5a791bac4db7ed864d31bb6a4
 
 A list of files and directories removed is in README.DELETED
 
@@ -15,4 +15,3 @@ Use "git diff vendor/FLEX contrib/flex" to see local modifications.
 
 Local modifications applied to following files:
 	flexdef.h   (declare yylval)
-	misc.c      (guard sko_push() against int overflow)
