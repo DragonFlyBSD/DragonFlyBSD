@@ -182,6 +182,8 @@ vm_object_t cdev_pager_allocate(void *handle, enum obj_type tp,
 vm_object_t cdev_pager_lookup(void *handle);
 void cdev_pager_free_page(vm_object_t object, vm_page_t m);
 
+vm_object_t vm_view_create(vm_object_t backing, vm_pindex_t first,
+    vm_pindex_t count);
 void vm_view_invalidate(vm_object_t object, vm_pindex_t start,
     vm_pindex_t end);
 void vm_view_revoke(vm_object_t object);
