@@ -2,7 +2,8 @@
 
 %token CHAR NUMBER SECTEND SCDECL XSCDECL NAME PREVCCL EOF_OP
 %token TOK_OPTION TOK_OUTFILE TOK_PREFIX TOK_YYCLASS TOK_HEADER_FILE TOK_EXTRA_TYPE
-%token TOK_TABLES_FILE
+%token TOK_TABLES_FILE TOK_YYLMAX TOK_NUMERIC TOK_YYDECL TOK_PREACTION TOK_POSTACTION
+%token TOK_USERINIT TOK_EMIT TOK_BUFSIZE TOK_YYTERMINATE
 
 %token CCE_ALNUM CCE_ALPHA CCE_BLANK CCE_CNTRL CCE_DIGIT CCE_GRAPH
 %token CCE_LOWER CCE_PRINT CCE_PUNCT CCE_SPACE CCE_UPPER CCE_XDIGIT
@@ -67,7 +68,9 @@
 #include "tables.h"
 
 int pat, scnum, eps, headcnt, trailcnt, lastchar, i, rulelen;
-int trlcontxt, xcluflg, currccl, cclsorted, varlength, variable_trail_rule;
+static int currccl;
+bool trlcontxt;
+static bool sc_is_exclusive, cclsorted, varlength, variable_trail_rule;
 
 int *scon_stk;
 int scon_stk_ptr;
@@ -75,6 +78,7 @@ int scon_stk_ptr;
 static int madeany = false;  /* whether we've made the '.' character class */
 static int ccldot, cclany;
 int previous_continued_action;	/* whether the previous rule's action was '|' */
+static bool eof_rule_pending;	/* an <<EOF>> rule still needs its directive and quote */
 
 #define format_warn3(fmt, a1, a2) \
 	do{ \
@@ -87,7 +91,7 @@ int previous_continued_action;	/* whether the previous rule's action was '|' */
 #define CCL_EXPR(func) \
 	do{ \
 	int c; \
-	for ( c = 0; c < csize; ++c ) \
+	for ( c = 0; c < ctrl.csize; ++c ) \
 		if ( isascii(c) && func(c) ) \
 			ccladd( currccl, c ); \
 	}while(0)
@@ -96,7 +100,7 @@ int previous_continued_action;	/* whether the previous rule's action was '|' */
 #define CCL_NEG_EXPR(func) \
 	do{ \
 	int c; \
-	for ( c = 0; c < csize; ++c ) \
+	for ( c = 0; c < ctrl.csize; ++c ) \
 		if ( !func(c) ) \
 			ccladd( currccl, c ); \
 	}while(0)
@@ -129,18 +133,21 @@ goal		:  initlex sect1 sect1end sect2 initforrule
 			 */
 			default_rule = num_rules;
 
+			rule_has_nl[default_rule] = true;
+
 			finish_rule( def_rule, false, 0, 0, 0);
 
 			for ( i = 1; i <= lastsc; ++i )
 				scset[i] = mkbranch( scset[i], def_rule );
 
-			if ( spprdflt )
+			if ( ctrl.spprdflt )
 				add_action(
-				"YY_FATAL_ERROR( \"flex scanner jammed\" )" );
-			else
-				add_action( "ECHO" );
+				"M4_HOOK_FATAL_ERROR(\"flex scanner jammed\")");
+			else {
+			    add_action("M4_HOOK_ECHO");
+			}
 
-			add_action( ";\n\tYY_BREAK]]\n" );
+			add_action( "\n\tM4_HOOK_STATE_CASE_BREAK\n" );
 			}
 		;
 
@@ -168,19 +175,22 @@ sect1end	:  SECTEND
 		;
 
 startconddecl	:  SCDECL
-			{ xcluflg = false; }
+			{ sc_is_exclusive = false; }
 
 		|  XSCDECL
-			{ xcluflg = true; }
+			{ sc_is_exclusive = true; }
 		;
 
 namelist1	:  namelist1 NAME
-			{ scinstal( nmstr, xcluflg ); }
+			{ scinstal( nmstr, sc_is_exclusive ); }
 
 		|  NAME
-			{ scinstal( nmstr, xcluflg ); }
+			{ scinstal( nmstr, sc_is_exclusive ); }
 
 		|  error
+			/* TRANSLATORS: A "start condition" is a named state
+			   of the scanner that turns groups of rules on and
+			   off. */
 			{ synerr( _("bad start condition list") ); }
 		;
 
@@ -193,25 +203,81 @@ optionlist	:  optionlist option
 
 option		:  TOK_OUTFILE '=' NAME
 			{
-			outfilename = xstrdup(nmstr);
-			did_outfilename = 1;
+			reject_brackets_in_option_value("outfile", nmstr);
+			free(env.outfilename);
+			env.outfilename = xstrdup(nmstr);
+			env.did_outfilename = 1;
 			}
 		|  TOK_EXTRA_TYPE '=' NAME
-			{ extra_type = xstrdup(nmstr); }
+			{ reject_brackets_in_option_value("extra-type", nmstr);
+			  free(extra_type);
+			  extra_type = xstrdup(nmstr); }
 		|  TOK_PREFIX '=' NAME
-			{ prefix = xstrdup(nmstr);
-                          if (strchr(prefix, '[') || strchr(prefix, ']'))
-                              flexerror(_("Prefix must not contain [ or ]")); }
+			{ reject_brackets_in_option_value("prefix", nmstr);
+			  free(ctrl.prefix);
+			  ctrl.prefix = xstrdup(nmstr); }
 		|  TOK_YYCLASS '=' NAME
-			{ yyclass = xstrdup(nmstr); }
+			{ reject_brackets_in_option_value("yyclass", nmstr);
+			  free(ctrl.yyclass);
+			  ctrl.yyclass = xstrdup(nmstr); }
 		|  TOK_HEADER_FILE '=' NAME
-			{ headerfilename = xstrdup(nmstr); }
-	    |  TOK_TABLES_FILE '=' NAME
-            { tablesext = true; tablesfilename = xstrdup(nmstr); }
+			{ reject_brackets_in_option_value("header-file", nmstr);
+			  free(env.headerfilename);
+			  env.headerfilename = xstrdup(nmstr); }
+		|  TOK_YYLMAX '=' TOK_NUMERIC
+			{ ctrl.yylmax = nmval; }
+		|  TOK_YYDECL '=' NAME
+			{ reject_brackets_in_option_value("yydecl", nmstr);
+			  free(ctrl.yydecl);
+			  ctrl.yydecl = xstrdup(nmstr); }
+		|  TOK_PREACTION '=' NAME
+			{ reject_brackets_in_option_value("pre-action", nmstr);
+			  free(ctrl.preaction);
+			  ctrl.preaction = xstrdup(nmstr); }
+		|  TOK_POSTACTION '=' NAME
+			{ reject_brackets_in_option_value("post-action", nmstr);
+			  free(ctrl.postaction);
+			  ctrl.postaction = xstrdup(nmstr); }
+		|  TOK_BUFSIZE '=' TOK_NUMERIC
+			{ ctrl.bufsize = nmval; }
+		|  TOK_EMIT '=' NAME
+			{ free(ctrl.emit); ctrl.emit = xstrdup(nmstr); backend_by_name(ctrl.emit); }
+		|  TOK_USERINIT '=' NAME
+			{ reject_brackets_in_option_value("user-init", nmstr);
+			  free(ctrl.userinit);
+			  ctrl.userinit = xstrdup(nmstr); }
+		|  TOK_YYTERMINATE '=' NAME
+			{ reject_brackets_in_option_value("yyterminate", nmstr);
+			  free(ctrl.yyterminate);
+			  ctrl.yyterminate = xstrdup(nmstr); }
+		|  TOK_TABLES_FILE '=' NAME
+			{ tablesext = true;
+			  free(tablesfilename);
+			  tablesfilename = xstrdup(nmstr); }
 		;
 
 sect2		:  sect2 scon initforrule flexrule '\n'
-			{ scon_stk_ptr = $2; }
+			{
+			scon_stk_ptr = $2;
+
+			/* An <<EOF>> rule is reduced before the scanner has
+			 * read its action, so this is the first place that
+			 * knows whether the action is '|'.  Like finish_rule(),
+			 * a '|' rule has no action text of its own, so it
+			 * gets neither the directive nor the opening quote
+			 * that the next rule's closing quote would pair with.
+			 */
+			if ( eof_rule_pending )
+				{
+				eof_rule_pending = false;
+
+				if ( ! continued_action )
+					{
+					line_directive_out(NULL, infilename, linenum);
+					add_action("[[");
+					}
+				}
+			}
 		|  sect2 scon '{' sect2 '}'
 			{ scon_stk_ptr = $2; }
 		|
@@ -260,9 +326,10 @@ flexrule	:  '^' rule
 				{
 				bol_needed = true;
 
-				if ( performance_report > 1 )
-					pinpoint_message(
-			"'^' operator results in sub-optimal performance" );
+				if ( env.performance_hint > 1 )
+					format_pinpoint_message(
+			_("%s operator results in sub-optimal performance"),
+			"'^'" );
 				}
 			}
 
@@ -305,8 +372,9 @@ flexrule	:  '^' rule
 						scon_stk[++scon_stk_ptr] = i;
 
 				if ( scon_stk_ptr == 0 )
-					lwarn(
-			"all start conditions already have <<EOF>> rules" );
+					format_warn(
+			_("all start conditions already have %s rules"),
+			"<<EOF>>" );
 
 				else
 					build_eof_action();
@@ -314,7 +382,7 @@ flexrule	:  '^' rule
 			}
 
 		|  error
-			{ synerr( _("unrecognized rule") ); }
+			{ synerr( _("syntax error: this is not a valid rule") ); }
 		;
 
 scon_stk_ptr	:
@@ -357,7 +425,7 @@ sconname	:  NAME
 			{
 			if ( (scnum = sclookup( nmstr )) == 0 )
 				format_pinpoint_message(
-					"undeclared start condition %s",
+					_("undeclared start condition %s"),
 					nmstr );
 			else
 				{
@@ -365,7 +433,7 @@ sconname	:  NAME
 					if ( scon_stk[i] == scnum )
 						{
 						format_warn(
-							"<%s> specified twice",
+							_("<%s> specified twice"),
 							scname[scnum] );
 						break;
 						}
@@ -400,8 +468,9 @@ rule		:  re2 re
 				 * erroneously.
 				 */
 				if ( ! varlength || headcnt != 0 )
-					lwarn(
-		"trailing context made variable due to preceding '|' action" );
+					format_warn(
+		_("trailing context made variable due to preceding '%s' action"),
+		"|" );
 
 				/* Mark as variable. */
 				varlength = true;
@@ -409,7 +478,7 @@ rule		:  re2 re
 
 				}
 
-			if ( lex_compat || (varlength && headcnt == 0) )
+			if ( ctrl.lex_compat || (varlength && headcnt == 0) )
 				{ /* variable trailing context rule */
 				/* Mark the first part of the rule as the
 				 * accepting "head" part of a trailing
@@ -433,6 +502,10 @@ rule		:  re2 re
 			}
 
 		|  re2 re '$'
+			/* TRANSLATORS: "Trailing context" is the part of a
+			   rule that must match after the text of the rule,
+			   written r/s or with a $ at the end of the rule. A
+			   rule can have only one. */
 			{ synerr( _("trailing context used twice") ); }
 
 		|  re '$'
@@ -455,13 +528,14 @@ rule		:  re2 re
 				/* See the comment in the rule for "re2 re"
 				 * above.
 				 */
-				lwarn(
-		"trailing context made variable due to preceding '|' action" );
+				format_warn(
+		_("trailing context made variable due to preceding '%s' action"),
+		"|" );
 
 				varlength = true;
 				}
 
-			if ( lex_compat || varlength )
+			if ( ctrl.lex_compat || varlength )
 				{
 				/* Again, see the comment in the rule for
 				 * "re2 re" above.
@@ -484,7 +558,7 @@ rule		:  re2 re
 
 			if ( trlcontxt )
 				{
-				if ( lex_compat || (varlength && headcnt == 0) )
+				if ( ctrl.lex_compat || (varlength && headcnt == 0) )
 					/* Both head and trail are
 					 * variable-length.
 					 */
@@ -551,7 +625,12 @@ series		:  series singleton
 
 			if ( $3 > $5 || $3 < 0 )
 				{
-				synerr( _("bad iteration values") );
+				/* TRANSLATORS: A "repeat range" is a pair of
+				   numbers in braces after a pattern, such as
+				   {2,5}, that sets how many times the
+				   pattern may repeat. */
+				synerr( _("invalid repeat range in braces: the first number must not be "
+				  "larger than the second, and the second must be at least 1") );
 				$$ = $1;
 				}
 			else
@@ -561,7 +640,8 @@ series		:  series singleton
 					if ( $5 <= 0 )
 						{
 						synerr(
-						_("bad iteration values") );
+						_("invalid repeat range in braces: the first number must not be "
+						  "larger than the second, and the second must be at least 1") );
 						$$ = $1;
 						}
 					else
@@ -579,7 +659,7 @@ series		:  series singleton
 
 			if ( $3 <= 0 )
 				{
-				synerr( _("iteration value must be positive") );
+				synerr( _("the repeat count in braces must be at least 1") );
 				$$ = $1;
 				}
 
@@ -597,7 +677,7 @@ series		:  series singleton
 
 			if ( $3 <= 0 )
 				{
-				  synerr( _("iteration value must be positive")
+				  synerr( _("the repeat count in braces must be at least 1")
 					  );
 				$$ = $1;
 				}
@@ -634,7 +714,8 @@ singleton	:  singleton '*'
 
 			if ( $3 > $5 || $3 < 0 )
 				{
-				synerr( _("bad iteration values") );
+				synerr( _("invalid repeat range in braces: the first number must not be "
+				  "larger than the second, and the second must be at least 1") );
 				$$ = $1;
 				}
 			else
@@ -644,7 +725,8 @@ singleton	:  singleton '*'
 					if ( $5 <= 0 )
 						{
 						synerr(
-						_("bad iteration values") );
+						_("invalid repeat range in braces: the first number must not be "
+						  "larger than the second, and the second must be at least 1") );
 						$$ = $1;
 						}
 					else
@@ -662,7 +744,7 @@ singleton	:  singleton '*'
 
 			if ( $3 <= 0 )
 				{
-				synerr( _("iteration value must be positive") );
+				synerr( _("the repeat count in braces must be at least 1") );
 				$$ = $1;
 				}
 
@@ -680,7 +762,7 @@ singleton	:  singleton '*'
 
 			if ( $3 <= 0 )
 				{
-				synerr( _("iteration value must be positive") );
+				synerr( _("the repeat count in braces must be at least 1") );
 				$$ = $1;
 				}
 
@@ -698,19 +780,19 @@ singleton	:  singleton '*'
                     ccladd( ccldot, '\n' );
                     cclnegate( ccldot );
 
-                    if ( useecs )
+                    if ( ctrl.useecs )
                         mkeccl( ccltbl + cclmap[ccldot],
                             ccllen[ccldot], nextecm,
-                            ecgroup, csize, csize );
+                            ecgroup, ctrl.csize, ctrl.csize );
 
 				/* Create the (?s:'.') character class. */
                     cclany = cclinit();
                     cclnegate( cclany );
 
-                    if ( useecs )
+                    if ( ctrl.useecs )
                         mkeccl( ccltbl + cclmap[cclany],
                             ccllen[cclany], nextecm,
-                            ecgroup, csize, csize );
+                            ecgroup, ctrl.csize, ctrl.csize );
 
 				madeany = true;
 				}
@@ -729,9 +811,9 @@ singleton	:  singleton '*'
 				 */
 				qsort( ccltbl + cclmap[$1], (size_t) ccllen[$1], sizeof (*ccltbl), cclcmp );
 
-			if ( useecs )
+			if ( ctrl.useecs )
 				mkeccl( ccltbl + cclmap[$1], ccllen[$1],
-					nextecm, ecgroup, csize, csize );
+					nextecm, ecgroup, ctrl.csize, ctrl.csize);
 
 			++rulelen;
 
@@ -915,13 +997,13 @@ ccl_expr:
 		|  CCE_NEG_XDIGIT	{ CCL_NEG_EXPR(isxdigit); }
 		|  CCE_NEG_LOWER	{ 
 				if ( sf_case_ins() )
-					lwarn(_("[:^lower:] is ambiguous in case insensitive scanner"));
+					lwarn(_("[:^lower:] is ambiguous in a case-insensitive scanner"));
 				else
 					CCL_NEG_EXPR(islower);
 				}
 		|  CCE_NEG_UPPER	{
 				if ( sf_case_ins() )
-					lwarn(_("[:^upper:] ambiguous in case insensitive scanner"));
+					lwarn(_("[:^upper:] is ambiguous in a case-insensitive scanner"));
 				else
 					CCL_NEG_EXPR(isupper);
 				}
@@ -961,9 +1043,14 @@ void build_eof_action(void)
 	for ( i = 1; i <= scon_stk_ptr; ++i )
 		{
 		if ( sceof[scon_stk[i]] )
-			format_pinpoint_message(
-				"multiple <<EOF>> rules for start condition %s",
-				scname[scon_stk[i]] );
+			{
+			char msg[MAXLINE];
+
+			snprintf( msg, sizeof(msg),
+				_("multiple %s rules for start condition %s"),
+				"<<EOF>>", scname[scon_stk[i]] );
+			pinpoint_message( msg );
+			}
 
 		else
 			{
@@ -972,14 +1059,17 @@ void build_eof_action(void)
 			if (previous_continued_action /* && previous action was regular */)
 				add_action("YY_RULE_SETUP\n");
 
-			snprintf( action_text, sizeof(action_text), "case YY_STATE_EOF(%s):\n",
+			snprintf( action_text, sizeof(action_text), "M4_HOOK_EOF_STATE_CASE_ARM(%s)\n",
 				scname[scon_stk[i]] );
 			add_action( action_text );
 			}
 		}
 
-	line_directive_out(NULL, 1);
-        add_action("[[");
+	/* The directive and the opening quote go in once the end of the
+	 * rule's pattern has been read, because only then do we know
+	 * whether its action is '|' (see the sect2 rule above).
+	 */
+	eof_rule_pending = true;
 
 	/* This isn't a normal rule after all - don't count it as
 	 * such, so we don't have any holes in the rule numbering
@@ -1035,7 +1125,7 @@ void lwarn( const char *str )
 
 void format_pinpoint_message( const char *msg, const char arg[] )
 	{
-	char errmsg[MAXLINE];
+	char errmsg[MAXLINE*2];
 
 	snprintf( errmsg, sizeof(errmsg), msg, arg );
 	pinpoint_message( errmsg );
@@ -1054,11 +1144,11 @@ void pinpoint_message( const char *str )
 
 void line_warning( const char *str, int line )
 	{
-	char warning[MAXLINE];
+	char warning[MAXLINE*2];
 
-	if ( ! nowarn )
+	if ( ! env.nowarn )
 		{
-		snprintf( warning, sizeof(warning), "warning, %s", str );
+		snprintf( warning, sizeof(warning), _("warning, %s"), str );
 		line_pinpoint( warning, line );
 		}
 	}
