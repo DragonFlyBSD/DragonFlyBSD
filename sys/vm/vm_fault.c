@@ -108,6 +108,7 @@
 #include <sys/proc.h>
 #include <sys/vnode.h>
 #include <sys/resourcevar.h>
+#include <sys/signal2.h>
 #include <sys/vmmeter.h>
 #include <sys/vkernel.h>
 #include <sys/lock.h>
@@ -149,6 +150,7 @@ struct faultstate {
 	int first_shared;
 	int wflags;
 	int first_ba_held;	/* 0=unlocked 1=locked/rel -1=lock/atomic */
+	int pager_again;	/* pager asked for the fault to be retried */
 	struct vnode *vp;
 };
 
@@ -395,7 +397,9 @@ virtual_copy_ok(struct faultstate *fs)
  * NOTE: The given address should be truncated to the proper page address.
  *
  * KERN_SUCCESS is returned if the page fault is handled; otherwise,
- * a standard error specifying why the fault is fatal is returned.
+ * a standard error specifying why the fault is fatal is returned, except
+ * for KERN_TRY_AGAIN_USER: a user-mode fault with a deliverable signal
+ * pending was not completed and has to be retried after the signal.
  *
  * The map in question must be referenced, and remains so.
  * The caller may hold no locks.
@@ -743,6 +747,7 @@ RetryFault:
 	 * If the fault code uses the shared object lock shortcut
 	 * we must not try to burst (we can't allocate VM pages).
 	 */
+	fs.pager_again = 0;
 	result = vm_fault_object(&fs, first_pindex, fault_type, 1);
 
 	if (debug_fault > 0) {
@@ -756,6 +761,18 @@ RetryFault:
 	if (result == KERN_TRY_AGAIN) {
 		if (didilock)
 			vm_map_deinterlock(fs.map, &ilock);
+		/*
+		 * A pager that answered VM_PAGER_AGAIN wants the fault to
+		 * be retried, but a user-mode fault with a deliverable
+		 * signal must first return to userland, where userret()
+		 * handles the signal and the instruction faults again.
+		 * vm_fault_object() has released the fault state.
+		 */
+		if (fs.pager_again && (fault_flags & VM_FAULT_USERMODE) &&
+		    lp != NULL && CURSIG_NOBLOCK(lp)) {
+			result = KERN_TRY_AGAIN_USER;
+			goto done;
+		}
 		++retry;
 		goto RetryFault;
 	}
@@ -906,7 +923,8 @@ done2:
 	}
 #endif
 
-	if (result != KERN_SUCCESS && debug_fault < 0) {
+	if (result != KERN_SUCCESS && result != KERN_TRY_AGAIN_USER &&
+	    debug_fault < 0) {
 		kprintf("VM_FAULT %d:%d (%s) result %d "
 			"addr=%jx type=%02x flags=%02x "
 			"fs.m=%p fs.prot=%02x fs.wflags=%02x fs.entry=%p\n",
@@ -2246,6 +2264,21 @@ readrest:
 			switch(rv) {
 			case VM_PAGER_ERROR:
 				return (KERN_FAILURE);
+			case VM_PAGER_AGAIN:
+				/*
+				 * vm_fault() and vm_fault_page() unlocked the
+				 * map above; pace the retry of the pager.  A
+				 * user-mode fault is interruptible.
+				 */
+				KKASSERT(fs->lookup_still_valid == 0);
+				fs->pager_again = 1;
+				if (allow_nofault == 0 ||
+				    (curthread->td_flags & TDF_NOFAULT) == 0) {
+					tsleep(&rv,
+					    (fs->fault_flags & VM_FAULT_USERMODE) ?
+					    PCATCH : 0, "vmagain", 1);
+				}
+				return (KERN_TRY_AGAIN);
 			case VM_PAGER_BAD:
 				return (KERN_PROTECTION_FAILURE);
 			default:
