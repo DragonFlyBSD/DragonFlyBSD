@@ -2701,6 +2701,25 @@ static void drm_setup_crtcs_fb(struct drm_fb_helper *fb_helper)
 #endif
 }
 
+static int
+drm_fb_helper_register_fb(struct drm_fb_helper *fb_helper, struct fb_info *info)
+{
+	int ret;
+
+	DRM_DEBUG("dfly: registering framebuffer\n");
+	ret = register_framebuffer(info);
+	if (ret < 0) {
+		DRM_ERROR("framebuffer registration failed: %d\n", ret);
+		return (ret);
+	}
+	mutex_lock(&kernel_fb_helper_lock);
+	if (list_empty(&fb_helper->kernel_fb_list))
+		list_add(&fb_helper->kernel_fb_list, &kernel_fb_helper_list);
+	mutex_unlock(&kernel_fb_helper_lock);
+
+	return (0);
+}
+
 /* Note: Drops fb_helper->lock before returning. */
 static int
 __drm_fb_helper_initial_config_and_unlock(struct drm_fb_helper *fb_helper,
@@ -2713,6 +2732,23 @@ __drm_fb_helper_initial_config_and_unlock(struct drm_fb_helper *fb_helper,
 
 	width = dev->mode_config.max_width;
 	height = dev->mode_config.max_height;
+
+	/*
+	 * A previous attempt allocated the framebuffer and the fb_info but
+	 * failed to register them: retry only the registration, do not probe
+	 * and allocate everything again.
+	 */
+	if (fb_helper->deferred_setup && fb_helper->fbdev != NULL) {
+		info = fb_helper->fbdev;
+		fb_helper->deferred_setup = false;
+		mutex_unlock(&fb_helper->lock);
+		if (drm_fb_helper_register_fb(fb_helper, info) < 0) {
+			mutex_lock(&fb_helper->lock);
+			fb_helper->deferred_setup = true;
+			mutex_unlock(&fb_helper->lock);
+		}
+		return (0);
+	}
 
 	drm_setup_crtcs(fb_helper, width, height);
 	ret = drm_fb_helper_single_fb_probe(fb_helper, bpp_sel);
@@ -2746,26 +2782,22 @@ __drm_fb_helper_initial_config_and_unlock(struct drm_fb_helper *fb_helper,
 	 * register the fbdev emulation instance in kernel_fb_helper_list. */
 	mutex_unlock(&fb_helper->lock);
 
-DRM_DEBUG("dfly: registering framebuffer\n");
-	ret = register_framebuffer(info);
-	if (ret < 0) {
-		DRM_ERROR("framebuffer registration failed: %d\n", ret);
-	}
 #if 0
 	dev_info(dev->dev, "fb%d: %s frame buffer device\n",
 		 info->node, info->fix.id);
 #endif
-
-	mutex_lock(&kernel_fb_helper_lock);
 #if 0
 	if (list_empty(&kernel_fb_helper_list))
 		register_sysrq_key('v', &sysrq_drm_fb_helper_restore_op);
 #endif
+	if (drm_fb_helper_register_fb(fb_helper, info) < 0) {
+		mutex_lock(&fb_helper->lock);
+		fb_helper->deferred_setup = true;
+		mutex_unlock(&fb_helper->lock);
+		return (0);
+	}
 
-	list_add(&fb_helper->kernel_fb_list, &kernel_fb_helper_list);
-	mutex_unlock(&kernel_fb_helper_lock);
-
-	return 0;
+	return (0);
 }
 
 /**

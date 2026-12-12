@@ -114,7 +114,12 @@ sc_get_softc(int unit, int flags)
 		/* FIXME: clear if it is wired to another unit! */
 		sc = &main_softc;
 	} else {
-	        sc = (sc_softc_t *)device_get_softc(devclass_get_device(sc_devclass, unit));
+		device_t dev;
+
+		dev = devclass_get_device(sc_devclass, unit);
+		if (dev == NULL)
+			return NULL;
+	        sc = (sc_softc_t *)device_get_softc(dev);
 		if (sc == NULL)
 			return NULL;
 	}
