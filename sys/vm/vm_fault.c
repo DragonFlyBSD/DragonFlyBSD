@@ -2240,7 +2240,7 @@ readrest:
 				vm_page_free(first_m);
 				first_m = NULL;		/* safety */
 			}
-			vm_object_pip_wakeup(object);
+			vm_object_pip_wakeup(fs->first_ba->object);
 			unlock_things(fs);
 
 			switch(rv) {
