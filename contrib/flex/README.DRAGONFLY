@@ -16,3 +16,4 @@ Use "git diff vendor/FLEX contrib/flex" to see local modifications.
 Local modifications applied to following files:
 	flexdef.h   (declare yylval)
 	misc.c      (guard sko_push() against int overflow)
+	main.c      (pass a pointer sentinel to filter_create_ext)
