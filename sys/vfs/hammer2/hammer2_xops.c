@@ -1615,7 +1615,24 @@ hammer2_xop_inode_chain_sync(hammer2_xop_t *arg, void *scratch, int clindex)
 	if (error == 0) {
 		error = hammer2_chain_modify(parent, xop->head.mtid, 0, 0);
 		if (error == 0) {
-			parent->data->ipdata.meta = xop->meta;
+			hammer2_inode_meta_t *meta;
+			hammer2_inode_meta_t save;
+
+			meta = &parent->data->ipdata.meta;
+			save = *meta;
+			*meta = xop->meta;
+
+			/*
+			 * The in-memory meta of a PFS root was loaded from
+			 * one node.  Keep this node's own PFS identity, or
+			 * a SLAVE would become a copy of the MASTER's.
+			 */
+			if (xop->head.ip1 == xop->head.ip1->pmp->iroot) {
+				meta->pfs_type = save.pfs_type;
+				meta->pfs_subtype = save.pfs_subtype;
+				meta->pfs_clid = save.pfs_clid;
+				meta->pfs_fsid = save.pfs_fsid;
+			}
 			if (xop->clear_directdata) {
 				bzero(&parent->data->ipdata.u.blockset,
 				      sizeof(parent->data->ipdata.u.blockset));
