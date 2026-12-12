@@ -304,9 +304,9 @@ struct	proc {
 	u_short		p_depth;	/* Used to downscale resource limits */
 
 	int		p_ionice;
-	void		*p_unused01;
+	void		*p_auxv;	/* User address of ELF auxiliary vector */
 /* End area that is copied on creation. */
-#define	p_endcopy	p_unused01
+#define	p_endcopy	p_acflag
 
 	u_short		p_acflag;	/* Accounting flags. */
 
