@@ -2425,6 +2425,13 @@ next:
 				 *	 copy race vs writers.
 				 */
 				KKASSERT(fs->first_shared == 0);
+				if (fs->mary[0]->flags & PG_FICTITIOUS) {
+					vm_page_wakeup(fs->mary[0]);
+					fs->mary[0] = NULL;
+					vm_object_pip_wakeup(fs->first_ba->object);
+					unlock_things(fs);
+					return (KERN_PROTECTION_FAILURE);
+				}
 				vm_page_copy(fs->mary[0], fs->first_m);
 				/* pmap_remove_specific(
 				    &curthread->td_lwp->lwp_vmspace->vm_pmap,
