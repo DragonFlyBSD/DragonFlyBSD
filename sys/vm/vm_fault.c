@@ -2405,7 +2405,17 @@ next:
 				mycpu->gd_cnt.v_cow_optim++;
 			} else
 #endif
-			{
+			if (fs->mary[0]->flags & PG_FICTITIOUS) {
+				/*
+				 * Refuse to copy fictitious backing pages
+				 * on COW write faults.
+				 */
+				vm_page_wakeup(fs->mary[0]);
+				fs->mary[0] = NULL;
+				vm_object_pip_wakeup(fs->first_ba->object);
+				unlock_things(fs);
+				return (KERN_PROTECTION_FAILURE);
+			} else {
 				/*
 				 * Oh, well, lets copy it.
 				 *
