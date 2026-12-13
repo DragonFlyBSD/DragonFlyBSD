@@ -1055,7 +1055,7 @@ pprint(struct process *pp, int flag)
 		    xprintf("       ");
 	    }
 	    if (flag & FANCY) {
-		xprintf("%5d ", pp->p_procid);
+		xprintf("%7d ", pp->p_procid);
 #ifdef TCF
 		xprintf("%11s ", sitename(pp->p_procid));
 #endif /* TCF */
@@ -1879,6 +1879,11 @@ pfork(struct command *t, int wanttty)
 	if (t->t_dflg & F_NICE) {
 	    int nval = SIGN_EXTEND_CHAR(t->t_nice);
 #if defined(HAVE_SETPRIORITY) && defined(PRIO_PROCESS)
+	    int oval;
+	    errno = 0;
+	    if ((oval = getpriority(PRIO_PROCESS, 0)) == -1 && errno)
+		stderror(ERR_SYSTEM, "getpriority", strerror(errno));
+	    nval += oval;
 	    if (setpriority(PRIO_PROCESS, 0, nval) == -1 && errno)
 		stderror(ERR_SYSTEM, "setpriority", strerror(errno));
 #else /* !HAVE_SETPRIORITY || !PRIO_PROCESS */
@@ -1981,7 +1986,7 @@ setttypgrp(int pgrp)
 	struct sigaction old;
 
         /*
-	 * tcsetpgrp will set SIGTTOU to all the the processes in
+	 * tcsetpgrp will set SIGTTOU to all the processes in
 	 * the background according to POSIX... We ignore this here.
 	 */
 	sigaction(SIGTTOU, NULL, &old);

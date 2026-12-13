@@ -40,9 +40,9 @@
 .\"   However, tcsh is .Nm , because this is the tcsh man page (and
 .\"   see the next note anyway).
 .\"
-.\" - Say `the shell', not `tcsh', unless distinguishing between tcsh and csh.
+.\" - Write `the shell', not `tcsh', unless distinguishing between tcsh and csh.
 .\"
-.\" - Say `shell variable'/`environment variable' instead of `variable'
+.\" - Write `shell variable'/`environment variable' instead of `variable'
 .\"   and `builtin command'/`editor command' instead of `builtin' or `command'
 .\"   unless the distinction is absolutely clear from context.
 .\"
@@ -56,11 +56,9 @@
 .\"   new features in NEW FEATURES and referenced external commands in SEE
 .\"   ALSO.
 .\"
-.\" UPDATE NEXT LINE FOR RELEASE
-.Dd November 24, 2022
+.Dd @PACKAGE_ENGLISH_DATE@
 .Dt TCSH 1
-.\" UPDATE NEXT LINE FOR RELEASE
-.Os Astron 6.24.02
+.Os @PACKAGE_ORIGIN@ @PACKAGE_VERSION@
 .
 .Sh NAME
 .Nm tcsh
@@ -83,18 +81,18 @@ UNIX C shell,
 It is a command language interpreter usable both as an interactive login
 shell and a shell script command processor.
 It includes a command-line editor (see
-.Sx The command-line editor ) ,
+.Sx The command-line editor (+) ) ,
 programmable word completion (see
-.Sx Completion and listing ) ,
+.Sx Completion and listing (+) ) ,
 spelling correction (see
-.Sx Spelling correction ) ,
+.Sx Spelling correction (+) ) ,
 a history mechanism (see
 .Sx History substitution ) ,
 job control (see
 .Sx Jobs )
 and a C-like syntax.
 The
-.Sx NEW FEATURES
+.Sx NEW FEATURES (+)
 section describes major enhancements of
 .Nm
 over
@@ -123,7 +121,7 @@ the
 flag as the only argument.
 .Pp
 The rest of the flag arguments are interpreted as follows:
-.Bl -tag -width indent
+.Bl -tag -width 6n
 .
 .It Fl b
 Forces a
@@ -348,7 +346,7 @@ can have only a
 .Pa ~/.cshrc
 which checks for the existence of the
 .Ic tcsh
-shell variable (q.v.) before using
+shell variable before using
 .Nm Ns
 \-specific commands,
 or can have both a
@@ -372,7 +370,8 @@ is not found,
 .Pp
 In the normal case, the shell begins reading commands from the terminal,
 prompting with
-.Sq Li >\ \& .
+.Dl Li >\ \&
+.Pp
 (Processing of arguments and the use of the shell to
 process files containing command scripts are described later.)
 The shell repeatedly reads a line of command input, breaks it into words,
@@ -380,7 +379,7 @@ places it on the command history list, parses it and executes each command
 in the line.
 .Pp
 One can log out by typing
-.Sq ^D
+.Ic ^D
 on an empty line,
 .Ic logout
 or
@@ -412,15 +411,15 @@ variants; see
 .
 .Ss Editing
 We first describe
-.Sx The command-line editor .
+.Sx The command-line editor (+) .
 The
-.Sx Completion and listing
+.Sx Completion and listing (+)
 and
-.Sx Spelling correction
+.Sx Spelling correction (+)
 sections describe two sets of functionality that are implemented as editor
 commands but which deserve their own treatment.
 Finally,
-.Sx Editor commands
+.Sx Editor commands (+)
 lists and describes
 the editor commands specific to the shell and their default bindings.
 .
@@ -434,7 +433,9 @@ The editor is active only when the
 shell variable is set, which it is by default in interactive shells.
 The
 .Ic bindkey
-builtin can display and change key bindings.
+builtin can display and change key bindings to editor commands
+(see
+.Sx Editor commands (+) ) .
 .Xr emacs 1 Ns
 \-style key bindings are used by default
 (unless the shell was compiled otherwise; see the
@@ -448,16 +449,19 @@ can change the key bindings to
 .Pp
 The shell always binds the arrow keys (as defined in the
 .Ev TERMCAP
-environment variable) to:
+environment variable) to editor commands:
 .Pp
-.Bl -tag -width right -offset indent -compact
-.It down
+.Bl -tag -width ".Ic right" -offset indent -compact
+.It Sy Key
+.Sy Editor command
+.Pp
+.It Ic down
 .Ic down-history
-.It up
+.It Ic up
 .Ic up-history
-.It left
+.It Ic left
 .Ic backward-char
-.It right
+.It Ic right
 .Ic forward-char
 .El
 .Pp
@@ -499,8 +503,8 @@ and some of the characters with special meanings to it, listed under
 .
 .Ss Completion and listing (+)
 The shell is often able to complete words when given a unique abbreviation.
-Type part of a word (for example
-.Ql ls /usr/lost )
+For example, typing part of a word
+.Dl ls /usr/lost
 and hit the tab key to run the
 .Ic complete-word
 editor command.
@@ -537,7 +541,7 @@ to be deleted.
 .Pp
 Commands and variables can be completed in much the same way.
 For example, typing
-.Ql em[tab]
+.Dl em[tab]
 would complete
 .Ql em
 to
@@ -549,8 +553,9 @@ were the only command on your system beginning with
 Completion can find a command in any directory in
 .Ic path
 or if given a full pathname.
+.Pp
 Typing
-.Ql echo $ar[tab]
+.Dl echo $ar[tab]
 would complete
 .Ql $ar
 to
@@ -577,13 +582,13 @@ An empty line is
 as a filename.
 .Pp
 You can list the possible completions of a word at any time by typing
-.Sq ^D
+.Ic ^D
 to run the
 .Ic delete-char-or-list-or-eof
 editor command.
 The shell lists the possible completions using the
 .Ic ls\-F
-builtin (q.v.)
+builtin
 and reprints the prompt and unfinished command line, for example:
 .Bd -literal -offset indent
 > ls /usr/l[^D]
@@ -617,7 +622,7 @@ directories abbreviated with
 and directory stack entries abbreviated with
 .Ql =
 (see
-.Sx Directory stack substitution ) .
+.Sx Directory stack substitution (+) ) .
 For example,
 .Bd -literal -offset indent
 > ls ~k[^D]
@@ -645,7 +650,7 @@ in the middle of a line it deletes the character under the cursor and
 on an empty line it logs one out or, if the
 .Ic ignoreeof
 variable is set, does nothing.
-.Sq M-^D ,
+.Ic M-^D ,
 bound to the editor command
 .Ic list-choices ,
 lists completion
@@ -656,7 +661,7 @@ related editor commands that do or don't delete, list and/or log out,
 listed under
 .Ic delete-char-or-list-or-eof )
 can be bound to
-.Sq ^D
+.Ic ^D
 with the
 .Ic bindkey
 builtin command if so desired.
@@ -722,22 +727,25 @@ comp.lang.c++    comp.std.c
 .Ed
 .Pp
 and typed
-.Ql mail \-f c.l.c[tab] ,
+.Dl mail \-f c.l.c[tab]
 it would be completed to
-.Ql mail \-f comp.lang.c ,
-and
-.Sq ^D
+.Dl mail \-f comp.lang.c
+and typing
+.Dl mail \-f c.l.c[^D]
 would list
 .Ql comp.lang.c
 and
 .Ql comp.lang.c++ .
-.Ql mail \-f c..c++[^D]
+.Pp
+Typing
+.Dl mail \-f c..c++[^D]
 would list
 .Ql comp.lang.c++
 and
 .Ql comp.std.c++ .
+.Pp
 Typing
-.Ql rm a\-\-file[^D]
+.Dl rm a\-\-file[^D]
 in the following directory
 .Bd -literal -offset indent
 A_silly_file    a-hyphenated-file    another_silly_file
@@ -757,15 +765,16 @@ ignores case and differences between a hyphen and an underscore word
 separator only when the user types a lowercase character or a hyphen.
 Entering an uppercase character or an underscore will not match the
 corresponding lowercase character or hyphen word separator.
+.Pp
 Typing
-.Ql rm a\-\-file[^D]
+.Dl rm a\-\-file[^D]
 in the directory of the previous example would
 still list all three files, but typing
-.Ql rm A\-\-file
+.Dl rm A\-\-file
 would match only
 .Ql A_silly_file
 and typing
-.Ql rm a__file[^D]
+.Dl rm a__file[^D]
 would match just
 .Ql A_silly_file
 and
@@ -812,7 +821,7 @@ before each completion attempt,
 .Ic autocorrect
 can be set to
 spelling-correct the word to be completed (see
-.Sx Spelling correction )
+.Sx Spelling correction (+) )
 before each completion attempt and
 .Ic correct
 can be set to complete commands automatically after one hits
@@ -857,13 +866,13 @@ variable names as well as completing and listing them.
 Individual words can be spelling-corrected with the
 .Ic spell-word
 editor command (usually bound to
-.Sq M-s
+.Ic M-s
 and
-.Sq M-S )
+.Ic M-S )
 and the entire input buffer with
 .Ic spell-line
 (usually bound to
-.Sq M-$ ) .
+.Ic M-$ ) .
 The
 .Ic correct
 shell variable can be set to
@@ -891,7 +900,7 @@ or space to execute the corrected line,
 to leave the uncorrected command in the input buffer,
 .Ql a
 to abort the command as if
-.Sq ^C
+.Ic ^C
 had been hit, and
 anything else to execute the original line unchanged.
 .Pp
@@ -924,47 +933,49 @@ for descriptions of each editor's key bindings.
 .Pp
 The character or characters to which each command is bound by default is
 given in parentheses.
-.Sq ^ Ns Ar character
+.Ic ^ Ns Ar character
 means a control character and
-.Sq M- Ns Ar character
+.Ic M- Ns Ar character
 a meta character, typed as
-.Sq escape- Ns Ar character
+.Ic escape- Ns Ar character
+(or
+.Ic ^ Ns \&[ Ns Ar character )
 on terminals without a meta key.
 Case counts, but commands that are bound
 to letters by default are bound to both lower- and uppercase letters for
 convenience.
 .Pp
 Supported editor commands are:
-.Bl -tag -width indent
+.Bl -tag -width 6n
 .
-.It Ic backward-char No (^B, left)
+.It Ic backward-char ( ^B , left )
 Move back a character.
 Cursor behavior modified by
 .Ic vimode .
 .
-.It Ic backward-delete-word No (M-^H, M-^?)
+.It Ic backward-delete-word ( M-^H , M-^\&? )
 Cut from beginning of current word to cursor - saved in cut buffer.
 Word boundary behavior modified by
 .Ic vimode .
 .
-.It Ic backward-word No (M-b, M-B)
+.It Ic backward-word ( M-b , M-B )
 Move to beginning of current word.
 Word boundary and cursor behavior modified by
 .Ic vimode .
 .
-.It Ic beginning-of-line No (^A, home)
+.It Ic beginning-of-line ( ^A , home )
 Move to beginning of line.
 Cursor behavior modified by
 .Ic vimode .
 .
-.It Ic capitalize-word No (M-c, M-C)
+.It Ic capitalize-word ( M-c , M-C )
 Capitalize the characters from cursor to end of current word.
 Word boundary behavior modified by
 .Ic vimode .
 .
-.It Ic complete-word No (tab)
+.It Ic complete-word ( tab )
 Completes a word as described under
-.Sx Completion and listing .
+.Sx Completion and listing (+) .
 .
 .It Ic complete-word-back No (not bound)
 Like
@@ -977,19 +988,19 @@ completions.
 May be repeated to step down through the list.
 At the end of the list, beeps and reverts to the incomplete word.
 .
-.It Ic complete-word-raw No (^X-tab)
+.It Ic complete-word-raw ( ^X-tab )
 Like
 .Ic complete-word ,
 but ignores user-defined completions.
 .
-.It Ic copy-prev-word No (M-^_)
+.It Ic copy-prev-word ( M-^_ )
 Copies the previous word in the current line into the input buffer.
 See also
 .Ic insert-last-word .
 Word boundary behavior modified by
 .Ic vimode .
 .
-.It Ic dabbrev-expand No (M-/)
+.It Ic dabbrev-expand ( M-/ )
 Expands the current word to the most recent preceding one for which
 the current is a leading substring, wrapping around the history list
 (once) if necessary.
@@ -1029,7 +1040,7 @@ at the end of the line.
 See also
 .Ic delete-char-or-list-or-eof .
 .
-.It Ic delete-char-or-list-or-eof No (^D)
+.It Ic delete-char-or-list-or-eof ( ^D )
 Does
 .Ic delete-char
 if there is a character under the cursor,
@@ -1044,17 +1055,17 @@ and
 .Ic list-or-eof ,
 each of which does a different two out of the three.
 .
-.It Ic delete-word No (M-d, M-D)
+.It Ic delete-word ( M-d , M-D )
 Cut from cursor to end of current word - save in cut buffer.
 Word boundary behavior modified by
 .Ic vimode .
 .
-.It Ic down-history No (down-arrow, ^N)
+.It Ic down-history ( down , ^N )
 Like
 .Ic up-history ,
 but steps down, stopping at the original input line.
 .
-.It Ic downcase-word No (M-l, M-L)
+.It Ic downcase-word ( M-l , M-L )
 Lowercase the characters from cursor to end of current word.
 Word boundary behavior modified by
 .Ic vimode .
@@ -1062,16 +1073,16 @@ Word boundary behavior modified by
 .It Ic end-of-file No (not bound)
 Signals an end of file, causing the shell to exit unless the
 .Ic ignoreeof
-shell variable (q.v.) is set to prevent this.
+shell variable is set to prevent this.
 See also
 .Ic delete-char-or-list-or-eof .
 .
-.It Ic end-of-line No (^E, end)
+.It Ic end-of-line ( ^E , end )
 Move cursor to end of line.
 Cursor behavior modified by
 .Ic vimode .
 .
-.It Ic expand-history No (M-space)
+.It Ic expand-history ( M-space )
 Expands history substitutions in the current word.
 See
 .Sx History substitution .
@@ -1082,7 +1093,7 @@ and the
 .Ic autoexpand
 shell variable.
 .
-.It Ic expand-glob No (^X-*)
+.It Ic expand-glob ( ^X-* )
 Expands the glob-pattern to the left of the cursor.
 See
 .Sx Filename substitution .
@@ -1092,22 +1103,22 @@ Like
 .Ic expand-history ,
 but expands history substitutions in each word in the input buffer.
 .
-.It Ic expand-variables No (^X-$)
+.It Ic expand-variables ( ^X-$ )
 Expands the variable to the left of the cursor.
 See
 .Sx Variable substitution .
 .
-.It Ic forward-char No (^F, right)
+.It Ic forward-char ( ^F , right )
 Move forward one character.
 Cursor behavior modified by
 .Ic vimode .
 .
-.It Ic forward-word No (M-f, M-F)
+.It Ic forward-word ( M-f , M-F )
 Move forward to end of current word.
 Word boundary and cursor behavior modified by
 .Ic vimode .
 .
-.It Ic history-search-backward No (M-p, M-P)
+.It Ic history-search-backward ( M-p , M-P )
 Searches backwards through the history list for a command beginning with
 the current contents of the input buffer up to the cursor and copies it
 into the input buffer.
@@ -1130,7 +1141,7 @@ See also
 and
 .Ic i-search-back .
 .
-.It Ic history-search-forward No (M-n, M-N)
+.It Ic history-search-forward ( M-n , M-N )
 Like
 .Ic history-search-backward ,
 but searches forward.
@@ -1141,7 +1152,7 @@ Searches backward like
 copies the first match
 into the input buffer with the cursor positioned at the end of the pattern,
 and prompts with
-.Sq Li bck:\ \&
+.Dl bck:\ \&
 and the first match.
 Additional characters may be
 typed to extend the search,
@@ -1153,20 +1164,27 @@ necessary,
 must be bound to a
 single character for this to work) or one of the following special characters
 may be typed:
-.Pp
-.Bl -tag -width indent -compact
-.It ^W
+.
+.Bl -tag -width ".Ic escape" -offset indent
+.It Sy Key
+.Sy Behavior
+.
+.It Ic ^W
 Appends the rest of the word under the cursor to the search pattern.
-.It delete
-(or any character bound to
+.
+.It Ic delete Xo No (or any character bound to
 .Ic backward-delete-char )
+.Xc
 Undoes the effect of the last character typed and deletes a character
 from the search pattern if appropriate.
-.It ^G
+.
+.It Ic ^G
 If the previous search was successful, aborts the entire search.
 If not, goes back to the last successful search.
-.It escape
+.
+.It Ic escape
 Ends the search, leaving the current line in the input buffer.
+.
 .El
 .Pp
 Any other character not bound to
@@ -1190,27 +1208,27 @@ but searches forward.
 Word boundary behavior modified by
 .Ic vimode .
 .
-.It Ic insert-last-word No (M-_)
+.It Ic insert-last-word ( M-_ )
 Inserts the last word of the previous input line
 .Pq Ql \&!$
 into the input buffer.
 See also
 .Ic copy-prev-word .
 .
-.It Ic list-choices No (M-^D)
+.It Ic list-choices ( M-^D )
 Lists completion possibilities as described under
-.Sx Completion and listing .
+.Sx Completion and listing (+) .
 See also
 .Ic delete-char-or-list-or-eof
 and
 .Ic list-choices-raw .
 .
-.It Ic list-choices-raw No (^X-^D)
+.It Ic list-choices-raw ( ^X-^D )
 Like
 .Ic list-choices ,
 but ignores user-defined completions.
 .
-.It Ic list-glob No (^X-g, ^X-G)
+.It Ic list-glob ( ^X-g , ^X-G )
 Lists (via the
 .Ic ls\-F
 builtin) matches to the glob-pattern
@@ -1236,7 +1254,7 @@ and inserts a space.
 is designed to be bound to the space bar,
 but is not bound by default.
 .
-.It Ic normalize-command No (^X-?)
+.It Ic normalize-command ( ^X-\&? )
 Searches for the current word in
 .Ev PATH
 and, if it is found, replaces it with
@@ -1250,7 +1268,7 @@ useful with commands that take commands as arguments, e.g.,
 and
 .Ql sh \-x .
 .
-.It Ic normalize-path No (^X-n, ^X-N)
+.It Ic normalize-path ( ^X-n , ^X-N )
 Expands the current word as described under the
 .Ql expand
 setting
@@ -1261,7 +1279,7 @@ shell variable.
 .It Ic overwrite-mode No (unbound)
 Toggles between input and overwrite modes.
 .
-.It Ic run-fg-editor No (M-^Z)
+.It Ic run-fg-editor ( M-^Z )
 Saves the current input line and
 looks for a stopped job where the file name portion of its first word
 is found in the
@@ -1286,11 +1304,11 @@ had been typed.
 This is used to toggle back and forth between an editor and
 the shell easily.
 Some people bind this command to
-.Sq ^Z
+.Ic ^Z
 so they
 can do this even more easily.
 .
-.It Ic run-help No (M-h, M-H)
+.It Ic run-help ( M-h , M-H )
 Searches for documentation on the current command, using the same notion of
 .Dq current command
 as the completion routines, and prints it.
@@ -1319,7 +1337,8 @@ If there is more than one help file only the first is printed.
 .It Ic self-insert-command No (text characters)
 In insert mode (the default), inserts the typed character into
 the input line after the character under the cursor.
-In overwrite mode, replaces the character under the cursor with the typed character.
+In overwrite mode, replaces the character under the cursor with the
+typed character.
 The input mode is normally preserved between lines, but the
 .Ic inputmode
 shell variable can be set to
@@ -1331,7 +1350,7 @@ editor in that mode at the beginning of each line.
 See also
 .Ic overwrite-mode .
 .
-.It Ic sequence-lead-in No (arrow prefix, meta prefix, ^X)
+.It Ic sequence-lead-in No ( arrow prefix , meta prefix , Ic ^X )
 Indicates that the following characters are part of a
 multi-key sequence.
 Binding a command to a multi-key sequence really creates
@@ -1346,7 +1365,7 @@ are effectively bound to
 .Ic undefined-key
 unless bound to another command.
 .
-.It Ic spell-line No (M-$)
+.It Ic spell-line ( M-$ )
 Attempts to correct the spelling of each word in the input buffer, like
 .Ic spell-word ,
 but ignores words whose first character is one of
@@ -1362,14 +1381,14 @@ or
 .Ql \&? ,
 to avoid problems with switches, substitutions and the like.
 See
-.Sx Spelling correction .
+.Sx Spelling correction (+) .
 .
-.It Ic spell-word No (M-s, M-S)
+.It Ic spell-word ( M-s , M-S )
 Attempts to correct the spelling of the current word as described under
-.Sx Spelling correction .
+.Sx Spelling correction (+) .
 Checks each component of a word which appears to be a pathname.
 .
-.It Ic toggle-literal-history No (M-r, M-R)
+.It Ic toggle-literal-history ( M-r , M-R )
 Expands or
 unexpands
 history substitutions in the input buffer.
@@ -1382,14 +1401,14 @@ shell variable.
 .It Ic undefined-key No (any unbound key)
 Beeps.
 .
-.It Ic up-history No (up-arrow, ^P)
+.It Ic up-history ( up , ^P )
 Copies the previous entry in the history list into the input buffer.
 If
 .Ic histlit
 is set, uses the literal form of the entry.
 May be repeated to step up through the history list, stopping at the top.
 .
-.It Ic upcase-word No (M-u, M-U)
+.It Ic upcase-word ( M-u , M-U )
 Uppercase the characters from cursor to end of current word.
 Word boundary behavior modified by
 .Ic vimode .
@@ -1404,9 +1423,9 @@ Vi move to the end of the current word.
 Word boundary behavior modified by
 .Ic vimode .
 .
-.It Ic vi-search-back No (?)
+.It Ic vi-search-back ( \&? )
 Prompts with
-.Sq Li \&?
+.Dl \&?
 for a search string (which may be a glob-pattern, as with
 .Ic history-search-backward ) ,
 searches for it and copies it into the input buffer.
@@ -1417,27 +1436,29 @@ Hitting escape ends the search and executes the match.
 .Ic vi
 mode only.
 .
-.It Ic vi-search-fwd No (/)
+.It Ic vi-search-fwd ( / )
 Like
 .Ic vi-search-back ,
 but searches forward.
 .
-.It Ic which-command No (M-?)
+.It Ic which-command ( M-\&? )
 Does a
 .Ic which
 (see the description of the builtin command) on the
 first word of the input buffer.
 .
-.It Ic yank-pop No (M-y)
+.It Ic yank-pop ( M-y )
 When executed immediately after a
 .Ic yank
 or another
 .Ic yank-pop ,
 replaces the yanked string with the next previous string from the
-killring. This also has the effect of rotating the killring, such that
+killring.
+This also has the effect of rotating the killring, such that
 this string will be considered the most recently killed by a later
 .Ic yank
-command. Repeating
+command.
+Repeating
 .Ic yank-pop
 will cycle through the
 killring any number of times.
@@ -1492,7 +1513,7 @@ newline.
 .Pp
 Furthermore, all
 .Sx Substitutions
-(see below) except
+except
 .Sx History substitution
 can be prevented by enclosing the strings (or parts of strings)
 in which they appear with single quotes or by quoting the crucial character(s)
@@ -1529,19 +1550,19 @@ Text inside single or double quotes becomes a single word (or part of one).
 Metacharacters in these strings, including blanks and tabs, do not form
 separate words.
 Only in one special case (see
-.Sx Command substitution
-below) can a double-quoted string yield parts of more than one word;
+.Sx Command substitution )
+can a double-quoted string yield parts of more than one word;
 single-quoted strings never do.
 Backward quotes are special: they signal
-.Sx Command substitution
-(q.v.), which may result in more than one word.
+.Sx Command substitution ,
+which may result in more than one word.
 .Pp
 C-style escape sequences can be used in single quoted strings by
 preceding the leading quote with
 .Ql $ .
 (+)
 See
-.Sx Escape sequences
+.Sx Escape sequences (+)
 for
 a complete list of recognized escape sequences.
 .Pp
@@ -1555,13 +1576,14 @@ to do so if appropriate.
 .Pp
 The
 .Ic backslash_quote
-shell variable (q.v.) can be set to make backslashes
+shell variable can be set to make backslashes
 always quote
 .Ql \e ,
 .Ql \&' ,
 and
 .Ql \&"
-(+). This may make complex quoting tasks
+(+).
+This may make complex quoting tasks
 easier, but it can cause syntax errors in
 .Xr csh 1
 scripts.
@@ -1578,8 +1600,11 @@ controlled by the
 shell variable.
 .Pp
 Supported escape sequences are:
-.Pp
-.Bl -tag -width 12n -offset indent -compact
+.
+.Bl -tag -width ".Li \ex{ Ns Ar nnnnnnnn Ns Li }" -offset indent
+.It Sy Escape
+.Sy Description
+.
 .It Li \ea
 Bell.
 .It Li \eb
@@ -1636,7 +1661,8 @@ The implementations of
 .Ql \eu ,
 and
 .Ql \eU
-in other shells may take a varying number of digits.  It is often safest
+in other shells may take a varying number of digits.
+It is often safest
 to use leading zeros to provide the maximum expected number of digits.
 .
 .Ss Substitutions
@@ -1712,11 +1738,13 @@ is followed by a blank, tab, newline,
 .Ql =
 or
 .Ql \&( .
+.Pp
 History substitutions also
 occur when an input line begins with
-.Ql ^ .
-This special abbreviation will be
-described later.
+.Ql ^ ;
+see
+.Sx History substitution abbreviation .
+.Pp
 The characters used to signal history substitution
 .Po
 .Ql \&!
@@ -1730,26 +1758,38 @@ Any input
 line which contains a history substitution is printed before it is executed.
 .Pp
 A history substitution may have an
-.Dq event specification ,
+.Dq event specification
+(see
+.Sx History event specification ) ,
 which indicates the event from which words are to be taken, a
-.Dq word designator ,
+.Dq word designator
+(see
+.Sx History word designators ) ,
 which selects particular words from the chosen event, and/or a
-.Dq modifier ,
+.Dq word modifier
+(see
+.Sx History word modifiers ) ,
 which manipulates the selected words.
-.Pp
-An event specification can be:
-.Pp
-.Bl -tag -width 5n -offset indent -compact
 .
-.It Ar n
+.Ss History event specification
+A history event specification may be one of
+(with the history substitution character
+.Ql \&!
+shown):
+.
+.Bl -tag -width ".Sy \&!Event" -offset indent
+.It Sy \&!Event
+.Sy History event specification
+.
+.It Li \&! Ns Ar n
 A number, referring to a particular event.
 .
-.It Li \- Ns Ar n
+.It Li \&!\- Ns Ar n
 An offset, referring to the event
 .Ar n
 before the current event.
 .
-.It Li #
+.It Li \&!#
 The current event.
 This should be used carefully in
 .Xr csh 1 ,
@@ -1757,15 +1797,15 @@ where there is no check for recursion.
 .Nm
 allows 10 levels of recursion. (+)
 .
-.It Li \&!
-The previous event (equivalent to
-.Ql \-1 ) .
+.It Li \&!\&!
+The previous event, equivalent to
+.Ql \&!\-1 .
 .
-.It Ar s
+.It Li \&! Ns Ar s
 The most recent event whose first word begins with the string
 .Ar s .
 .
-.It Li ? Ns Ar s Ns Li ?
+.It Li \&!\&? Ns Ar s Ns Li \&?
 The most recent event which contains the string
 .Ar s .
 The second
@@ -1783,54 +1823,72 @@ For example, consider this bit of someone's history list:
 .Pp
 The commands are shown with their event numbers and time stamps.
 The current event, which we haven't typed in yet, is event 13.
-.Ql !11
-and
-.Ql !\-2
-refer to event 11.
-.Ql \&!!
+.Pp
+Typing
+.Dl !11
+or
+.Dl !\-2
+refers to event 11.
+.Pp
+Typing
+.Dl \&!\&!
 refers to the previous event, 12.
-.Ql \&!!
+.Ql \&!\&!
 can be abbreviated
 .Ql \&!
 if it is
 followed by
-.Ql \&:
-.Po
-.Ql \&:
-is described below
-.Pc .
-.Ql !n
+.Ql \&: ,
+which is described in
+.Sx History word designators
+and
+.Sx History word modifiers .
+.Pp
+Typing
+.Dl !n
 refers to event 9, which begins with
 .Ql n .
-.Ql !?old?
-also refers to event 12, which contains
+.Pp
+Typing
+.Dl !\&?old\&?
+refers to event 12, which contains
 .Ql old .
+.Pp
 Without word designators or modifiers history references simply expand to the
 entire event, so we might type
-.Ql !cp
-to redo the copy command or
-.Ql !!|more
+.Dl !cp
+to redo the
+.Ql cp
+command (event 10) or
+.Dl !!|more
 if the
 .Ql diff
-output scrolled off the top of the screen.
+output in the previous event, 12, scrolled off the top of the screen.
 .Pp
-History references may be insulated from the surrounding text with braces if
+History references may be insulated from the surrounding text with braces
+.Po
+.Ql {
+and
+.Ql }
+.Pc
+if
 necessary.
 For example,
-.Ql !vdoc
+.Dl !vdoc
 would look for a command beginning with
 .Ql vdoc ,
 and, in this example, not find one, but
-.Ql !{v}doc
+.Dl !{v}doc
 would expand
 unambiguously to
-.Ql vi wumpus.mandoc .
+.Ql vi wumpus.mandoc
+by matching event 11.
 Even in braces, history substitutions do not nest.
 .Pp
 (+) While
 .Xr csh 1
 expands, for example,
-.Ql !3d
+.Dl !3d
 to event 3 with the
 letter
 .Ql d
@@ -1842,12 +1900,13 @@ with
 only completely numeric arguments are treated as event numbers.
 This makes it possible to recall events beginning with numbers.
 To expand
-.Ql !3d
+.Dl !3d
 as in
 .Xr csh 1
 type
-.Ql !{3}d .
-.Pp
+.Dl !{3}d
+.
+.Ss History word designators
 To select words from an event we can follow the event specification by a
 .Ql \&:
 and a designator for the desired words.
@@ -1855,86 +1914,116 @@ The words of an input line are
 numbered from 0, the first (usually command) word being 0, the second word
 (first argument) being 1, etc.
 .Pp
-The basic word designators are:
-.Pp
-.Bl -tag -width 4n -offset indent -compact
+The basic word designators are, with columns for
+a leading
+.Ql \&:
+and a leading
+.Ql \&!
+(for the abbreviated word designators - see
+.Sx History substitution abbreviation ) :
 .
-.It Li 0
+.Bl -column -offset indent ".Sy \&:Word" ".Sy \&!Word" ""
+.It Sy \&:Word Ta Sy \&!Word Ta Sy History word designator
+.
+.Pp
+.It Li :0 Ta Ta
 The first (command) word.
 .
-.It Ar n
+.Pp
+.It Li \&: Ns Ar n Ta Ta
 The
 .Ar n Ns
 th argument.
 .
-.It Li ^
+.Pp
+.It Li :^ Ta Li !^ Ta
 The first argument, equivalent to
-.Ql 1 .
+.Sq Li :1 .
 .
-.It Li $
+.Pp
+.It Li :$ Ta Li !$ Ta
 The last argument.
 .
-.It Li %
+.Pp
+.It Li :% Ta Li !% Ta
 The word matched by an
-.Li ? Ns Ar s Ns Li ? No search.
+.Li \&? Ns Ar s Ns Li \&?
+search.
 .
-.It Ar x Ns Li \- Ns Ar y
+.Pp
+.It Li \&: Ns Ar x Ns Li \- Ns Ar y Ta Ta
 A range of words.
 .
-.It Li \- Ns Ar y
+.Pp
+.It Li \&:\- Ns Ar y Ta Li \&!\- Ns Ar y Ta
 Equivalent to
-.Ql 0\- Ns Ar y .
+.Sq Li \&:0\- Ns Ar y .
 .
-.It Li *
+.Pp
+.It Li \&:* Ta Li \&!* Ta
 Equivalent to
-.Ql ^\-$ ,
+.Sq Li \&:^\-$ ,
 but returns nothing if the event contains only 1 word.
 .
-.It Ar x Ns Li *
+.Pp
+.It Li \&: Ns Ar x Ns Li * Ta Ta
 Equivalent to
-.Sq Ar x Ns Li \-$ .
+.Sq Li \&: Ns Ar x Ns Li \-$ .
 .
-.It Ar x Ns Li \-
+.Pp
+.It Li \&: Ns Ar x Ns Li \- Ta Ta
 Equivalent to
-.Sq Ar x Ns Li * ,
+.Sq Li \&: Ns Ar x Ns Li * ,
 but omitting the last word
 .Pq Ql $ .
+.
+.Pp
+.It Li \&:\- Ta Ta
+Equivalent to
+.Sq Li \&:0\- ;
+the command and all arguments except the last argument.
+.
 .El
 .Pp
 Selected words are inserted into the command line separated by single blanks.
+.Pp
 For example, the
 .Ql diff
-command in the previous example might have been
-typed as
-.Ql diff !!:1.old !!:1
+command (event 12) in the history list example in
+.Sx History event specification ,
+.Dl diff wumpus.man.old wumpus.man
+might have been typed as
+.Dl diff !!:1.old !!:1
 (using
 .Ql \&:1
 to select the first argument
 from the previous event) or
-.Ql diff !\-2:2 !\-2:1
+.Dl diff !\-2:2 !\-2:1
 to select and swap the
 arguments from the
 .Ql cp
-command.
+command (event 10).
 If we didn't care about the order of the
 .Ql diff
-we might have said
-.Ql diff !\-2:1\-2
+we might have typed
+.Dl diff !\-2:1\-2
 or simply
-.Ql diff !\-2:* .
+.Dl diff !\-2:*
+.Pp
 The
 .Ql cp
-command might have been written
-.Ql cp wumpus.man !#:1.old ,
+command (event 10) might have been typed
+.Dl cp wumpus.man !#:1.old
 using
 .Ql #
 to refer to the current event.
-.Ql !n:\- hurkle.man
+.Pp
+Typing
+.Dl !n:\- hurkle.man
 would reuse the first two words from the
 .Ql nroff
-command
-to type
-.Ql nroff \-man hurkle.man .
+command (event 9) to expand to
+.Dl nroff \-man hurkle.man
 .Pp
 The
 .Ql \&:
@@ -1942,19 +2031,20 @@ separating the event specification from the word designator can be
 omitted if the argument selector begins with a
 .Ql ^ ,
 .Ql $ ,
-.Ql * ,
 .Ql % ,
+.Ql \- ,
 or
-.Ql \- .
+.Ql * .
+.Pp
 For example, our
 .Ql diff
-command might have been
-.Ql diff !!^.old !!^
+command (event 12) might have been typed
+.Dl diff !!^.old !!^
 or,
 equivalently,
-.Ql diff !!$.old !!$ .
+.Dl diff !!$.old !!$
 However, if
-.Ql \&!!
+.Ql \&!\&!
 is abbreviated
 .Ql \&! ,
 an argument selector beginning with
@@ -1964,41 +2054,49 @@ specification.
 .Pp
 A history reference may have a word designator but no event specification.
 It then references the previous command.
+.Pp
 Continuing our
 .Ql diff
-example, we could have said simply
-.Ql diff !^.old !^
+command example (event 12), we could have typed simply
+.Dl diff !^.old !^
 or, to get the arguments in the opposite order, just
-.Ql diff !* .
-.Pp
+.Dl diff !*
+.
+.Ss History word modifiers
 The word or words in a history reference can be edited, or
 .Dq modified ,
-by following it with one or more modifiers, each preceded by a
+by following it with one or more modifiers
+(with the leading
+.Ql \&:
+shown),
+each preceded by a
 .Ql \&: :
-.Pp
-.Bl -tag -width 6n -offset indent -compact
 .
-.It Li h
+.Bl -tag -width ".Li \&:s/ Ns Ar l Ns Li / Ns Ar r Ns Li /" -offset indent
+.It Sy \&:Word
+.Sy History word modifier
+.
+.It Li \&:h
 Remove a trailing pathname component, leaving the head.
 .
-.It Li t
+.It Li \&:t
 Remove all leading pathname components, leaving the tail.
 .
-.It Li r
+.It Li \&:r
 Remove a filename extension
 .Sq . Ns Ar xxx ,
 leaving the root name.
 .
-.It Li e
+.It Li \&:e
 Remove all but the extension.
 .
-.It Li u
+.It Li \&:u
 Uppercase the first lowercase letter.
 .
-.It Li l
+.It Li \&:l
 Lowercase the first uppercase letter.
 .
-.It Li s/ Ns Ar l Ns Li / Ns Ar r Ns Li /
+.It Li \&:s/ Ns Ar l Ns Li / Ns Ar r Ns Li /
 Substitute
 .Ar l
 for
@@ -2017,7 +2115,7 @@ a
 can be used to quote the delimiter inside
 .Ar l
 and
-.Ar r
+.Ar r .
 The character
 .Ql &
 in the
@@ -2039,32 +2137,32 @@ from a previous search or event number in event specification is used.
 The trailing delimiter may be omitted if it is immediately followed by a
 newline.
 .
-.It Li \&&
+.It Li \&:\&&
 Repeat the previous substitution.
 .
-.It Li g
+.It Li \&:g
 Apply the following modifier once to each word.
 .
-.It Li a No (+)
+.It Li \&:a No (+)
 Apply the following modifier as many times as possible to a single word.
-.Ql a
+.Ql \&:a
 and
-.Ql g
+.Ql \&:g
 can be used together to apply a modifier globally.
 With the
-.Ql s
+.Ql \&:s
 modifier, only the patterns contained in the original word are
 substituted, not patterns that contain any substitution result.
 .
-.It Li p
+.It Li \&:p
 Print the new command line but do not execute it.
 .
-.It Li q
+.It Li \&:q
 Quote the substituted words, preventing further substitutions.
 .
-.It Li Q
+.It Li \&:Q
 Same as
-.Ql q
+.Ql \&:q
 but in addition preserve empty variables as a string containing a NUL.
 This is useful to preserve positional arguments for example:
 .Bd -literal -offset indent -compact
@@ -2073,61 +2171,58 @@ This is useful to preserve positional arguments for example:
 3
 .Ed
 .
-.It Li x
+.It Li \&:x
 Like
-.Ql q ,
+.Ql \&:q ,
 but break into words at blanks, tabs and newlines.
+.
 .El
 .Pp
 Modifiers are applied to only the first modifiable word (unless
-.Ql g
+.Ql \&:g
 is used).
 It is an error for no word to be modifiable.
 .Pp
 For example, the
 .Ql diff
-command might have been written as
-.Ql diff wumpus.man.old !#^:r ,
+command (event 12) in the history list example in
+.Sx History event specification ,
+.Dl diff wumpus.man.old wumpus.man
+might have been typed as
+.Dl diff wumpus.man.old !#^:r
 using
 .Ql \&:r
 to remove
 .Ql .old
 from the first argument on the same line
-(`!#^').
+.Pq Ql \&!#^ .
+.Pp
 We could type
-.Ql echo hello out there ,
+.Dl echo hello out there
 then
-.Ql echo !*:u
+.Dl echo !*:u
 to capitalize
 .Ql hello ,
-.Ql echo !*:au
+.Dl echo !*:au
 to upper case the first word to
-.QL HELLO ,
+.Ql HELLO ,
 or
-.Ql echo !*:agu
+.Dl echo !*:agu
 to upper case all words.
+.Pp
 We might follow
-.Ql mail \-s \&"I forgot my password\&" rot
+.Dl mail \-s \&"I forgot my password\&" rot
 with
-.Ql !:s/rot/root
+.Dl !:s/rot/root
 to
 correct the spelling of
 .Ql root
-(but see
-.Sx Spelling correction
-for a
-different approach).
-.Pp
-There is a special abbreviation for substitutions.
-.Ql ^ ,
-when it is the first character on an input line, is equivalent to
-.Ql !:s^ .
-Thus we might have said
-.Ql ^rot^root
-to make the spelling correction in the
-previous example.
-This is the only history substitution which does not explicitly begin with
-.Ql \&! .
+(see
+.Sx History word modifiers
+and
+.Sx Spelling correction (+)
+for
+different approaches).
 .Pp
 (+) In
 .Xr csh 1
@@ -2145,9 +2240,11 @@ man wumpus
 In
 .Xr csh 1 ,
 the result would be
-.Ql wumpus.1:r .
+.Dl wumpus.1:r
+.Pp
 A substitution followed by a
-colon may need to be insulated from it with braces:
+.Ql \&:
+may need to be insulated from it with braces:
 .Bd -literal -offset indent
 > mv a.out /usr/games/wumpus
 > setenv PATH !$:h:$PATH
@@ -2162,10 +2259,26 @@ but fails in
 .Nm ,
 because
 .Nm
-expects another modifier after the second colon
+expects another modifier after the second
+.Ql \&:
 rather than
 .Ql $ .
-.Pp
+.
+.Ss History substitution abbreviation
+There is a special abbreviation for substitutions;
+.Ql ^ ,
+when it is the first character on an input line, is equivalent to
+.Ql !:s^ .
+Thus, we might follow the example from
+.Sx History word modifiers
+.Dl mail \-s \&"I forgot my password\&" rot
+with
+.Dl ^rot^root
+to make the spelling correction.
+This is the only history substitution which does not explicitly begin with
+.Ql \&! .
+.
+.Ss History editor commands
 Finally, history can be accessed through the editor as well as through
 the substitutions just described.
 The
@@ -2212,7 +2325,7 @@ If so, the first word is
 replaced by the alias.
 If the alias contains a history reference, it undergoes
 .Sx History substitution
-(q.v.) as though the original command were the
+as though the original command were the
 previous input line.
 If the alias does not contain a history reference, the
 argument list is left untouched.
@@ -2220,23 +2333,25 @@ argument list is left untouched.
 Thus if the alias for
 .Ql ls
 were
-.Ql ls \-l
+.Dl ls \-l
 the command
-.Ql ls /usr
+.Dl ls /usr
 would become
-.Ql ls \-l /usr ,
+.Dl ls \-l /usr
 the argument list here being undisturbed.
+.Pp
 If the alias for
 .Ql lookup
 were
-.Ql grep !^ /etc/passwd
+.Dl grep !^ /etc/passwd
 then
-.Ql lookup bill
+.Dl lookup bill
 would become
-.Ql grep bill /etc/passwd .
+.Dl grep bill /etc/passwd
+.Pp
 Aliases can be used to introduce parser metasyntax.
 For example,
-.Sq alias print 'pr \e!* | lpr'
+.Dl alias print 'pr \e!* | lpr'
 defines a
 .Dq command
 .Pq Ql print
@@ -2252,7 +2367,7 @@ Other loops are detected and
 cause an error.
 .Pp
 Some aliases are referred to by the shell; see
-.Sx Special aliases .
+.Sx Special aliases (+) .
 .
 .Ss Variable substitution
 The shell maintains a list of variables, each of which has as value a list of
@@ -2272,13 +2387,12 @@ and
 .Ic unsetenv .
 .Pp
 (+) Variables may be made read-only with
-.Ql set \-r
-(q.v.).
+.Dl set \-r
 Read-only variables may not be modified or unset;
 attempting to do so will cause an error.
 Once made read-only, a variable cannot be made writable,
 so
-.Ql set \-r
+.Dl set \-r
 should be used with caution.
 Environment variables cannot be made read-only.
 .Pp
@@ -2331,8 +2445,8 @@ occurs.
 Strings quoted by
 .Ql \`
 are interpreted later (see
-.Sx Command substitution
-below) so
+.Sx Command substitution )
+so
 .Ql $
 substitution does not occur there until later,
 if at all.
@@ -2367,10 +2481,17 @@ modifier is applied to a substitution the variable will expand to
 multiple words with each word separated by a blank and quoted to prevent later
 command or filename substitution.
 .Pp
+The editor command
+.Ic expand-variables ,
+normally bound to
+.Ic ^X-$ ,
+can be used to interactively expand individual variables.
+.
+.Ss Variable substitution metasequences
 The following metasequences are provided for introducing variable values into
 the shell input:
 .Pp
-.Bl -tag -width 10n -offset indent -compact
+.Bl -tag -width ".Li ${ Ns Ar number Ns Li }" -offset indent -compact
 .
 .It Li $ Ns Ar name
 .It Li ${ Ns Ar name Ns Li }
@@ -2393,8 +2514,8 @@ environment, then that value is returned (but some of the other forms
 given below are not available in this case).
 .
 .Pp
-.It Li $ Ns Ar name Ns Li [ Ns Ar selector Ns Li ]
-.It Li ${ Ns Ar name Ns Li [ Ns Ar selector Ns Li ]}
+.It Li $ Ns Ar name Ns Li \&[ Ns Ar selector Ns Li \&]
+.It Li ${ Ns Ar name Ns Li \&[ Ns Ar selector Ns Li ]}
 Substitutes only the selected words from the value of
 .Ar name .
 The
@@ -2427,7 +2548,7 @@ An error occurs if the name is not known.
 .It Li $ Ns Ar number
 .It Li ${ Ns Ar number Ns Li }
 Equivalent to
-.Ql $argv[ Ns Ar number Ns Li \] .
+.Ql $argv[ Ns Ar number Ns Li \&] .
 .
 .Pp
 .It Li $*
@@ -2443,26 +2564,28 @@ is not set.
 The
 .Ql \&:
 modifiers described under
-.Sx History substitution ,
+.Sx History word modifiers ,
 except for
 .Ql \&:p ,
 can be applied to the substitutions above.
 More than one may be used.
 (+)
-Braces may be needed to insulate a variable substitution from a literal colon
+Braces may be needed to insulate a variable substitution from a literal
+.Ql \&:
 just as with
-.Sx History substitution
-(q.v.); any modifiers must appear
+.Sx History word modifiers ;
+any modifiers must appear
 within the braces.
-.Pp
-The following substitutions can not be modified with
+.
+.Ss Variable substitution without modifiers
+The following substitutions cannot be modified with
 .Ql \&:
 modifiers:
 .Pp
-.Bl -tag -width 10n -offset indent -compact
+.Bl -tag -width ".Li ${% Ns Ar number Ns Li }" -offset indent -compact
 .
-.It Li $? Ns Ar name
-.It Li ${? Ns Ar name Ns Li }
+.It Li $\&? Ns Ar name
+.It Li ${\&? Ns Ar name Ns Li }
 Substitutes the string
 .Ql 1
 if
@@ -2505,7 +2628,7 @@ Substitutes the number of characters in
 .It Li $% Ns Ar number
 .It Li ${% Ns Ar number Ns Li }
 Substitutes the number of characters in
-.Ql $argv[ Ns Ar number Ns Li \] .
+.Ql $argv[ Ns Ar number Ns Li \&] .
 (+)
 .
 .Pp
@@ -2549,15 +2672,15 @@ typed the user may type an interrupt to interrupt the sequence into
 which the line is to be substituted, but
 .Xr csh 1
 does not allow this.
-.El
-.Pp
-The editor command
-.Ic expand-variables ,
-normally bound to
-.Sq ^X-$ ,
-can be used to interactively expand individual variables.
 .
-.Ss "Command, filename and directory stack substitution"
+.Pp
+.It Li $?<
+Substitutes the number of available bytes from the standard input.
+(This feature might be non-portable.)
+(+)
+.El
+.
+.Ss Command, filename and directory stack substitution
 The remaining substitutions are applied selectively to the arguments
 of builtin commands.
 This means that portions of expressions which are not evaluated are
@@ -2567,7 +2690,7 @@ shell, the command name is substituted separately from the argument list.
 This occurs very late, after input-output redirection is performed, and
 in a child of the main shell.
 .
-.Ss "Command substitution"
+.Ss Command substitution
 Command substitution is indicated by a command enclosed in
 .Ql \&` .
 The output
@@ -2593,7 +2716,7 @@ unsetting
 .Ic csubstnonl ,
 newlines separate commands as usual.
 .
-.Ss "Filename substitution"
+.Ss Filename substitution
 If a word contains any of the characters
 .Ql * ,
 .Ql \&? ,
@@ -2674,15 +2797,15 @@ The metanotation
 is a shorthand for
 .Ql abe ace ade .
 Left-to-right order is preserved:
-.Ql /usr/source/s1/{oldls,ls}.c
+.Dl /usr/source/s1/{oldls,ls}.c
 expands
 to
-.Ql /usr/source/s1/oldls.c /usr/source/s1/ls.c .
+.Dl /usr/source/s1/oldls.c /usr/source/s1/ls.c
 The results of matches are
 sorted separately at a low level to preserve this order:
-.Ql ../{memo,*box}
+.Dl ../{memo,*box}
 might expand to
-.Ql ../memo ../box ../mbox .
+.Dl ../memo ../box ../mbox
 (Note that
 .Ql memo
 was not sorted with the results of matching
@@ -2712,14 +2835,14 @@ name consisting of letters, digits and
 .Ql \-
 characters the shell searches for a
 user with that name and substitutes their home directory; thus
-.Ql ~ken
+.Dl ~ken
 might
 expand to
-.Ql /usr/ken
+.Dl /usr/ken
 and
-.Ql ~ken/chmach
-to
-.Ql /usr/ken/chmach .
+.Dl ~ken/chmach
+might expand to
+.Dl /usr/ken/chmach
 If the character
 .Ql ~
 is followed by a character other than a letter or
@@ -2727,7 +2850,7 @@ is followed by a character other than a letter or
 or appears elsewhere
 than at the beginning of a word, it is left undisturbed.
 A command like
-.Ql setenv MANPATH /usr/share/man:/usr/local/share/man:~/lib/man
+.Dl setenv MANPATH /usr/share/man:/usr/local/share/man:~/lib/man
 does not,
 therefore, do home directory substitution as one might hope.
 .Pp
@@ -2743,7 +2866,7 @@ without
 not to match any files.
 However, only one pattern in a list of
 glob-patterns must match a file (so that, e.g.,
-.Ql rm *.a *.c *.o
+.Dl rm *.a *.c *.o
 would fail
 only if there were no files in the current directory ending in
 .Ql .a ,
@@ -2767,28 +2890,28 @@ a file glob pattern that matches any string of characters including
 .Ql / ,
 recursively traversing any existing sub-directories.
 For example,
-.Ql ls **.c
+.Dl ls **.c
 will list all the .c files in the current directory tree.
-If used by itself, it will match zero or more sub-directories
-(e.g.
-.Ql ls /usr/include/**/time.h
+If used by itself, it will match zero or more sub-directories.
+For example
+.Dl ls /usr/include/**/time.h
 will list any file named
 .Ql time.h
 in the
 .Pa /usr/include
 directory tree;
-.Ql ls /usr/include/**time.h
+.Dl ls /usr/include/**time.h
 will match
 any file in the
 .Pa /usr/include
 directory tree ending in
 .Ql time.h ;
 and
-.Ql ls /usr/include/**time**.h
+.Dl ls /usr/include/**time**.h
 will match any .h file with
 .Ql time
 either
-in a subdirectory name or in the filename itself).
+in a subdirectory name or in the filename itself.
 To prevent problems with recursion, the
 .Ql **
 glob-pattern will not
@@ -2804,17 +2927,17 @@ shell variable can be set to prevent filename substitution,
 and the
 .Ic expand-glob
 editor command, normally bound to
-.Sq ^X-* ,
+.Ic ^X-* ,
 can be
 used to interactively expand individual filename substitutions.
 .
-.Ss "Directory stack substitution (+)"
+.Ss Directory stack substitution (+)
 The directory stack is a list of directories, numbered from zero, used by the
 .Ic pushd ,
 .Ic popd ,
 and
 .Ic dirs
-builtin commands (q.v.).
+builtin commands.
 .Ic dirs
 can print, store in a file, restore and clear the directory stack
 at any time, and the
@@ -2858,13 +2981,13 @@ shell variables and the
 .Ic expand-glob
 editor command apply to directory stack as well as filename substitutions.
 .
-.Ss "Other substitutions (+)"
+.Ss Other substitutions (+)
 There are several more transformations involving filenames, not strictly
 related to the above but mentioned here for completeness.
 .Em Any
 filename may be expanded to a full path when the
 .Ic symlinks
-variable (q.v.) is set to
+variable is set to
 .Ql expand .
 Quoting prevents this expansion, and
 the
@@ -2888,15 +3011,15 @@ This is not a substitution at all, but an abbreviation recognized by only
 those commands.
 Nonetheless, it too can be prevented by quoting.
 .
-.Ss "Commands"
+.Ss Commands
 The next three sections describe how the shell executes commands and
 deals with their input and output.
 .
-.Ss "Simple commands, pipelines and sequences"
+.Ss Simple commands, pipelines and sequences
 A simple command is a sequence of words, the first of which specifies the
 command to be executed.
 A series of simple commands joined by
-.Ql |
+.Ql \&|
 characters
 forms a pipeline.
 The output of each command in a pipeline is connected to the
@@ -2914,15 +3037,19 @@ or
 indicating, as in the C language, that the second
 is to be executed only if the first fails or succeeds respectively.
 .Pp
-A simple command, pipeline or sequence may be placed in parentheses,
-.Ql () ,
+A simple command, pipeline or sequence may be placed in parentheses
+.Po
+.Ql \&(
+and
+.Ql \&)
+.Pc
 to form a simple command, which may in turn be a component of a pipeline or
 sequence.
 A command, pipeline or sequence can be executed
 without waiting for it to terminate by following it with an
 .Ql \&& .
 .
-.Ss "Builtin and non-builtin command execution"
+.Ss Builtin and non-builtin command execution
 Builtin commands are executed within the shell.
 If any component of a
 pipeline except the last is a builtin command, the pipeline is executed
@@ -2965,9 +3092,10 @@ try an
 in only a directory where there is a possibility that the
 command resides there.
 This greatly speeds command location when a large
-number of directories are present in the search path. This hashing mechanism is
+number of directories are present in the search path.
+This hashing mechanism is
 not used:
-.Bl -enum -width 2n -offset indent
+.Bl -enum -offset indent
 .It
 If hashing is turned explicitly off via
 .Ic unhash .
@@ -2986,7 +3114,8 @@ If the command contains a
 .Pp
 In the above four cases the shell concatenates each component of the path
 vector with the given command name to form a path name of a file which it
-then attempts to execute it. If execution is successful, the search stops.
+then attempts to execute it.
+If execution is successful, the search stops.
 .Pp
 If the file has execute permissions but is not an executable to the system
 (i.e., it is neither an executable binary nor a script that specifies its
@@ -3006,7 +3135,7 @@ shell
 variable.
 If so, the shell checks the first line of the file to
 see if it is of the form
-.Ql #! Ns Ar interpreter arg Li \&... .
+.Dl #! Ns Ar interpreter arg Li \&...
 If it is,
 the shell starts
 .Ar interpreter
@@ -3015,11 +3144,11 @@ with the given
 s and feeds the
 file to it on standard input.
 .
-.Ss "Input/output"
+.Ss Input/output
 The standard input and standard output of a command may be redirected with the
 following syntax:
 .Pp
-.Bl -tag -width 8n -offset indent -compact
+.Bl -tag -width ".Li << Ar word" -offset indent -compact
 .
 .It Li < Ar name
 Open file
@@ -3061,9 +3190,9 @@ resultant text is placed in an anonymous temporary file which is given to the
 command as standard input.
 .Pp
 .It Li > Ar name
-.It Li >! Ar name
+.It Li >\&! Ar name
 .It Li >& Ar name
-.It Li >&! Ar name
+.It Li >&\&! Ar name
 The file
 .Ar name
 is used as standard output.
@@ -3092,7 +3221,7 @@ if
 .Ql ask
 is given in
 .Ic noclobber ,
-an interacive confirmation is presented, rather than an
+an interactive confirmation is presented, rather than an
 error.
 .Pp
 The forms involving
@@ -3106,8 +3235,8 @@ input filenames are.
 .Pp
 .It Li >> Ar name
 .It Li >>& Ar name
-.It Li >>! Ar name
-.It Li >>&! Ar name
+.It Li >>\&! Ar name
+.It Li >>&\&! Ar name
 Like
 .Ql > ,
 but appends output to the end of
@@ -3133,8 +3262,7 @@ mechanism should be used to
 present inline data.
 This permits shell command scripts to function as
 components of pipelines and allows the shell to block read its input.
-Note
-that the default standard input for a command run detached is
+Note that the default standard input for a command run detached is
 .Em not
 the empty file
 .Pa /dev/null ,
@@ -3151,7 +3279,7 @@ rather than just
 .Pp
 The shell cannot presently redirect diagnostic output without also redirecting
 standard output, but
-.Ql \&( Ar command Li > Ar output-file Li ) >& Ar error-file
+.Dl \&( Ar command Li > Ar output-file Li ) >& Ar error-file
 is often an acceptable workaround.
 Either
 .Ar output-file
@@ -3161,11 +3289,11 @@ may be
 .Pa /dev/tty
 to send output to the terminal.
 .
-.Ss "Features"
+.Ss Features
 Having described how the shell accepts, parses and executes
 command lines, we now turn to a variety of its useful features.
 .
-.Ss "Control flow"
+.Ss Control flow
 The shell contains a number of commands which can be used to regulate the
 flow of control in command files (shell scripts) and (in limited but
 useful ways) from terminal input.
@@ -3192,7 +3320,7 @@ accomplish the rereading implied by the loop.
 .Ic goto Ns
 s will succeed on non-seekable inputs.)
 .
-.Ss "Expressions"
+.Ss Expressions
 The
 .Ic if ,
 .Ic while ,
@@ -3204,27 +3332,28 @@ The expressions can include any
 of the operators described in the next three sections.
 Note that the
 .Ic @
-builtin command (q.v.) has its own separate syntax.
+builtin command has its own separate syntax.
 .
-.Ss "Logical, arithmetical and comparison operators"
+.Ss Logical, arithmetical and comparison operators
 These operators are similar to those of C and have the same precedence.
 .Pp
-The operators, in descending precedence, with equivalent precedence per line, are:
-.Pp
-.Bl -column -offset indent -compact "XX" "XX" "XX" "XX"
-.It Li \&( Ta Li \&)
-.It Li \&~
-.It Li \&!
-.It Li * Ta Li / Ta Li %
-.It Li + Ta Li \-
-.It Li << Ta Li >>
+The operators, in descending precedence, with equivalent precedence per line,
+are:
+.
+.Bl -column -offset indent ".Li <<" ".Li >>" ".Li <<" ".Li >>"
+.It Li \&( Ta Li \&) Ta Ta
+.It Li \&~ Ta Ta Ta
+.It Li \&! Ta Ta Ta
+.It Li * Ta Li / Ta Li % Ta
+.It Li + Ta Li \- Ta Ta
+.It Li << Ta Li >> Ta Ta
 .It Li <= Ta Li >= Ta Li < Ta Li >
 .It Li == Ta Li \&!= Ta Li =~ Ta Li \&!~
-.It Li &
-.It Li ^
-.It Li |
-.It Li &&
-.It Li ||
+.It Li & Ta Ta Ta
+.It Li ^ Ta Ta Ta
+.It Li \&| Ta Ta Ta
+.It Li && Ta Ta Ta
+.It Li || Ta Ta Ta
 .El
 .Pp
 The
@@ -3272,10 +3401,14 @@ significant to the parser
 they should be
 surrounded by spaces.
 .
-.Ss "Command exit status"
+.Ss Command exit status
 Commands can be executed in expressions and their exit status
 returned by enclosing them in braces
-.Pq Ql {} .
+.Po
+.Ql {
+and
+.Ql }
+.Pc .
 Remember that the braces should
 be separated from the words of the command by spaces.
 Command executions
@@ -3290,27 +3423,30 @@ expression and the
 .Ic status
 shell variable examined.
 .
-.Ss "File inquiry operators"
+.Ss File inquiry operators
 Some of these operators perform true/false tests on files and related
 objects.
 They are of the form
 .Fl Ar op file ,
 where
-.Ar op
+.Fl Ar op
 is one of:
 .Pp
-.Bl -tag -width 3n -offset indent -compact
+.Bl -tag -width ".Fl P Ns Ar mode Ns Li \&:" -offset indent -compact
+.It Fl op
+.Sy True/false file inquiry operator
+.Pp
 .
-.It Li r
+.It Fl r
 Read access.
 .
-.It Li w
+.It Fl w
 Write access.
 .
-.It Li x
+.It Fl x
 Execute access.
 .
-.It Li X
+.It Fl X
 Executable in the path or shell builtin, e.g.,
 .Ql \-X ls
 and
@@ -3320,59 +3456,60 @@ generally true, but
 .Ql \-X /bin/ls
 is not. (+)
 .
-.It Li e
+.It Fl e
 Existence.
 .
-.It Li o
+.It Fl o
 Ownership.
 .
-.It Li z
+.It Fl z
 Zero size.
 .
-.It Li s
+.It Fl s
 Non-zero size. (+)
 .
-.It Li f
+.It Fl f
 Plain file.
 .
-.It Li d
+.It Fl d
 Directory.
 .
-.It Li l
+.It Fl l
 Symbolic link. (+) *
 .
-.It Li b
+.It Fl b
 Block special file. (+)
 .
-.It Li c
+.It Fl c
 Character special file. (+)
 .
-.It Li p
+.It Fl p
 Named pipe (fifo). (+) *
 .
-.It Li S
+.It Fl S
 Socket special file. (+) *
 .
-.It Li u
+.It Fl u
 Set-user-ID bit is set. (+)
 .
-.It Li g
+.It Fl g
 Set-group-ID bit is set. (+)
 .
-.It Li k
+.It Fl k
 Sticky bit is set. (+)
 .
-.It Li t
+.It Fl t
 .Ar file
 (which must be a digit) is an open file descriptor
 for a terminal device. (+)
 .
-.It Li R
+.It Fl R
 Has been migrated (Convex only). (+)
 .
-.It Li L
+.It Fl L
 Applies subsequent operators in a multiple-operator test to a symbolic link
 rather than to the file to which the link points. (+) *
+.
 .El
 .Pp
 .Ar file
@@ -3387,10 +3524,10 @@ then all inquiries return false, i.e.,
 .Ql 0 .
 .Pp
 These operators may be combined for conciseness:
-.Ql \- Ns Ar xy file
+.Dl Fl Ns Ar xy file
 is
 equivalent to
-.Ql \- Ns Ar x file Li && \- Ns Ar y file .
+.Dl Fl Ar x file Li && Fl Ar y file
 (+) For example,
 .Ql \-fx
 is true
@@ -3398,19 +3535,19 @@ is true
 .Ql 1 )
 for plain executable files, but not for directories.
 .Pp
-.Ql L
+.Fl L
 may be used in a multiple-operator test to apply subsequent operators
 to a symbolic link rather than to the file to which the link points.
 For example,
-.Ql \-lLo
+.Fl lLo
 is true for links owned by the invoking user.
-.Ql Lr ,
-.Ql Lw ,
+.Fl Lr ,
+.Fl Lw ,
 and
-.Ql Lx
+.Fl Lx
 are always true for links and false for
 non-links.
-.Ql L
+.Fl L
 has a different meaning when it is the last operator
 in a multiple-operator test; see below.
 .Pp
@@ -3419,11 +3556,11 @@ which expect
 .Ar file
 to be a file with operators which do not
 (e.g.,
-.Ql X
+.Fl X
 and
-.Ql t ) .
+.Fl t ) .
 Following
-.Ql L
+.Fl L
 with a non-file operator
 can lead to particularly strange results.
 .Pp
@@ -3433,67 +3570,70 @@ or
 .Ql 1 .
 (+)
 They have the same format as before;
-.Ar op
+.Fl Ar op
 may be one of:
 .Pp
-.Bl -tag -width 6n -offset indent -compact
+.Bl -tag -width ".Fl P Ns Ar mode Ns Li \&:" -offset indent -compact
+.It Fl op
+.Sy Extended file inquiry operator
+.Pp
 .
-.It Li A
+.It Fl A
 Last file access time, as the number of seconds since the epoch.
 .
-.It Li A:
+.It Fl A\&:
 Like
 .Ql A ,
 but in timestamp format, e.g.,
 .Sq Fri May 14 16:36:10 1993 .
 .
-.It Li M
+.It Fl M
 Last file modification time.
 .
-.It Li M:
+.It Fl M\&:
 Like
-.Ql M ,
+.Fl M ,
 but in timestamp format.
 .
-.It Li C
+.It Fl C
 Last inode modification time.
 .
-.It Li C:
+.It Fl C\&:
 Like
-.Ql C ,
+.Fl C ,
 but in timestamp format.
 .
-.It Li D
+.It Fl D
 Device number.
 .
-.It Li I
+.It Fl I
 Inode number.
 .
-.It Li F
+.It Fl F
 Composite
-.Li f Ns
+.Fl f Ns
 ile identifier, in the form
 .Ar device : Ns
 .Ar inode .
 .
-.It Li L
+.It Fl L
 The name of the file pointed to by a symbolic link.
 .
-.It Li N
+.It Fl N
 Number of (hard) links.
 .
-.It Li P
+.It Fl P
 Permissions, in octal, without leading zero.
 .
-.It Li P:
+.It Fl P\&:
 Like
-.Ql P ,
+.Fl P ,
 with leading zero.
 .
-.It Li P Ns Ar mode
+.It Fl P Ns Ar mode
 Equivalent to
-.Ql \-P Ar file Li & Ar mode ,
-e.g.,
+.Dl Fl P Ar file Li & Ar mode
+For example,
 .Ql \-P22 Ar file
 returns
 .Sq 22
@@ -3506,25 +3646,26 @@ and
 .Sq 0
 if by neither.
 .
-.It Li P Ns Ar mode Ns Li \&:
+.It Fl P Ns Ar mode Ns Li \&:
 Like
-.Ql P Ns Ar mode ,
+.Fl P Ns Ar mode ,
 with leading zero.
 .
-.It Li U
+.It Fl U
 Numeric userid.
 .
-.It Li U:
+.It Fl U\&:
 Username, or the numeric userid if the username is unknown.
 .
-.It Li G
+.It Fl G
 Numeric groupid.
 .
-.It Li G:
+.It Fl G\&:
 Groupname, or the numeric groupid if the groupname is unknown.
 .
-.It Li Z
+.It Fl Z
 Size, in bytes.
+.
 .El
 .Pp
 Only one of these operators may appear in a multiple-operator test, and it
@@ -3562,7 +3703,7 @@ the test will succeed in a POSIX shell but fail in a non-POSIX shell.
 File inquiry operators can also be evaluated with the
 .Ic filetest
 builtin
-command (q.v.) (+).
+command (+).
 .
 .Ss Jobs
 The shell associates a
@@ -3586,11 +3727,11 @@ had one (top-level) process, whose process id was 1234.
 .Pp
 If you are running a job and wish to do something else you may hit the suspend
 key (usually
-.Sq ^Z ) ,
+.Ic ^Z ) ,
 which sends a STOP signal to the current job.
 The shell will then normally
 indicate that the job has been
-.Sq Suspended
+.Dl Suspended
 and print another prompt.
 If the
 .Ic listjobs
@@ -3616,7 +3757,7 @@ with
 .Ic run-fg-editor
 editor command.)
 A
-.Sq ^Z
+.Ic ^Z
 takes effect immediately and is like an interrupt
 in that pending output and unread input are discarded when it is typed.
 The
@@ -3625,7 +3766,7 @@ builtin command causes the shell to wait for all background
 jobs to complete.
 .Pp
 The
-.Sq ^]
+.Ic ^]
 key sends a delayed suspend signal, which does not generate a STOP
 signal until a program attempts to
 .Xr read 2
@@ -3633,12 +3774,12 @@ it, to the current job.
 This can usefully be typed ahead when you have prepared some commands for a
 job which you wish to stop after it has read them.
 The
-.Sq ^Y
+.Ic ^Y
 key performs this function in
 .Xr csh 1 ;
 in
 .Nm ,
-.Sq ^Y
+.Ic ^Y
 is an editing command.
 (+)
 .Pp
@@ -3646,7 +3787,7 @@ A job being run in the background stops if it tries to read from the
 terminal.
 Background jobs are normally allowed to produce output, but this can
 be disabled by giving the command
-.Ql stty tostop .
+.Dl stty tostop
 If you set this tty option,
 then background jobs will stop when they try to produce output like they do
 when they try to read input.
@@ -3657,20 +3798,19 @@ The character
 introduces a job name.
 If you wish to refer to job number 1, you can name it
 as
-.Ql %1 .
+.Dl %1
 Just naming a job brings it to the foreground; thus
-.Ql %1
-is a synonym
-for
-.Ql fg %1 ,
+.Dl %1
+is a synonym for
+.Dl fg %1
 bringing job 1 back into the foreground.
 Similarly, typing
-.Ql %1 &
+.Dl %1 &
 resumes job 1 in the background, just like
-.Ql bg %1 .
+.Dl bg %1
 A job can also be named
 by an unambiguous prefix of the string typed in to start it:
-.Ql %ex
+.Dl %ex
 would
 normally restart a suspended
 .Xr ex 1
@@ -3678,7 +3818,7 @@ job, if there were only one suspended
 job whose name began with the string
 .Ql ex .
 It is also possible to type
-.Ql %? Ns Ar string
+.Dl %? Ns Ar string
 to specify a job whose text contains
 .Ar string ,
 if there is only one such job.
@@ -3721,7 +3861,7 @@ and the
 builtin command for
 details on setting options in the new tty driver.
 .
-.Ss "Status reporting"
+.Ss Status reporting
 The shell learns immediately whenever a process changes state.
 It normally
 informs you whenever a job becomes blocked so that no further progress is
@@ -3740,13 +3880,14 @@ By
 default
 .Ic notify
 marks the current process; simply enter
-.Ql notify
+.Dl notify
 after
-starting a background job to mark it.
+starting a background job to mark it for immediate status reporting.
 .Pp
 When you try to leave the shell while jobs are stopped, you will be
 warned that
-.Sq There are suspended jobs.
+.Dl There are suspended jobs\&.
+.Pp
 You may use the
 .Ic jobs
 command to
@@ -3754,7 +3895,7 @@ see what they are.
 If you do this or immediately try to exit again, the shell
 will not warn you a second time, and the suspended jobs will be terminated.
 .
-.Ss "Automatic, periodic and timed events (+)"
+.Ss Automatic, periodic and timed events (+)
 There are various ways to run commands and take other actions automatically
 at various times in the
 .Dq life cycle
@@ -3764,7 +3905,7 @@ and described in detail under the appropriate
 .Sx Builtin commands ,
 .Sx Special shell variables ,
 and
-.Sx Special aliases .
+.Sx Special aliases (+) .
 .Pp
 The
 .Ic sched
@@ -3779,7 +3920,7 @@ The
 .Ic precmd ,
 and
 .Ic postcmd
-.Sx Special aliases
+.Sx Special aliases (+)
 can be set, respectively, to execute commands:
 when the shell wants to ring the bell,
 when the working directory changes,
@@ -3807,7 +3948,7 @@ of commands which exit with a status other than zero.
 The
 .Ic rmstar
 shell variable can be set to ask the user, when
-.Ql rm *
+.Dl rm *
 is
 typed, if that is really what was meant.
 .Pp
@@ -3829,7 +3970,7 @@ selected users log in or out, and the
 builtin command reports
 on those users at any time.
 .
-.Ss "Native Language System support (+)"
+.Ss Native Language System support (+)
 The shell is eight bit clean
 (if so compiled; see the
 .Ic version
@@ -3873,7 +4014,7 @@ Sorting is not affected for the simulated NLS.
 .Pp
 In addition, with both real and simulated NLS, all printable
 characters in the range \e200\-\e377, i.e., those that have
-.No M- Ns Ar char
+.Ic M- Ns Ar char
 bindings, are automatically rebound to
 .Ic self-insert-command .
 The corresponding binding for the
@@ -3887,7 +4028,7 @@ is set.
 This may be useful for the simulated NLS or a primitive real NLS
 which assumes full ISO 8859-1.
 Otherwise, all
-.No M- Ns Ar char
+.Ic M- Ns Ar char
 bindings in the
 range \e240\-\e377 are effectively undone.
 Explicitly rebinding the relevant keys with
@@ -3909,7 +4050,7 @@ command in, e.g., the
 .Pa ~/.login
 file.
 .
-.Ss "OS variant support (+)"
+.Ss OS variant support (+)
 A number of new builtin commands are provided to support features in
 particular operating systems.
 All are described in detail in the
@@ -4001,7 +4142,7 @@ shell variables and the system-dependent locations of
 the shell's input files (see
 .Sx FILES ) .
 .
-.Ss "Signal handling"
+.Ss Signal handling
 Login shells ignore interrupts when reading the file
 .Pa ~/.logout .
 The shell ignores quit signals unless started with
@@ -4031,7 +4172,7 @@ a child when it exits, and
 .Ic nohup
 sets a child to ignore hangups.
 .
-.Ss "Terminal management (+)"
+.Ss Terminal management (+)
 The shell uses three different sets of terminal
 .Dq ( tty )
 modes:
@@ -4080,13 +4221,13 @@ them to reflect the new window size.
 .Sh REFERENCE
 The next sections of this manual describe all of the available
 .Sx Builtin commands ,
-.Sx Special aliases ,
+.Sx Special aliases (+) ,
 and
 .Sx Special shell variables .
 .
-.Ss "Builtin commands"
+.Ss Builtin commands
 .
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic % Ns Ar job
 A synonym for the
@@ -4103,7 +4244,7 @@ Does nothing, successfully.
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic @
 .It Ic @ Ar name Cm = Ar expr
@@ -4147,7 +4288,9 @@ or
 then at least that part of
 .Ar expr
 must be placed within
-.Ql () .
+.Ql (
+and
+.Ql ) .
 Note that the syntax of
 .Ar expr
 has nothing to do with that described
@@ -4182,13 +4325,15 @@ Components of
 must be separated by spaces.
 .
 .El
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic alias Op Ar name Op Ar wordlist
 Without arguments, prints all aliases.
+.Pp
 With
 .Ar name ,
 prints the alias for name.
+.Pp
 With
 .Ar name
 and
@@ -4199,6 +4344,7 @@ as the alias of
 .Ar name .
 .Ar wordlist
 is command and filename substituted.
+.Pp
 .Ar name
 may not be
 .Sq Ic alias
@@ -4232,7 +4378,7 @@ as described under
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic bindkey Oo Fl l Ns | Ns Fl d Ns | Ns Fl e Ns | Ns Fl v Ns | Ns Fl u Oc No (+)
 .It Ic bindkey Oo Fl a Oc Oo Fl b Oc Oo Fl k Oc Oo Fl r Oc Oo Fl \- Oc Ar key No (+)
@@ -4254,8 +4400,11 @@ to
 Supported
 .Ic bindkey
 options:
-.Pp
-.Bl -tag -width 5n -offset indent -compact
+.
+.Bl -tag -width ".Sy Option"
+.It Sy Option
+.Ic bindkey
+.Sy description
 .
 .It Fl a
 Lists or changes key-bindings in the alternative key map.
@@ -4267,25 +4416,25 @@ command mode.
 .Ar key
 is interpreted as
 a control character written
-.No ^ Ns Ar character
+.Ic ^ Ns Ar character
 (e.g.,
-.Sq ^A )
+.Ic ^A )
 or
-.No C- Ns Ar character
+.Ic C- Ns Ar character
 (e.g.,
-.Sq C-A ) ,
+.Ic C-A ) ,
 a meta character written
-.No M- Ns Ar character
+.Ic M- Ns Ar character
 (e.g.,
-.Sq M-A ) ,
+.Ic M-A ) ,
 a function key written
-.No F- Ns Ar string
+.Ic F- Ns Ar string
 (e.g.,
-.Sq F-string ) ,
+.Ic F-string ) ,
 or an extended prefix key written
-.No X- Ns Ar character
+.Ic X- Ns Ar character
 (e.g.,
-.Sq X-A ) .
+.Ic X-A ) .
 .
 .It Fl c
 .Ar command
@@ -4329,8 +4478,8 @@ does
 bind
 .Ar key
 to
-.Ic self-insert-command
-(q.v.), it unbinds
+.Ic self-insert-command ,
+it unbinds
 .Ar key
 completely.
 .
@@ -4374,12 +4523,12 @@ can be literal (they can be typed by preceding
 them with the editor command
 .Ic quoted-insert ,
 normally bound to
-.Sq ^V )
+.Ic ^V )
 or
 written caret-character style, e.g.,
-.Sq ^A .
+.Ic ^A .
 Delete is written
-.Sq ^?
+.Ic ^?
 (caret-question mark).
 .Ar key
 and
@@ -4388,8 +4537,10 @@ can contain backslashed
 escape sequences (in the style of System V
 .Xr echo 1 )
 as follows:
-.Pp
-.Bl -tag -width 5n -offset indent -compact
+.
+.Bl -tag -width ".Sy Escape"
+.It Sy Escape
+.Sy Description
 .
 .It Li \ea
 Bell.
@@ -4420,13 +4571,14 @@ and
 .Ql ^ .
 .
 .El
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic bs2cmd Ar bs2000-command No (+)
 Passes
 .Ar bs2000-command
 to the BS2000 command interpreter for
-execution. Only non-interactive commands can be executed, and it is
+execution.
+Only non-interactive commands can be executed, and it is
 not possible to execute any command that would overlay the image
 of the current process, like /EXECUTE or /CALL-PROCEDURE. (BS2000 only)
 .
@@ -4461,7 +4613,7 @@ see the
 .Ic version
 shell variable.
 .
-.It Ic case Ar label Ns Cm :
+.It Ic case Ar label Ns Cm \&:
 A label in a
 .Ic switch
 statement as discussed below.
@@ -4491,7 +4643,7 @@ is
 .Ql \-
 it is interpreted as the previous working directory
 (see
-.Sx Other substitutions ) .
+.Sx Other substitutions (+) ) .
 (+)
 If
 .Ar name
@@ -4531,16 +4683,16 @@ flags have the same effect on
 as on
 .Ic dirs ,
 and they imply
-.Fl p .
-(+)
+.Fl p
+(+).
 Using
 .Fl \-
 forces a break from option processing so the next word
 is taken as the directory
 .Ar name
 even if it begins with
-.Ql \- .
-(+)
+.Ql \-
+(+).
 .Pp
 See also the
 .Ic implicitcd
@@ -4557,7 +4709,7 @@ builtin command.
 .Oo Ar command
 .Oo
 .Sm off
-.Ar word Cm / Ar pattern Cm / Ar list Oo Cm : Ar select Oc Cm / Oo
+.Ar word Cm / Ar pattern Cm / Ar list Oo Cm \&: Ar select Oc Cm / Oo
 .Op Ar suffix
 .Cm /
 .Oc
@@ -4568,15 +4720,18 @@ builtin command.
 (+)
 .Xc
 Without arguments, lists all completions.
+.Pp
 With
 .Ar command ,
 lists completions for
 .Ar command .
+.Pp
 With
 .Ar command
 and
 .Ar word
-etc., defines completions.
+\&...,
+defines completions.
 .Pp
 .Ar command
 may be a full command name or a glob-pattern
@@ -4592,8 +4747,10 @@ is ambiguous.
 .Ar word
 specifies which word relative to the current word
 is to be completed, and may be one of the following:
-.Pp
-.Bl -tag -width 5n -offset indent -compact
+.
+.Bl -tag -width ".Li \`...\`" -offset indent
+.It Ar word
+.Sy Completion word
 .
 .It Li c
 Current-word completion.
@@ -4630,8 +4787,10 @@ variables, which must include the current word.
 .Pp
 .Ar list ,
 the list of possible completions, may be one of the following:
-.Pp
-.Bl -tag -width 5n -offset indent -compact
+.
+.Bl -tag -width ".Li \`...\`" -offset indent
+.It Ar list
+.Sy Completion item
 .
 .It Li a
 Aliases.
@@ -4760,7 +4919,8 @@ has the additional environment variable
 .Ev COMMAND_LINE
 set, which
 contains (as its name indicates) contents of the current (already
-typed in) command line. One can examine and use contents of the
+typed in) command line.
+One can examine and use contents of the
 .Ev COMMAND_LINE
 environment variable in a custom script to build more
 sophisticated completions (see completion for
@@ -4855,7 +5015,7 @@ doesn't have any options, so
 .Ql x
 does nothing when completion
 is attempted and prints
-.Sq Truth has no options.
+.Dl Truth has no options\&.
 when completion choices are listed.
 .Pp
 Note that the
@@ -4949,7 +5109,7 @@ mechanism using the
 .Ic complete-word-raw
 or
 .Ic list-choices-raw
-editor commands (q.v.).
+editor commands.
 .Pp
 The
 .Ql C ,
@@ -4979,9 +5139,9 @@ One might use
 .Ed
 .Pp
 to complete
-.Ql elm \-f =
+.Dl elm \-f =
 as if it were
-.Ql elm \-f ~/Mail/ .
+.Dl elm \-f ~/Mail/
 Note that we used the separator
 .Ql @
 instead of
@@ -5035,16 +5195,16 @@ This completes words following
 .Ql \-newer ,
 .Ql \-cpio ,
 or
-.Ql ncpio
+.Ql \-ncpio
 (note the pattern which matches both) to files,
 words following
 .Ql \-exec
 or
 .Ql \-ok
 to commands, words following
-.Ql user
+.Ql \-user
 and
-.Ql group
+.Ql \-group
 to users and groups respectively
 and words following
 .Ql \-fstype
@@ -5075,7 +5235,7 @@ or
 .Ic foreach .
 The rest of the commands on the current line are executed.
 .
-.It Ic default:
+.It Ic default\&:
 Labels the default case in a
 .Ic switch
 statement.
@@ -5085,7 +5245,7 @@ labels.
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic dirs Xo
 .Op Fl l
@@ -5132,18 +5292,18 @@ takes precedence.
 .Fl p
 is accepted but does nothing.
 .Pp
-With
-.Fl S ,
-the second form saves the directory stack to
+The second form with
+.Fl S
+saves the directory stack to
 .Ar filename
 as a series of
 .Ic cd
 and
 .Ic pushd
 commands.
-With
-.Fl L ,
-the shell sources
+The second form with
+.Fl L
+sources
 .Ar filename ,
 which is presumably
 a directory stack file saved by the
@@ -5162,12 +5322,12 @@ is used if
 is unset.
 .Pp
 Note that login shells do the equivalent of
-.Ql dirs \-L
+.Dl dirs \-L
 on startup
 and, if
 .Ic savedirs
 is set,
-.Ql dirs \-S
+.Dl dirs \-S
 before exiting.
 Because only
 .Pa ~/.tcshrc
@@ -5182,7 +5342,7 @@ rather than
 The third form clears the directory stack.
 .
 .El
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic echo Oo Fl n Oc Ar word No \&...
 Writes each
@@ -5195,7 +5355,7 @@ shell variable may be set to emulate (or not) the flags and escape
 sequences of the BSD and/or System V versions of
 .Xr echo 1 ;
 see
-.Sx Escape sequences
+.Sx Escape sequences (+)
 and
 .Xr echo 1 .
 .
@@ -5205,13 +5365,13 @@ Exercises the terminal capabilities (see
 in
 .Ar arg .
 For example,
-.Ql echotc home
+.Dl echotc home
 sends the cursor to the home position,
-.Ql echotc cm 3 10
+.Dl echotc cm 3 10
 sends it to column 3 and row 10, and
-.Ql echotc ts 0; echo \&"This is a test.\&"; echotc fs
+.Dl echotc ts 0; echo \&"This is a test.\&"; echotc fs
 prints
-.Sq This is a test.
+.Dl This is a test\&.
 in the status line.
 .Pp
 If
@@ -5255,11 +5415,10 @@ than causing an error.
 With
 .Fl v ,
 messages are verbose.
-.Pp
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic else
 .It Ic end
@@ -5274,7 +5433,7 @@ and
 statements below.
 .
 .El
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic eval Ar arg No \&...
 Treats the arguments as input to the
@@ -5330,7 +5489,7 @@ space-separated list.
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic foreach Ar name Cm \&( Ns Ar wordlist Ns Cm \&)
 .It Ic \&...
@@ -5354,7 +5513,7 @@ the builtin command
 to terminate it prematurely.
 When this command is read from the terminal, the loop is read once
 prompting with
-.Sq Li foreach?\ \&
+.Dl foreach?\ \&
 (or
 .Ic prompt2 )
 before any statements in
@@ -5363,7 +5522,7 @@ If you make a mistake typing in a
 loop at the terminal you can rub it out.
 .
 .El
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic getspath No (+)
 Prints the system execution path.
@@ -5391,7 +5550,7 @@ yield a string of the form
 The shell rewinds its
 input as much as possible, searches for a line of the
 form
-.Sq Ar label Ns No \&: ,
+.Dl Ar label Ns No \&:
 possibly preceded by blanks or tabs, and
 continues execution after that line.
 .
@@ -5415,7 +5574,7 @@ hash buckets.
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic history Xo
 .Op Fl hTr
@@ -5442,19 +5601,20 @@ the history list is printed without leading numbers.
 If
 .Fl T
 is specified, timestamps are printed also in comment form.
-(This can be used to
+This can be used to
 produce files suitable for loading with
-.Ql history \-L
+.Dl history \-L
 or
-.Ql source \-h . )
+.Dl source \-h
+.Pp
 With
 .Fl r ,
 the order of printing is most recent
 first rather than oldest first.
 .Pp
-With
-.Fl S ,
-the second form saves the history list to
+The second form with
+.Fl S
+saves the history list to
 .Ar filename .
 If the first word of the
 .Ic savehist
@@ -5480,16 +5640,16 @@ the history file update
 will be serialized with other shell sessions that would possibly like
 to merge history at exactly the same time.
 .Pp
-With
-.Fl L ,
-the shell appends
-.Ar filename ,
-which is presumably a
+The second form with
+.Fl L
+appends
+.Ar filename
+(which is presumably a
 history list saved by the
 .Fl S
 option or the
 .Ic savehist
-mechanism,
+mechanism)
 to the history list.
 .Fl M
 is like
@@ -5507,19 +5667,20 @@ is not given and
 is used if
 .Ic histfile
 is unset.
-.Ql history \-L
+.Pp
+Note that
+.Dl history \-L
 is exactly like
-.Ql source \-h
-except that it does not require a
-filename.
+.Dl source \-h
+except that it does not require a filename.
 .Pp
 Note that login shells do the equivalent of
-.Ql history \-L
+.Dl history \-L
 on startup
 and, if
 .Ic savehist
 is set,
-.Ql history \-S
+.Dl history \-S
 before exiting.
 Because only
 .Pa ~/.tcshrc
@@ -5539,7 +5700,7 @@ is set, the first and second forms print and save the literal
 The third form clears the history list.
 .
 .El
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic hup Oo Ar command Oc No (+)
 With
@@ -5587,7 +5748,7 @@ executed; this is a bug.
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic if Cm \&( Ns Ar expr Ns Cm \&) then
 .It Ic \&...
@@ -5629,7 +5790,7 @@ must appear alone on its input line or after an
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic inlib Ar shared-library No \&... No (+)
 Adds each
@@ -5641,17 +5802,17 @@ to remove a shared library.
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic jobs Op Fl l
 .It Ic jobs Fl Z Oo Ar title Oc No (+)
-Lists the active jobs.
+The first form lists the active jobs.
 With
 .Fl l ,
 lists process IDs in addition to the normal information.
 On TCF systems, prints the site on which each job is executing.
 .Pp
-The
+The second form with the
 .Fl Z
 option sets the process title to
 .Ar title
@@ -5689,10 +5850,11 @@ Signals are either given by number or by name (as given in
 .Pa /usr/include/signal.h ,
 stripped of the prefix
 .Sq SIG ) .
+.Pp
 There is no default
 .Ar job ;
 entering just
-.Ql kill
+.Dl kill
 does not send a signal
 to the current job.
 If the signal being sent is TERM (terminate)
@@ -5700,7 +5862,7 @@ or HUP (hangup), then the job or process is sent a
 CONT (continue) signal as well.
 .
 .El
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic limit Oo Fl h Oc Op Ar resource Op Ar maximum-use
 Limits the consumption by the current process and each
@@ -5709,13 +5871,19 @@ process it creates to not individually exceed
 on
 the specified
 .Ar resource .
+.Pp
 If no
 .Ar maximum-use
 is given, then
-the current limit is printed; if no
+the current limit for
+.Ar resource
+is printed.
+.Pp
+If no
 .Ar resource
 is given, then
 all limitations are given.
+.Pp
 If the
 .Fl h
 flag is given, the
@@ -5729,7 +5897,9 @@ a user may lower or raise the current limits within the legal range.
 Controllable
 .Ar resource
 types currently include (if supported by the OS):
-.Bl -tag -width 12n -offset indent
+.Bl -tag -width ".Ic coredumpsize" -offset indent
+.It Ar resource
+.Sy Resource description
 .
 .It Ic concurrency
 Maximum number of threads for this process.
@@ -5832,10 +6002,12 @@ or
 .Ql m
 or
 .Ql megabytes
+(1048576 bytes)
 or
 .Ql g
 or
 .Ql gigabytes
+(1073741824 bytes)
 may also be used.
 For
 .Ic cputime
@@ -5847,7 +6019,7 @@ for minutes or
 .Ql h
 for hours, or a time of the
 form
-.Sq Ar mm Ns Li : Ns Ar ss
+.Sq Ar mm Ns Li \&: Ns Ar ss
 giving minutes and seconds may be used.
 .Pp
 If
@@ -5894,12 +6066,17 @@ is set.
 (+)
 .Xc
 Lists files like
-.Ql ls \-F ,
+.Dl ls \-F
 but much faster.
-It identifies each type of
-special file in the listing with a special character:
 .Pp
-.Bl -tag -width 5n -offset indent -compact
+.Ic ls\-F
+identifies each type of
+special file in the listing with a special character suffix:
+.Pp
+.Bl -tag -width ".Sy Suffix" -offset indent -compact
+.It Sy Suffix
+.Sy Special file type
+.Pp
 .It Li /
 Directory.
 .It Li *
@@ -5908,7 +6085,7 @@ Executable.
 Block device.
 .It Li %
 Character device.
-.It Li |
+.It Li \&|
 Named pipe (systems with named pipes only).
 .It Li =
 Socket (systems with sockets only).
@@ -5916,7 +6093,7 @@ Socket (systems with sockets only).
 Symbolic link (systems with symbolic links only).
 .It Li +
 Hidden directory (AIX only) or context dependent (HP/UX only).
-.It Li :
+.It Li \&:
 Network special (HP/UX only).
 .El
 .Pp
@@ -5925,13 +6102,16 @@ If the
 shell variable is set, symbolic links are identified
 in more detail (on only systems that have them, of course):
 .Pp
-.Bl -tag -width 5n -offset indent -compact
+.Bl -tag -width ".Sy Suffix" -offset indent -compact
+.It Sy Suffix
+.Sy Symbolic link type
+.Pp
 .It Li @
 Symbolic link to a non-directory.
 .It Li >
 Symbolic link to a directory.
 .It Li &
-Symbolic link to nowhere.
+Orphaned (broken) symbolic link.
 .El
 .Pp
 .Ic listlinks
@@ -5947,50 +6127,56 @@ shell variable is set to
 .Ql a ,
 or
 .Ql A ,
-or any
-combination thereof (e.g.,
+or any combination thereof (e.g.,
 .Ql xA ) ,
 they are used as flags to
 .Ic ls\-F ,
 making it act like
-.Ql ls \-xF ,
-.Ql ls \-Fa ,
-.Ql ls \-FA ,
-or a combination
-(e.g.,
-.Ql ls \-FxA ) .
+.Bd -literal -offset indent -compact
+ls \-xF
+ls \-Fa
+ls \-FA
+.Ed
+.Pp
+or a combination, for example
+.Dl ls \-FxA
+.Pp
 On machines where
-.Ql ls \-C
+.Dl ls \-C
 is not the default,
 .Ic ls\-F
 acts like
-.Ql ls \-CF ,
+.Dl ls \-CF
 unless
 .Ic listflags
 contains an
 .Ql x ,
 in which case it acts like
-.Ql ls \-xF .
+.Dl ls \-xF
+.Pp
 .Ic ls\-F
 passes its arguments to
 .Xr ls 1
 if it is given any switches,
 so
-.Ql alias ls ls\-F
+.Dl alias ls ls\-F
 generally does the right thing.
 .Pp
 The
 .Ic ls\-F
 builtin can list files using different colors depending on the
-filetype or extension.
+file type or extension.
 See the
 .Ic color
 shell variable and the
+.Ev CLICOLOR_FORCE ,
+.Ev LSCOLORS ,
+and
 .Ev LS_COLORS
-environment variable.
+environment variables.
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic migrate Xo
 .Op Fl Ar site
@@ -6002,20 +6188,20 @@ default site determined by the system path.
 (TCF only)
 .Pp
 The second form is equivalent to
-.Ql migrate \- Ns Ar site Li $$ :
-it migrates the
+.Dl migrate \- Ns Ar site Li $$
+in that it migrates the
 current process to the specified site.
 Migrating the shell
 itself can cause unexpected behavior, because the shell
 does not like to lose its tty.
 (TCF only)
 .El
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic newgrp Oo Cm \- Oc Oo Ar group Oc No (+)
 Equivalent to
-.Ql exec newgrp ;
-see
+.Dl exec newgrp
+as per
 .Xr newgrp 1 .
 Available only if the shell was so compiled;
 see the
@@ -6023,11 +6209,11 @@ see the
 shell variable.
 .
 .It Ic nice Oo Cm + Ns Ar number Oc Op Ar command
-Sets the scheduling priority for the shell to
+Increments the scheduling priority for the shell by
 .Ar number ,
 or, without
 .Ar number ,
-to 4.
+by 4.
 With
 .Ar command ,
 runs
@@ -6038,11 +6224,11 @@ The greater the
 .Ar number ,
 the less cpu
 the process gets.
-The super-user may specify negative
-priority by using
-.Ql nice \- Ns Ar number Li \&... .
-Command is always
-executed in a sub-shell, and the restrictions placed on
+The super-user may decrement the priority by using
+.Dl nice \- Ns Ar number Li \&...
+.Pp
+.Ar command
+is always executed in a sub-shell, and the restrictions placed on
 commands in simple
 .Ic if
 statements apply.
@@ -6055,6 +6241,7 @@ runs
 such that it will ignore hangup signals.
 Note that commands may set their own response to hangups, overriding
 .Ic nohup .
+.Pp
 Without an argument, causes the non-interactive shell only to
 ignore hangups for the remainder of the script.
 See also
@@ -6088,13 +6275,15 @@ Without arguments,
 restores the default action of the shell on interrupts,
 which is to terminate shell scripts or to return to the
 terminal command input level.
+.Pp
 With
 .Ql \- ,
 causes all interrupts to be ignored.
+.Pp
 With
 .Ar label ,
 causes the shell to execute a
-.Ql goto Ar label
+.Dl goto Ar label
 when an interrupt is received or a child process terminates because it was
 interrupted.
 .Pp
@@ -6110,7 +6299,9 @@ where interrupts are disabled anyway.
 .Op Fl n Ns | Ns Fl v
 .Op Cm + Ns Ar n
 .Xc
-Without arguments, pops the directory stack and returns to the new top directory.
+Without arguments, pops the directory stack and returns to the new top
+directory.
+.Pp
 With a number
 .Ql + Ns Ar n ,
 discards the
@@ -6137,7 +6328,7 @@ and
 flags have the same effect on
 .Ic popd
 as on
-.Ic dirs.
+.Ic dirs .
 (+)
 .
 .It Ic printenv Oo Ar name Oc No (+)
@@ -6158,11 +6349,12 @@ If
 .Ic pushdtohome
 is set,
 .Ic pushd
-without arguments does
-.Ql pushd ~ ,
+without arguments acts as
+.Dl pushd ~
 like
 .Ic cd .
 (+)
+.Pp
 With
 .Ar name ,
 pushes the current working directory onto the directory
@@ -6184,6 +6376,7 @@ removes any instances of
 .Ar name
 from the stack before pushing it onto the stack.
 (+)
+.Pp
 With a number
 .Ql + Ns Ar n ,
 rotates the
@@ -6193,7 +6386,7 @@ directory stack around to be the top element and changes to it.
 If
 .Ic dextract
 is set, however,
-.Ql pushd + Ns Ar n
+.Dl pushd + Ns Ar n
 extracts the
 .Ar n Ns
 th
@@ -6271,12 +6464,12 @@ as
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic sched No (+)
 .It Ic sched Xo
 .Op Cm + Ns
-.Ar hh Ns Cm : Ns Ar mm
+.Ar hh Ns Cm \&: Ns Ar mm
 .Ar command
 (+)
 .Xc
@@ -6296,11 +6489,11 @@ For example,
 .Ed
 .Pp
 causes the shell to echo
-.Sq It's eleven o'clock.
+.Dl It's eleven o'clock\&.
 at 11 AM.
+.Pp
 The time may be in 12-hour AM/PM format
 .Bd -literal -offset indent
-.\" TODO
 > sched 5pm set prompt='[%h] It\e's after 5; go home: >'
 .Ed
 .Pp
@@ -6356,7 +6549,7 @@ based on the time of day.
 .Ar name Ns Cm =\&( Ns Ar wordlist Ns Cm \&) No \&...
 (+)
 .Xc
-.It Ic set Ar name Ns Cm [ Ns Ar index Ns Cm ]= Ns Ar word No \&...
+.It Ic set Ar name Ns Cm \&[ Ns Ar index Ns Cm ]= Ns Ar word No \&...
 .It Ic set Fl r No (+)
 .It Ic set Fl r Ar name No \&... No (+)
 .It Ic set Fl r Ar name Ns Cm = Ns Ar word No \&... No (+)
@@ -6429,11 +6622,12 @@ See also the
 builtin command.
 .
 .El
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic setenv Op Ar name Op Ar value
 Without arguments, prints the names and values of all environment variables.
-Given
+.Pp
+With
 .Ar name ,
 sets the environment variable
 .Ar name
@@ -6461,7 +6655,7 @@ has the value
 .Ar value .
 No sanity checking is done.
 Concept terminal users may have to
-.Ql settc xn no
+.Dl settc xn no
 to get proper
 wrapping at the rightmost column.
 .
@@ -6472,7 +6666,7 @@ wrapping at the rightmost column.
 (+)
 .Xc
 Controls which tty modes (see
-.Sx Terminal management )
+.Sx Terminal management (+) )
 the shell does not allow to change.
 .Fl d ,
 .Fl q ,
@@ -6482,7 +6676,7 @@ tells
 .Ic setty
 to act
 on the
-.Ql edit ,
+.Sq edit ,
 .Sq quote ,
 or
 .Sq execute
@@ -6518,7 +6712,7 @@ or removes control from
 .Ar mode
 in the chosen set.
 For example,
-.Ql setty +echok echoe
+.Dl setty +echok echoe
 fixes
 .Ql echok
 mode on and allows commands
@@ -6544,7 +6738,8 @@ to the left.
 It is an error for
 .Ic argv
 not to be set or to have
-less than one word as value.
+fewer than one word as value.
+.Pp
 With
 .Ar variable ,
 performs the
@@ -6568,11 +6763,12 @@ An error in a
 at any level terminates all nested
 .Ic source
 commands.
+.Pp
 With
 .Fl h ,
 commands are placed on the history list instead of being
 executed, much like
-.Ql history \-L .
+.Dl history \-L
 .
 .It Ic stop % Ns Ar job Ns | Ns Ar pid No \&...
 Stops the specified jobs or processes which are executing in the background.
@@ -6585,31 +6781,32 @@ or
 .Ql \-
 as described under
 .Sx Jobs .
+.Pp
 There is no default
 .Ar job ;
 entering just
-.Ql stop
+.Dl stop
 does not stop
 the current job.
 .
 .It Ic suspend
 Causes the shell to stop in its tracks, much as if it had
 been sent a stop signal with
-.Sq ^Z .
+.Ic ^Z .
 This is most often used to
 stop shells started by
 .Xr su 1 .
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
+.Bl -tag -width 6n -compact
 .
 .It Ic switch Cm \&( Ns Ar string Ns Cm \&)
-.It Ic case Ar str1 Ns :
+.It Ic case Ar str1 Ns \&:
 .It Ic \ \ \ \ \&...
 .It Ic \ \ \ \ breaksw
 .It Ic \&...
-.It Ic default:
+.It Ic default\&:
 .It Ic \ \ \ \ \&...
 .It Ic \ \ \ \ breaksw
 .It Ic endsw
@@ -6648,7 +6845,7 @@ there is no default, execution continues after the
 .Ic endsw .
 .
 .El
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic telltc No (+)
 Lists the values of all terminal capabilities (see
@@ -6665,7 +6862,8 @@ is given) has an entry in the hosts
 .Xr termcap 5
 or
 .Xr terminfo 5
-database. Prints the terminal type to stdout and returns 0
+database.
+Prints the terminal type to stdout and returns 0
 if an entry is present otherwise returns 1.
 .
 .It Ic time Op Ar command
@@ -6678,11 +6876,12 @@ and prints a time summary as described under the
 variable.
 If necessary, an extra shell is created to print the time statistic when
 the command completes.
+.Pp
 Without
 .Ar command ,
 prints a time summary for the current shell and its
 children.
-..
+.
 .It Ic umask Op Ar value
 Sets the file creation mask to
 .Ar value ,
@@ -6690,6 +6889,7 @@ which is given in octal.
 Common values for the mask are
 002, giving all access to the group and read and execute access to others, and
 022, giving read and execute access to the group and others.
+.Pp
 Without
 .Ar value ,
 prints the current file creation mask.
@@ -6697,8 +6897,9 @@ prints the current file creation mask.
 .It Ic unalias Ar pattern
 Removes all aliases whose names match
 .Ar pattern .
-.Ql unalias *
-thus removes all aliases.
+Thus
+.Dl unalias *
+removes all aliases.
 It is not an error for nothing to be
 .Ic unalias Ns
 ed.
@@ -6706,8 +6907,9 @@ ed.
 .It Ic uncomplete Ar pattern No (+)
 Removes all completions whose names match
 .Ar pattern .
-.Ql uncomplete *
-thus removes all completions.
+Thus
+.Dl uncomplete *
+removes all completions.
 It is not an error for nothing to be
 .Ic uncomplete Ns
 d.
@@ -6730,16 +6932,19 @@ is
 specified, all
 .Ar resource
 limitations.
+.Pp
 With
 .Fl h ,
 the corresponding hard limits are removed.
 Only the super-user may do this.
+.Pp
 Note that
 .Ic unlimit
 may not exit successful, since most systems
 do not allow
 .Ic descriptors
 to be unlimited.
+.Pp
 With
 .Fl f
 errors are ignored.
@@ -6748,31 +6953,37 @@ errors are ignored.
 Removes all variables whose names match
 .Ar pattern ,
 unless they are read-only.
-.Ql unset *
-thus removes all variables unless they are read-only;
+Thus
+.Dl unset *
+removes all variables unless they are read-only;
 this is a bad idea.
+.Pp
 It is not an error for nothing to be
 .Ic unset .
 .
 .It Ic unsetenv Ar pattern
 Removes all environment variables whose names match
 .Ar pattern .
-.Ql unsetenv *
-thus removes all environment variables;
+Thus
+.Dl unsetenv *
+removes all environment variables;
 this is a bad idea.
+.Pp
 It is not an error for nothing to be
-.Ar unsetenv Ns
+.Ic unsetenv Ns
 ed.
 .
 .It Ic ver Oo Ar systype Oo Ar command Oc Oc No (+)
 Without arguments, prints
 .Ev SYSTYPE .
+.Pp
 With
 .Ar systype ,
 sets
 .Ev SYSTYPE
 to
 .Ar systype .
+.Pp
 With
 .Ar systype
 and
@@ -6786,6 +6997,7 @@ may be
 .Ql bsd4.3
 or
 .Ql sys5.3 .
+.Pp
 (Domain/OS only)
 .
 .It Ic wait
@@ -6802,7 +7014,7 @@ Sets the universe to
 .It Ic watchlog No (+)
 An alternate name for the
 .Ic log
-builtin command (q.v.).
+builtin command.
 Available only if the shell was so compiled;
 see the
 .Ic version
@@ -6830,8 +7042,7 @@ editor command.
 .
 .El
 .Pp
-.Bl -tag -width 8n -compact
-.Pp
+.Bl -tag -width 6n -compact
 .
 .It Ic while Cm \&( Ns Ar expr Ns Cm \&)
 .It Ic \&...
@@ -6859,13 +7070,13 @@ through the loop as with
 .Ic foreach .
 .El
 .
-.Ss "Special aliases (+)"
+.Ss Special aliases (+)
 If set, each of these aliases executes automatically at the indicated time.
 They are all initially undefined.
 .Pp
 Supported special aliases are:
-.Pp
-.Bl -tag -width 8n
+.
+.Bl -tag -width 6n
 .
 .It Ic beepcmd
 Runs when the shell wants to ring the terminal bell.
@@ -6885,7 +7096,9 @@ and does
 .Pp
 then the shell will change the title of the running
 .Xr xterm 1
-to be the name of the host, a colon, and the full current working directory.
+to be the name of the host, a
+.Ql \&: ,
+and the full current working directory.
 A fancier way to do that is
 .Bd -literal -offset indent
 > alias cwdcmd 'echo \-n "^[]2;${HOST}:$cwd^G^[]1;${HOST}^G"'
@@ -6915,7 +7128,7 @@ but it does not print builtins.
 .Ed
 .Pp
 then executing
-.Ql vi foo.c
+.Dl vi foo.c
 will put the command string in the xterm title bar.
 .
 .It Ic helpcommand
@@ -6931,6 +7144,7 @@ For example, if one does
 .Pp
 then the help display of the command itself will be invoked, using the GNU
 help calling convention.
+.Pp
 Currently there is no easy way to account for various calling conventions (e.g.,
 the customary Unix
 .Ql -h ) ,
@@ -6952,6 +7166,7 @@ if one does
 then the
 .Xr checknews 1
 program runs every 30 minutes.
+.Pp
 If
 .Ic periodic
 is set but
@@ -6971,6 +7186,7 @@ For example, if one does
 then
 .Xr date 1
 runs just before the shell prompts for each command.
+.Pp
 There are no limits on what
 .Ic precmd
 can be set to do, but discretion
@@ -6983,7 +7199,7 @@ Runs before each command gets executed.
 .Ed
 .Pp
 then executing
-.Ql vi foo.c
+.Dl vi foo.c
 will put the command string in the xterm title bar.
 .
 .It Ic shell
@@ -6997,7 +7213,7 @@ or
 .
 .El
 .
-.Ss "Special shell variables"
+.Ss Special shell variables
 The variables described in this section have special meaning to the shell.
 .Pp
 The shell sets
@@ -7065,7 +7281,7 @@ and
 .Pp
 Supported special shell variables are:
 .
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ic addsuffix No (+)
 If set, filename completion adds
@@ -7086,7 +7302,8 @@ If set, all times are shown in 12-hour AM/PM format.
 .It Ic anyerror No (+)
 This variable selects what is propagated to the value of the
 .Ic status
-variable. For more information see the description of the
+variable.
+For more information see the description of the
 .Ic status
 variable below.
 .
@@ -7110,14 +7327,16 @@ each completion attempt.
 .It Ic autoexpand No (+)
 If set, the
 .Ic expand-history
-editor command is invoked automatically
-before each completion attempt. If this is set to
+editor command is invoked automatically before each completion attempt.
+.Pp
+If this is set to
 .Ql onlyhistory ,
 then
 only history will be expanded and a second completion will expand filenames.
 .
 .It Ic autolist No (+)
 If set, possibilities are listed after an ambiguous completion.
+.Pp
 If set to
 .Ql ambiguous ,
 possibilities are listed only when no new
@@ -7129,7 +7348,7 @@ logout.
 The optional second word is the number of minutes of inactivity
 before automatic locking.
 When the shell automatically logs out, it prints
-.Sq auto-logout ,
+.Dl auto-logout
 sets the
 variable
 .Ic logout
@@ -7139,6 +7358,7 @@ and exits.
 When the shell automatically locks, the user is required to enter their password
 to continue working.
 Five incorrect attempts result in automatic logout.
+.Pp
 Set to
 .Ql 60
 (automatic logout after 60 minutes, and no locking) by default
@@ -7149,6 +7369,7 @@ environment variable is set),
 the tty is a pseudo-tty (pty) or the shell was not so compiled (see the
 .Ic version
 shell variable).
+.Pp
 Unset
 .Ic autologout
 or set it to
@@ -7176,7 +7397,6 @@ this will be done for both
 cases.
 .
 .It Ic backslash_quote No (+)
-.\" TODO
 If set, backslashes (`\e') always quote
 .Ql \e ,
 .Ql \&' ,
@@ -7192,10 +7412,10 @@ The file name of the message catalog.
 If set,
 .Nm
 uses
-.Sq tcsh.${catalog}
+.Pa tcsh.${catalog}
 as a message catalog instead of
 default
-.Sq tcsh .
+.Pa tcsh .
 .
 .It Ic cdpath
 A list of directories in which
@@ -7219,24 +7439,32 @@ If set, it enables color display for the builtin
 and it passes
 .Fl \-color=auto
 to
-.Xr ls 1 .
+.Xr ls 1
+(or
+.Fl \-color=always
+if
+.Ev CLICOLOR_FORCE
+is set).
 Alternatively, it can be set to only
-.Ic ls\-F
+.Ql ls\-F
 or only
-.Ic ls
-to enable color to only one command.
+.Ql ls
+to enable color for a specific command.
 Setting
 it to nothing is equivalent to setting it to
 .Ql (ls\-F ls) .
+Color is disabled if the output is not directed to a terminal, unless
+.Ev CLICOLOR_FORCE
+is set.
 .
 .It Ic colorcat
-If set, it enables color escape sequence for NLS message files.
-And display colorful NLS messages.
+If set, it enables color escape sequence for NLS message files,
+and display colorful NLS messages.
 .
 .It Ic command No (+)
 If set, the command which was passed to the shell with the
 .Fl c
-flag (q.v.).
+flag.
 .
 .It Ic compat_expr No (+)
 If set, the shell will evaluate expressions right to left, like the original
@@ -7246,6 +7474,7 @@ If set, the shell will evaluate expressions right to left, like the original
 If set to
 .Ql igncase ,
 the completion becomes case insensitive.
+.Pp
 If set to
 .Ql enhance ,
 completion ignores case and considers
@@ -7259,6 +7488,7 @@ and
 .Pc
 as word
 separators.
+.Pp
 If set to
 .Ql Enhance ,
 completion matches uppercase and underscore
@@ -7280,9 +7510,11 @@ echo \`pwd\` $argv > ~/.<cmd>_pause; %<cmd>
 If set to
 .Ql cmd ,
 commands are automatically spelling-corrected.
+.Pp
 If set to
 .Ql complete ,
 commands are automatically completed.
+.Pp
 If set to
 .Ql all ,
 the entire command line is corrected.
@@ -7302,7 +7534,7 @@ shell variables.
 .
 .It Ic dextract No (+)
 If set,
-.Ql pushd + Ns Ar n
+.Dl pushd + Ns Ar n
 extracts the
 .Ar n Ns
 th directory from the directory
@@ -7310,9 +7542,9 @@ stack rather than rotating it to the top.
 .
 .It Ic dirsfile No (+)
 The default location in which
-.Ql dirs \-S
+.Dl dirs \-S
 and
-.Ql dirs \-L
+.Dl dirs \-L
 look for
 a history file.
 If unset,
@@ -7355,35 +7587,42 @@ Has an effect only if
 is listed as part of the
 .Ic version
 shell variable.
+.Pp
 If set to
 .Ql euc ,
 it enables display and editing EUC-kanji(Japanese) code.
+.Pp
 If set to
 .Ql sjis ,
 it enables display and editing Shift-JIS(Japanese) code.
+.Pp
 If set to
 .Ql big5 ,
 it enables display and editing Big5(Chinese) code.
+.Pp
 If set to
 .Ql utf8 ,
 it enables display and editing Utf8(Unicode) code.
-If set to the following format, it enables display and editing of original
-multi-byte code format:
-.Bd -literal -offset indent
-> set dspmbyte = 0000....(256 bytes)....0000
-.Ed
 .Pp
-The table requires
-.Em just
-256 bytes.
-Each character of 256 characters
-corresponds (from left to right) to the ASCII codes 0x00, 0x01, ... 0xff.
-Each
-character
-.\" (position in this table?)
-is set to number 0,1,2 and 3.
-Each number has the following meaning:
-.Bl -tag -width 3n -offset indent -compact
+If set to
+.Em exactly
+256 characters in the following format,
+it enables display and editing of original multi-byte code format:
+.Pp
+.Dl > set dspmbyte = Ar NNN Ns No \&... Ns Em \&[250 characters\&] Ns No \&... Ns Ar NNN
+.Pp
+Each character
+.Ar N
+in the 256 character value
+corresponds (from left to right) to the ASCII codes
+0x00, 0x01, 0x02, ..., 0xfd, 0xfe, 0xff
+at the same index.
+Each character is set to number 0, 1, 2 or 3, with the meaning:
+.Pp
+.Bl -tag -width ".Sy Number" -offset indent -compact
+.It Sy Number
+.Sy Multi-byte purpose
+.Pp
 .It Li 0
 Not used for multi-byte characters.
 .It Li 1
@@ -7393,38 +7632,25 @@ Used for the second byte of a multi-byte character.
 .It Li 3
 Used for both the first byte and second byte of a multi-byte character.
 .El
-.\" SHK: I tried my best to get the following to be grammatically correct.
-.\" However, I still don't understand what's going on here.  In the
-.\" following example, there are three bytes, but the text seems to refer to
-.\" each nybble as a character.  What's going on here?  It this 3-byte code
-.\" in the table?  The text above seems to imply that there are 256
-.\" characters/bytes in the table.  If I get some more info on this (perhaps
-.\" a complete example), I could fix the text to be grammatically correct.
-.\" (steve.kelem@xilinx.com 1999/09/13)
 .Pp
-Example:
-.Pp
-If set to
+For example, if set to 256 characters starting with
 .Ql 001322 ,
-the first character (means 0x00 of the ASCII code) and
-second character (means 0x01 of ASCII code) are set to
-.Ql 0 .
-Then, it is not
-used for multi-byte characters.
-The 3rd character (0x02) is set to
-.Ql 1 ,
-indicating that it is used for the first byte of a multi-byte character.
-The 4th character (0x03) is set
-.Ql 3 .
-It is used for both the first byte and
-the second byte of a multi-byte character.
-The 5th and 6th characters
-(0x04,0x05) are set to
-.Ql 2 ,
-indicating that they are used for the second
-byte of a multi-byte character.
+the value is interpreted as:
+.
+.Bl -column -offset indent ".Sy Character" ".Sy ASCII" ""
+.It Sy Character Ta Sy ASCII Ta Sy Multi-byte character use
 .Pp
-The GNU fileutils version of ls cannot display multi-byte
+.It Li 0 Ta 0x00 Ta Not used.
+.It Li 0 Ta 0x01 Ta Not used.
+.It Li 1 Ta 0x02 Ta First byte.
+.It Li 3 Ta 0x03 Ta First byte and second byte.
+.It Li 2 Ta 0x04 Ta Second byte.
+.It Li 2 Ta 0x05 Ta Second byte.
+.El
+.Pp
+The GNU coreutils version of
+.Xr ls 1
+cannot display multi-byte
 filenames without the
 .Fl N
 .Pq Fl -literal
@@ -7434,12 +7660,11 @@ this version, set the second word of dspmbyte to
 .Ql ls .
 If not, for
 example,
-.Ql ls-F -l
+.Dl ls\-F -l
 cannot display multi-byte filenames.
 .Pp
-Note:
-.Pp
-This variable can only be used if KANJI and DSPMBYTE has been defined at
+Note that
+this variable can only be used if KANJI and DSPMBYTE has been defined at
 compile time.
 .
 .It Ic dunique No (+)
@@ -7465,8 +7690,11 @@ The style of the
 .Ic echo
 builtin.
 May be set to:
-.Pp
-.Bl -tag -width 4n -offset indent -compact
+.
+.Bl -tag -width ".Sy Value" -offset indent
+.It Sy Value
+.Ic echo
+.Sy style
 .It Li bsd
 Don't echo a newline if the first argument is
 .Fl n ;
@@ -7537,12 +7765,14 @@ Lists file name suffixes to be ignored by completion.
 .It Ic filec
 In
 .Nm ,
-completion is always used and this variable is ignored
-by default. If
+completion is always used and this variable is ignored by default.
+.Pp
+If
 .Ic edit
 is unset, then the traditional
 .Xr csh 1
 completion is used.
+.Pp
 If set in
 .Xr csh 1 ,
 filename completion is used.
@@ -7568,22 +7798,24 @@ file glob patterns will match any string of
 characters including
 .Ql /
 traversing any existing sub-directories.
-(e.g.
-.Ql ls **.c
-will list all the .c files in the current directory tree).
-If used by itself, it will match zero or more sub-directories
-(e.g.
-.Ql ls /usr/include/**/time.h
+For example,
+.Dl ls **.c
+will list all the .c files in the current directory tree.
+.Pp
+If used by itself, it will match zero or more sub-directories.
+For example,
+.Dl ls /usr/include/**/time.h
 will list any file named
 .Ql time.h
 in the
 .Pa /usr/include
 directory tree; whereas
-.Ql ls /usr/include/**time.h
+.Dl ls /usr/include/**time.h
 will match any file in the
 .Pa /usr/include
 directory tree ending in
-.Ql time.h ) .
+.Ql time.h .
+.Pp
 To prevent problems with recursion, the
 .Ql **
 glob-pattern will not
@@ -7604,16 +7836,17 @@ and the region between the mark and the cursor are
 highlighted in reverse video.
 .Pp
 Highlighting requires more frequent terminal writes, which introduces extra
-overhead. If you care about terminal performance, you may want to leave this
-unset.
+overhead.
+If you care about terminal performance, you may want to leave this unset.
 .
 .It Ic histchars
 A string value determining the characters used in
-.Sx History substitution
-(q.v.).
+.Sx History substitution .
+.Pp
 The first character of its value is used as
 the history substitution character, replacing the default character
 .Ql \&! .
+.Pp
 The second character of its value replaces the character
 .Ql ^
 in
@@ -7621,19 +7854,23 @@ quick substitutions.
 .
 .It Ic histdup No (+)
 Controls handling of duplicate entries in the history list.
+.Pp
 If set to
 .Ql all
 only unique history events are entered in the history list.
+.Pp
 If
 set to
 .Ql prev
 and the last history event is the same as the current
 command, then the current command is not entered in the history.
+.Pp
 If
 set to
 .Ql erase
 and the same event is found in the history list, that
 old event gets erased and the current one gets inserted.
+.Pp
 Note that the
 .Ql prev
 and
@@ -7642,14 +7879,16 @@ options renumber history events so there are no gaps.
 .
 .It Ic histfile No (+)
 The default location in which
-.Ql history \-S
+.Dl history \-S
 and
-.Ql history \-L
+.Dl history \-L
 look for
 a history file.
+.Pp
 If unset,
 .Pa ~/.history
 is used.
+.Pp
 .Ic histfile
 is
 useful when sharing the same home directory between different machines,
@@ -7676,8 +7915,8 @@ editor command.
 .
 .It Ic history
 The first word indicates the number of history events to save.
-The
-optional second word (+) indicates the format in which history is
+.Pp
+The optional second word (+) indicates the format in which history is
 printed; if not given,
 .Ql %h\et%T\et%R\en
 is used.
@@ -7686,6 +7925,7 @@ are described below under
 .Ic prompt ;
 note the variable meaning of
 .Ql \&%R .
+.Pp
 Set to
 .Ql 100
 by default.
@@ -7704,14 +7944,15 @@ and the input device is a terminal,
 the
 .Ic end-of-file
 command (usually generated by the user by typing
-.Sq ^D
+.Ic ^D
 on an empty line) causes the shell to print
-.Ql Use \&"exit\&" to leave tcsh.
+.Dl Use \&"exit\&" to leave tcsh\&.
 instead of exiting.
 This prevents the shell from accidentally
 being killed.
 Historically this setting exited after 26 successive
 EOF's to avoid infinite loops.
+.Pp
 If set to a number
 .Sq Em n ,
 the shell
@@ -7722,19 +7963,22 @@ consecutive
 .Ic end-of-file Ns
 s and exits on the
 .Em n Ns
-th.
-(+) If unset,
+th (+).
+.Pp
+If unset,
 .Ql 1
 is used, i.e., the shell exits on a
 single
-.Sq ^D .
+.Ic ^D .
 .
 .It Ic implicitcd No (+)
 If set, the shell treats a directory name typed as a command as though
 it were a request to change to that directory.
+.Pp
 If set to
 .Ic verbose ,
 the change of directory is echoed to the standard output.
+.Pp
 This behavior
 is inhibited in non-interactive shell scripts, or for command strings
 with more than one word.
@@ -7753,13 +7997,16 @@ at the beginning of each line.
 .
 .It Ic killdup No (+)
 Controls handling of duplicate entries in the kill ring.
+.Pp
 If set to
 .Ql all
 only unique strings are entered in the kill ring.
+.Pp
 If set to
 .Ql prev
 and the last killed string is the same as the current killed
 string, then the current string is not entered in the ring.
+.Pp
 If set
 to
 .Ql erase
@@ -7768,13 +8015,16 @@ string is erased and the current one is inserted.
 .
 .It Ic killring No (+)
 Indicates the number of killed strings to keep in memory.
+.Pp
 Set to
 .Ql 30
 by default.
+.Pp
 If unset or set to less than
 .Ql 2 ,
 the shell will only
 keep the most recently killed string.
+.Pp
 Strings are put in the killring by the editor commands that delete
 (kill) strings of text, e.g.
 .Ic backward-delete-word ,
@@ -7788,7 +8038,7 @@ editor command will yank the most recently killed string
 into the command-line, while
 .Ic yank-pop
 (see
-.Sx Editor commands )
+.Sx Editor commands (+) )
 can be used to yank earlier killed strings.
 .
 .It Ic listflags No (+)
@@ -7802,23 +8052,32 @@ or any combination thereof (e.g.,
 they are used as flags to
 .Ic ls\-F ,
 making it act like
-.Ql ls \-xF ,
-.Ql ls \-Fa ,
-.Ql ls \-FA ,
-or a combination (e.g.,
-.Ql ls \-FxA ) :
-.Ql a
+.Bd -literal -offset indent -compact
+ls \-xF
+ls \-Fa
+ls \-FA
+.Ed
+.Pp
+or a combination, for example
+.Dl ls \-FxA
+.Pp
+If the first word contains
+.Ql a ,
 shows all
 files (even if they start with a
-.Ql \&. ) ,
-.Ql A
+.Ql \&. ) .
+.Pp
+If the first word contains
+.Ql A ,
 shows all files but
 .Ql \&.
 and
-.Ql \&.. ,
-and
-.Ql x
+.Ql \&.. .
+.Pp
+If the first word contains
+.Ql x ,
 sorts across instead of down.
+.Pp
 If the second word of
 .Ic listflags
 is set, it is used as the path to
@@ -7826,6 +8085,7 @@ is set, it is used as the path to
 .
 .It Ic listjobs No (+)
 If set, all jobs are listed when a job is suspended.
+.Pp
 If set to
 .Ql long ,
 the listing is in long format.
@@ -7875,11 +8135,11 @@ A list of files and directories to check for incoming mail, optionally
 preceded by a numeric word.
 Before each prompt, if 10 minutes have
 passed since the last check, the shell checks each file and displays
-.Sq You have new mail.
+.Dl You have new mail\&.
 (or, if
 .Ic mail
 contains multiple files,
-.Sq You have new mail in Ar name Ns \&. )
+.Dl You have new mail in Ar name Ns \&. )
 if the filesize is greater than zero in size
 and has a modification time greater than its access time.
 .Pp
@@ -7893,9 +8153,9 @@ If a file specified in
 .Ic mail
 is a directory, the shell will count each
 file within that directory as a separate message, and will report
-.Sq You have Ar n No mails.
+.Dl You have Ar n No mails\&.
 or
-.Sq You have Ar n No mails in Ar name Ns No \&.
+.Dl You have Ar n No mails in Ar name Ns No \&.
 as appropriate.
 This functionality is provided primarily for those systems which store mail
 in this manner, such as the Andrew Mail System.
@@ -7906,24 +8166,27 @@ is numeric it is taken as a different mail
 checking interval, in seconds.
 .Pp
 Under very rare circumstances, the shell may report
-.Sq You have mail.
-instead
-of
-.Sq You have new mail.
+.Dl You have mail\&.
+instead of
+.Dl You have new mail\&.
 .
 .It Ic matchbeep No (+)
 If set to
 .Ql never ,
 completion never beeps.
+.Pp
 If set to
 .Ql nomatch ,
 it beeps only when there is no match.
+.Pp
 If set to
 .Ql ambiguous ,
 it beeps when there are multiple matches.
+.Pp
 If set to
 .Ql notunique ,
 it beeps when there is one exact and other longer matches.
+.Pp
 If unset,
 .Ql ambiguous
 is used.
@@ -7941,10 +8204,12 @@ redirections refer to existing
 files, as described in the
 .Sx Input/output
 section.
+.Pp
 If contains
 .Ql ask ,
 an interacive confirmation is presented, rather than an
 error.
+.Pp
 If contains
 .Ql notempty ,
 .Ql >
@@ -7952,18 +8217,17 @@ is allowed on empty files.
 .
 .It Ic noding
 If set, disable the printing of
-.Ql DING!
+.Dl DING\&!
 in the
 .Ic prompt
-time
-specifiers at the change of hour.
+time specifiers at the change of hour.
 .
 .It Ic noglob
 If set,
 .Sx Filename substitution
 and
-.Sx Directory stack substitution
-(q.v.) are inhibited.
+.Sx Directory stack substitution (+)
+are inhibited.
 This is most useful in shell scripts which do not deal
 with filenames, or after a list of filenames has been obtained and further
 expansions are not desirable.
@@ -7978,12 +8242,13 @@ it is disabled so that the meta key can be used.
 If set, a
 .Sx Filename substitution
 or
-.Sx Directory stack substitution
-(q.v.) which does not match any
+.Sx Directory stack substitution (+)
+which does not match any
 existing files is left untouched rather than causing an error.
 It is still an error for the substitution to be
-malformed, e.g.,
-.Ql echo [
+malformed.
+For example,
+.Dl echo \&[
 still gives an error.
 .
 .It Ic nostat No (+)
@@ -8030,24 +8295,29 @@ versus
 .
 .It Ic parseoctal
 To retain compatibily with older versions numeric variables starting with
-0 are not interpreted as octal. Setting this variable enables proper octal
+0 are not interpreted as octal.
+Setting this variable enables proper octal
 parsing.
 .
 .It Ic path
 A list of directories in which to look for executable commands.
+.Pp
 A null word specifies the current directory.
+.Pp
 If there is no
 .Ic path
 variable then only full path names will execute.
+.Pp
 .Ic path
 is set by the shell at startup from the
 .Ev PATH
 environment
 variable or, if
 .Ev PATH
-does not exist, to a system-dependent default
-something like
-.Ql (/usr/local/bin /usr/bsd /bin /usr/bin .) .
+does not exist, to a system-dependent default,
+such as
+.Dl (/usr/local/bin /usr/bsd /bin /usr/bin .)
+.Pp
 The shell may put
 .Ql \&.
 first or last in
@@ -8056,6 +8326,7 @@ or omit it entirely
 depending on how it was compiled; see the
 .Ic version
 shell variable.
+.Pp
 A shell which is given neither the
 .Fl c
 nor the
@@ -8069,6 +8340,7 @@ reading
 and each time
 .Ic path
 is reset.
+.Pp
 If one adds a new command to a directory in
 .Ic path
 while the shell
@@ -8079,7 +8351,7 @@ for the shell to find it.
 .It Ic printexitvalue No (+)
 If set and an interactive program exits with a non-zero status, the shell
 prints
-.Sq Exit Ar status .
+.Dl Exit Ar status
 .
 .It Ic prompt
 The string which is printed before reading each command from the terminal.
@@ -8087,8 +8359,10 @@ The string which is printed before reading each command from the terminal.
 .Ic prompt
 may include any of the following formatting sequences (+), which
 are replaced by the given information:
-.Pp
-.Bl -tag -width 4n -offset indent -compact
+.
+.Bl -tag -width ".Sy Format" -offset indent
+.It Sy Format
+.Sy Prompt information
 .
 .It Li %/
 The current working directory.
@@ -8109,8 +8383,8 @@ in a pathname
 in the current session.
 .
 .It Xo
-.Li %c[[0] Ns Ar n Ns Li ] ,
-.Li %.[[0] Ns Ar n Ns Li ]
+.Li %c[[0] Ns Ar n Ns Li \&] ,
+.Li %.[[0] Ns Ar n Ns Li \&]
 .Xc
 The trailing component of the current working directory, or
 .Ar n
@@ -8301,7 +8575,7 @@ superuser shell.
 For example,
 .Pp
 .\" Using Bl not Bd to allow bold formatting in the second line
-.Bl -tag -offset indent -compact
+.Bl -tag -width 20n -offset indent -compact
 .It Li > set prompt = \&"%m [%h] \&%B[%@]%b [%/] you rang? \&"
 .It Li tut [37] Cm [2:54pm] Li [/usr/accts/sys] you rang? _
 .El
@@ -8317,14 +8591,14 @@ is used, and
 .Ic noding
 is not set,
 then print
-.Sq DING!
+.Dl DING\&!
 on the change of hour (i.e,
 .Sq \&:00
 minutes) instead of
 the actual time.
 .Pp
 Set by default to
-.Ql %#\ \&
+.Sq Li %#\ \&
 in interactive shells.
 .
 .It Ic prompt2 No (+)
@@ -8336,23 +8610,23 @@ loops and
 after lines ending in
 .Ql \e .
 The same format sequences may be used as in
-.Ic prompt
-(q.v.);
+.Ic prompt ;
 note the variable meaning of
 .Ql \&%R .
+.Pp
 Set by default to
-.Ql \&%R?\ \&
+.Sq Li \&%R?\ \&
 in interactive shells.
 .
 .It Ic prompt3 No (+)
 The string with which to prompt when confirming automatic spelling correction.
 The same format sequences may be used as in
-.Ic prompt
-(q.v.);
+.Ic prompt ;
 note the variable meaning of
 .Ql \&%R .
+.Pp
 Set by default to
-.Ql CORRECT>%R (y|n|e|a)?\ \&
+.Sq Li CORRECT>%R (y|n|e|a)?\ \&
 in interactive shells.
 .
 .It Ic promptchars No (+)
@@ -8367,7 +8641,7 @@ normal users and the second character for the superuser.
 If set,
 .Ic pushd
 without arguments does
-.Ql pushd ~ ,
+.Dl pushd ~
 like
 .Ic cd .
 .
@@ -8389,7 +8663,7 @@ Slow.
 .
 .It Ic rmstar No (+)
 If set, the user is prompted before
-.Ql rm *
+.Dl rm *
 is executed.
 .
 .It Ic rprompt No (+)
@@ -8400,6 +8674,7 @@ It recognizes the same formatting characters as
 It will automatically disappear and reappear as necessary, to ensure that
 command input isn't obscured, and will appear only if the prompt,
 command input, and itself will fit together on the first line.
+.Pp
 If
 .Ic edit
 isn't set, then
@@ -8409,15 +8684,17 @@ the prompt and before the command input.
 .
 .It Ic savedirs No (+)
 If set, the shell does
-.Ql dirs \-S
+.Dl dirs \-S
 before exiting.
+.Pp
 If the first word is set to a number, at most that many directory stack
 entries are saved.
 .
 .It Ic savehist
 If set, the shell does
-.Ql history \-S
+.Dl history \-S
 before exiting.
+.Pp
 If the first word is set to a number, at most that many lines are saved.
 (The number should be less than or equal to the number
 .Ic history
@@ -8427,14 +8704,14 @@ if it is set to greater than the number of
 settings, only
 .Ic history
 entries will be saved.)
+.Pp
 If the second word is set to
 .Ql merge ,
 the history list is merged with
 the existing history file instead of replacing it (if there is one) and
 sorted by time stamp and the most recent events are retained.
-If the second word of
-.Ic savehist
-is
+.Pp
+If the second word is set to
 .Ql merge
 and the third word is set to
 .Ql lock ,
@@ -8446,7 +8723,7 @@ The format in which the
 .Ic sched
 builtin command prints scheduled events;
 if not given,
-.Ql %h\et%T\et%R\en
+.Sq Li %h\et%T\et%R\en
 is used.
 The format sequences are described above under
 .Ic prompt ;
@@ -8460,7 +8737,7 @@ shells to interpret files which have execute bits set, but
 which are not executable by the system.
 (See the description
 of
-.Sx "Builtin and non-builtin command execution" . )
+.Sx Builtin and non-builtin command execution . )
 Initialized to the
 (system-dependent) home of the shell.
 .
@@ -8517,10 +8794,9 @@ If set to
 the shell tries to construct a current directory
 relative to the current directory before the link was crossed.
 This means that
-.Ic cd Ns
-ing through a symbolic link and then
-.Ql cd \&.. Ns
-ing
+.Dl cd
+through a symbolic link and then
+.Dl cd \&..
 returns one to the original directory.
 This affects only builtin commands
 and filename completion.
@@ -8544,7 +8820,7 @@ and use the
 editor command
 .Ic normalize-path
 (bound by default to
-.Sq ^X-n )
+.Ic ^X-n )
 when necessary.
 .Pp
 Some examples are in order.
@@ -8565,7 +8841,7 @@ unset,
 /tmp/from
 .Ed
 .Pp
-here's the behavior with
+Here's the behavior with
 .Ic symlinks
 set to
 .Ql chase ,
@@ -8576,7 +8852,7 @@ set to
 /tmp/from
 .Ed
 .Pp
-here's the behavior with
+Here's the behavior with
 .Ic symlinks
 set to
 .Ql ignore ,
@@ -8587,7 +8863,7 @@ set to
 /tmp/to
 .Ed
 .Pp
-and here's the behavior with
+Here's the behavior with
 .Ic symlinks
 set to
 .Ql expand .
@@ -8608,13 +8884,23 @@ set to
 .Pp
 Note that
 .Ql expand
-expansion 1) works just like
+expansion:
+.Bl -enum -offset indent -compact
+.
+.It
+Works just like
 .Ql ignore
 for builtins
 like
-.Ic cd ,
-2) is prevented by quoting, and 3) happens before
+.Ic cd .
+.
+.It
+Is prevented by quoting.
+.
+.It
+Happens before
 filenames are passed to non-builtin commands.
+.El
 .
 .It Ic tcsh No (+)
 The version number of the shell in the format
@@ -8638,8 +8924,9 @@ as described under
 .It Ic time
 If set to a number, then the
 .Ic time
-builtin (q.v.) executes automatically
+builtin executes automatically
 after each command which takes more than that many CPU seconds.
+.Pp
 If there is a second word, it is used as a format string for the output
 of the
 .Ic time
@@ -8648,8 +8935,10 @@ builtin.
 (u) The following sequences may be used in the
 .Ic time
 format string:
-.Pp
-.Bl -tag -width 4n -offset indent -compact
+.
+.Bl -tag -width ".Sy Format" -offset indent
+.It Sy Format
+.Sy Time information
 .
 .It Li \&%U
 The time the process spent in user mode in cpu seconds.
@@ -8710,10 +8999,10 @@ The number of involuntary context switches.
 Only the first four sequences are supported on systems without BSD resource
 limit functions.
 The default time format is
-.Ql \&%Uu \&%Ss \&%E \&%P \&%X+%Dk \&%I+%Oio \&%Fpf+%Ww
+.Sq Li \&%Uu \&%Ss \&%E \&%P \&%X+%Dk \&%I+%Oio \&%Fpf+%Ww
 for
 systems that support resource usage reporting and
-.Ql \&%Uu \&%Ss \&%E \&%P
+.Sq Li \&%Uu \&%Ss \&%E \&%P
 for
 systems that do not.
 .Pp
@@ -8726,8 +9015,11 @@ and
 .Ql %s
 are not
 available, but the following additional sequences are:
-.Pp
-.Bl -tag -width 4n -offset indent -compact
+.
+.Bl -tag -width ".Sy Format" -offset indent
+.It Sy Format
+.Sy Description
+.Sy Sequent DYNIX/ptx time information
 .
 .It Li \&%Y
 The number of system calls performed.
@@ -8756,7 +9048,8 @@ The number of writes to raw disk devices.
 .El
 .Pp
 and the default time format is
-.Ql \&%Uu \&%Ss \&%E \&%P \&%I+%Oio \&%Fpf+%Ww .
+.Sq Li \&%Uu \&%Ss \&%E \&%P \&%I+%Oio \&%Fpf+%Ww .
+.Pp
 Note that the CPU percentage can be higher than 100% on multi-processors.
 .
 .It Ic  tperiod No (+)
@@ -8796,8 +9089,11 @@ Options which are set by default in the distribution are noted.
 Supported
 .Ic version
 options include:
-.Pp
-.Bl -tag -width 4n -offset indent -compact
+.
+.Bl -tag -width ".Sy Option" -offset indent
+.
+.It Sy Option
+.Sy Description
 .
 .It Li 8b
 The shell is eight bit clean; default.
@@ -8806,7 +9102,7 @@ The shell is eight bit clean; default.
 The shell is not eight bit clean.
 .
 .It Li wide
-The shell is multibyte encoding clean (like UTF-8).
+The shell is multi-byte encoding clean (like UTF-8).
 .
 .It Li nls
 The system's NLS is used; default for systems with NLS.
@@ -8870,7 +9166,7 @@ is used.
 .
 .It Li hb
 The
-.Ql #!<program> <args>
+.Dl #! Ns Ar interpreter arg Li \&...
 convention is emulated when executing shell scripts.
 .
 .It Li ng
@@ -8938,7 +9234,7 @@ and vice versa.
 Setting
 .Ic watch
 to
-.Ql (any any)
+.Dl (any any)
 watches all users and terminals.
 For example,
 .Bd -literal -offset indent
@@ -8986,8 +9282,10 @@ The format string for
 messages.
 The following sequences
 are replaced by the given information:
-.Pp
-.Bl -tag -width 4n -offset indent -compact
+.
+.Bl -tag -width ".Sy Format" -offset indent
+.It Sy Format
+.Sy Who information
 .
 .It Li %n
 The name of the user who logged in/out.
@@ -9020,10 +9318,11 @@ and
 .Ql %m
 are available on only systems that store the remote hostname in
 .Pa /etc/utmp .
+.Pp
 If unset,
-.Ql %n has %a %l from %m.
+.Dl %n has %a %l from %m\&.
 is used, or
-.Ql %n has %a %l.
+.Dl %n has %a %l\&.
 on systems
 which don't store the remote hostname.
 .
@@ -9032,12 +9331,13 @@ A list of non-alphanumeric characters to be considered part of a word by the
 .Ic forward-word ,
 .Ic backward-word ,
 etc., editor commands.
+.Pp
 If unset, the default value is determined based on the state of
 .Ic vimode :
 if
 .Ic vimode
 is unset,
-.Ql *?_\-.[]~=
+.Sq Li *?_\-.[]~=
 is used as the default;
 if
 .Ic vimode
@@ -9048,12 +9348,35 @@ is used as the default.
 .El
 .
 .Sh ENVIRONMENT
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Ev AFSUSER No (+)
 Equivalent to the
 .Ic afsuser
 shell variable.
+.
+.It Ev CLICOLOR_FORCE
+Color sequences for
+.Ic ls\-F
+are normally disabled if the output is not directed to
+a terminal.
+This can be overridden by setting this variable,
+which also changes the
+.Ic ls\-F
+invocation of
+.Xr ls 1
+to use
+.Fl \-color=always
+instead of
+.Fl \-color=auto .
+.Pp
+Note that
+.Ic color
+must be set for this environment variable to be effective;
+by itself
+.Ev CLICOLOR_FORCE
+does not enable color
+.Ic ls\-F .
 .
 .It Ev COMMAND_LINE
 Set by
@@ -9067,19 +9390,18 @@ mode
 See
 .Ic complete
 in
-.Sq Builtin commands .
+.Sx Builtin commands .
 .
 .It Ev COLUMNS
 The number of columns in the terminal.
 See
-.Sx Terminal management .
+.Sx Terminal management (+) .
 .
 .It Ev DISPLAY
 Used by X Window System (see
 .Xr X 1 ) .
 If set, the shell does not set
-.Ic autologout
-(q.v.).
+.Ic autologout .
 .
 .It Ev EDITOR
 The pathname to a default editor.
@@ -9116,7 +9438,9 @@ This variable is obsolete and
 will be removed in a future version.
 .
 .It Ev HPATH No (+)
-A colon-separated list of directories in which the
+A
+.So Li \&: Sc Ns No \-separated
+list of directories in which the
 .Ic run-help
 editor
 command looks for command documentation.
@@ -9124,78 +9448,265 @@ command looks for command documentation.
 .It Ev LANG
 Gives the preferred character environment.
 See
-.Sx Native Language System support .
+.Sx Native Language System support (+) .
 .
 .It Ev LC_CTYPE
 If set, only ctype character handling is changed.
 See
-.Sx Native Language System support .
+.Sx Native Language System support (+) .
 .
 .It Ev LINES
 The number of lines in the terminal.
 See
-.Sx Terminal management .
+.Sx Terminal management (+) .
+.
+.It Ev LSCOLORS
+One of two environment variables that may be used to
+define the per-file colors used by
+.Ic ls\-F
+(along with
+.Ev LS_COLORS ) .
+This variable is used by some BSD versions of
+.Xr ls 1 .
+.Pp
+On
+.Nm
+startup,
+.Ev LS_COLORS
+takes priority over
+.Ev LSCOLORS .
+If both
+.Ev LSCOLORS
+or
+.Ev LS_COLORS
+are
+.Ic setenv ,
+the most recent
+.Ic setenv
+is used.
+If
+.Ev LSCOLORS
+is
+.Ic unsetenv
+while
+.Ev LS_COLORS
+is still
+.Ic setenv ,
+then
+.Ev LS_COLORS
+is parsed again (with any warnings suppressed)
+to reapply its settings.
+.Pp
+This variable is a 22 character string containing
+a concatenation of 11 pairs of the format
+.Ar f Ns Ar b ,
+where
+.Ar f
+is the foreground color and
+.Ar b
+is the background color.
+If fewer than 11 pairs are provided, default colors are used
+for the remaining entries.
+If more than 11 pairs are provided, the extra values are ignored.
+.Pp
+The order of the color attribute pairs to
+the equivalent
+.Ev LS_COLORS
+variable, the file type, and default color, is as follows:
+.Pp
+.Bl -column -offset indent ".Sy Index" ".Sy Var" ""
+.
+.It Sy Index Ta Sy Var Ta Sy File type. [Default color]
+.
+.It 1 Ta Li di Ta Directory. [Bold blue]
+.
+.It 2 Ta Li ln Ta Symbolic link. [Bold cyan]
+.
+.It 3 Ta Li so Ta Socket. [Bold magenta]
+.
+.It 4 Ta Li pi Ta Named pipe (FIFO). [Yellow (or brown)]
+.
+.It 5 Ta Li ex Ta Executable file. [Bold green]
+.
+.It 6 Ta Li bd Ta Block device. [Bold yellow]
+.
+.It 7 Ta Li cd Ta Character device. [Bold yellow]
+.
+.It 8 Ta Li su Ta Setuid file. [White on red]
+.
+.It 9 Ta Li sg Ta Setgid file. [Black on yellow]
+.
+.It 10 Ta Li tw Ta Sticky and other writable directory. [Black on green]
+.
+.It 11 Ta Li ow Ta Other writable but not sticky directory. [Blue on green]
+.El
+.Pp
+The color code designators are as follows:
+.Pp
+.Bl -tag -width "Code" -offset indent -compact
+.It Sy Code
+.Sy Description
+.It Li a
+Black.
+.It Li b
+Red.
+.It Li c
+Green.
+.It Li d
+Yellow (or brown).
+.It Li e
+Blue.
+.It Li f
+Magenta.
+.It Li g
+Cyan.
+.It Li h
+Light grey.
+.It Li A
+Bold black, usually shows up as dark grey.
+.It Li B
+Bold red.
+.It Li C
+Bold green.
+.It Li D
+Bold yellow.
+.It Li E
+Bold blue.
+.It Li F
+Bold magenta.
+.It Li G
+Bold cyan.
+.It Li H
+Bold light grey; looks like bright white.
+.It Li x
+Default foreground or background.
+.El
+.Pp
+Note that the above are standard ANSI colors.
+The actual display may differ
+depending on the color capabilities of the terminal in use.
+.Pp
+The default colors are as per the color variables in
+.Ev LS_COLORS ,
+and are not the same default colors as those used by some BSD versions of
+.Xr ls 1 .
 .
 .It Ev LS_COLORS
+One of two environment variables that may be used to
+define the per-file colors used by
+.Ic ls\-F
+(along with
+.Ev LSCOLORS ) .
+This variable is used by the GNU coreutils version of
+.Xr ls 1
+and may be setup by
+.Xr dircolors 1 .
+.Pp
+On
+.Nm
+startup,
+.Ev LS_COLORS
+takes priority over
+.Ev LSCOLORS .
+If both
+.Ev LSCOLORS
+or
+.Ev LS_COLORS
+are
+.Ic setenv ,
+the most recent
+.Ic setenv
+is used.
+If
+.Ev LS_COLORS
+is
+.Ic unsetenv
+while
+.Ev LSCOLORS
+is still
+.Ic setenv ,
+then
+.Ev LSCOLORS
+is parsed again (with any warnings suppressed)
+to reapply its settings.
+.Pp
 The format of this variable is reminiscent of the
 .Xr termcap 5
-file format; a colon-separated list of expressions of the form
-.Li \&" Ns Ar xx Ns Li = Ns Ar string Ns Li \&" ,
+file format; a
+.So Li \&: Sc Ns No \-separated
+list of expressions of the form
+.Li \&" Ns Ar xx Ns Li = Ns Ar value Ns Li \&"
+or
+.Li \&"* Ns Ar ext Ns Li = Ns Ar value Ns Li \&" .
+.Pp
+The first form
+.Li \&" Ns Ar xx Ns Li = Ns Ar value Ns Li \&" ,
 where
 .Li \&" Ns Ar xx Ns Li \&"
-is a two-character variable name.
-.Pp
-The
-variables with their associated defaults are:
-.Pp
-.Bl -column -offset indent "Li XX" "Li XXXXX" 20n
+is a two-character variable name, supports the
+following variables, their associated default
+ISO 6429 color code or escape sequences, and file type:
+.
+.Bl -column -offset indent ".Sy Var" ".Sy Default" ""
+.
+.It Sy Var Ta Sy Default Ta Sy File type. [Default color]
 .
 .It Li no Ta Li 0 Ta Normal (non-filename) text.
 .
 .It Li fi Ta Li 0 Ta Regular file.
 .
-.It Li di Ta Li 01;34 Ta Directory.
+.It Li di Ta Li 01;34 Ta Directory. [Bold blue]
 .
-.It Li ln Ta Li 01;36 Ta Symbolic link.
+.It Li ln Ta Li 01;36 Ta Symbolic link. [Bold cyan]
 .
-.It Li pi Ta Li 33 Ta Named pipe (FIFO).
+.It Li pi Ta Li 33 Ta Named pipe (FIFO). [Yellow (or brown)]
 .
-.It Li so Ta Li 01;35 Ta Socket.
+.It Li so Ta Li 01;35 Ta Socket. [Bold magenta]
 .
-.It Li do Ta Li 01;35 Ta Door.
+.It Li do Ta Li 01;35 Ta Door. [Bold magenta]
 .
-.It Li bd Ta Li 01;33 Ta Block device.
+.It Li bd Ta Li 01;33 Ta Block device. [Bold yellow]
 .
-.It Li cd Ta Li 01;32 Ta Character device.
+.It Li cd Ta Li 01;33 Ta Character device. [Bold yellow]
 .
-.It Li ex Ta Li 01;32 Ta Executable file.
+.It Li ex Ta Li 01;32 Ta Executable file. [Bold green]
 .
-.It Li mi Ta (none) Ta Missing file (defaults to Li fi Ns ) .
+.It Li mi Ta (none) Ta Missing file (orphaned symbolic link target). Defaults to Li fi .
 .
-.It Li or Ta (none) Ta Orphaned symbolic link (defaults to Li ln Ns ) .
+.It Li or Ta (none) Ta Orphaned (broken) symbolic link. Defaults to Li ln .
 .
 .It Li lc Ta Li ^[[ Ta Left code.
 .
 .It Li rc Ta Li m Ta Right code.
 .
-.It Li ec Ta (none) Ta End code (replaces Li lc Ns + Ns Li no Ns + Ns Li rc Ns ) .
+.It Li ec Ta (none) Ta End code. Replaces Li lc Ns + Ns Li no Ns + Ns Li rc .
+.
+.It Li su Ta Li 37;41 Ta Setuid file. [White on red]
+.
+.It Li sg Ta Li 30;43 Ta Setgid file. [Black on yellow]
+.
+.It Li tw Ta Li 30;42 Ta Sticky and other writable directory. [Black on green]
+.
+.It Li ow Ta Li 34;42 Ta Other writable but not sticky directory. [Blue on green]
+.
+.It Li st Ta Li 37;44 Ta Sticky but not other writable directory. [White on blue]
+.
+.It Li mh Ta (none) Ta File with multiple hard links.
 .
 .El
 .Pp
 You need to include only the variables you want to change from
 the default.
 .Pp
-File names can also be colorized based on filename extension.
-This is specified in the
-.Ev LS_COLORS
-variable using the syntax
-.Li \&"* Ns Ar ext Ns Li = Ns Ar string Ns Li \&" .
+The second form
+.Li \&"* Ns Ar ext Ns Li = Ns Ar value Ns Li \&"
+colorizes file names based on extension.
 For example, using ISO 6429 codes, to color
 all C\-language source files blue you would specify
 .Li \&"*.c=34\&" .
 This would color all files ending in
 .Ql .c
-in blue (34) color.
+in blue foreground (34) color.
 .Pp
 Control characters can be written either in C\-style\-escaped
 notation, or in stty\-like ^\-notation.
@@ -9218,97 +9729,112 @@ can be used to override the default interpretation of
 and
 .Ql = .
 .Pp
-Each file will be written as
-.Ql <lc> <color-code> <rc> <filename> <ec> .
+Each filename will be output to the terminal as
+.Dl lc Ar color-code Li rc Ar filename Li ec
+.Pp
 If the
-.Ql <ec>
+.Ql ec
 code is undefined, the sequence
-.Ql <lc> <no> <rc>
+.Dl lc no rc
 will be used instead.
 This is generally more convenient
 to use, but less general.
-The left, right and end codes are
+.Pp
+The left code
+.Pq Ql lc ,
+right code
+.Pq Ql rc ,
+and end codes
+.Pq Ql ec
+are
 provided so you don't have to type common parts over and over
 again and to support weird terminals; you will generally not
 need to change them at all unless your terminal does not use
-ISO 6429 color sequences but a different system.
+ISO 6429 color codes but a different system.
 .Pp
-If your terminal does use ISO 6429 color codes, you can
+If your terminal uses ISO 6429 color codes, you can
 compose the type codes (i.e., all except the
 .Ql lc ,
 .Ql rc ,
 and
 .Ql ec
-codes) from numerical commands separated by semicolons.
+codes) from numerical ISO 6429 color codes separated by
+.Ql \&; .
+For example,
+.Ql 01;32
+is bright green foreground with default background.
 .Pp
-The
-most common commands are:
+The most common ISO 6429 color codes are:
 .Pp
-.Bl -tag -width 4n -offset indent -compact
+.Bl -tag -width ".Sy Color" -offset indent -compact
+.
+.It Sy Color
+.Sy Description
+.Pp
 .
 .It Li 0
 To restore default color.
 .
 .It Li 1
-For brighter colors.
+Bold / brighter colors.
 .
 .It Li 4
-For underlined text.
+Underlined text.
 .
 .It Li 5
-For flashing text.
+Flashing text.
 .
 .It Li 30
-For black foreground.
+Black foreground.
 .
 .It Li 31
-For red foreground.
+Red foreground.
 .
 .It Li 32
-For green foreground.
+Green foreground.
 .
 .It Li 33
-For yellow (or brown) foreground.
+Yellow (or brown) foreground.
 .
 .It Li 34
-For blue foreground.
+Blue foreground.
 .
 .It Li 35
-For purple foreground.
+Magenta foreground.
 .
 .It Li 36
-For cyan foreground.
+Cyan foreground.
 .
 .It Li 37
-For white (or gray) foreground.
+White (or gray) foreground.
 .
 .It Li 40
-For black background.
+Black background.
 .
 .It Li 41
-For red background.
+Red background.
 .
 .It Li 42
-For green background.
+Green background.
 .
 .It Li 43
-For yellow (or brown) background.
+Yellow (or brown) background.
 .
 .It Li 44
-For blue background.
+Blue background.
 .
 .It Li 45
-For purple background.
+Magenta background.
 .
 .It Li 46
-For cyan background.
+Cyan background.
 .
 .It Li 47
-For white (or gray) background.
+White (or gray) background.
 .
 .El
 .Pp
-Not all commands will work on all systems or display devices.
+Not all ISO 6429 color codes will work on all systems or display devices.
 .Pp
 A few terminal programs do not recognize the default end code
 properly.
@@ -9318,7 +9844,7 @@ listing, try changing the
 and
 .Ql fi
 codes from 0 to the
-numerical codes for your standard fore- and background colors.
+numerical codes for your standard foreground and background colors.
 .Pp
 For symbolic links the
 .Ql ln
@@ -9328,19 +9854,22 @@ which makes
 the file color the same as the color of the link target.
 .
 .It Ev MACHTYPE No (+)
-The machine type (microprocessor class or machine model), as determined at compile time.
+The machine type (microprocessor class or machine model),
+as determined at compile time.
 .
 .It Ev NOREBIND No (+)
 If set, printable characters are not rebound to
 .Ic self-insert-command .
 See
-.Sx Native Language System support .
+.Sx Native Language System support (+) .
 .
 .It Ev OSTYPE No (+)
 The operating system, as determined at compile time.
 .
 .It Ev PATH
-A colon-separated list of directories in which to look for executables.
+A
+.So Li \&: Sc Ns No \-separated
+list of directories in which to look for executables.
 Equivalent to the
 .Ic path
 shell variable, but in a different format.
@@ -9376,7 +9905,7 @@ shell variable.
 .It Ev TERMCAP
 The terminal capability string.
 See
-.Sx Terminal management .
+.Sx Terminal management (+) .
 .
 .It Ev USER
 Equivalent to the
@@ -9401,36 +9930,43 @@ environment variable.
 .El
 .
 .Sh FILES
-.Bl -tag -width 8n
+.Bl -tag -width 6n
 .
 .It Pa /etc/csh.cshrc
 Read first by every shell.
+.Pp
 ConvexOS, Stellix and Intel use
-.Pa /etc/cshrc
-and
+.Pa /etc/cshrc .
+.Pp
 NeXTs use
 .Pa /etc/cshrc.std .
+.Pp
 A/UX, AMIX, Cray and IRIX have no equivalent in
 .Xr csh 1 ,
 but read this file in
 .Nm
 anyway.
+.Pp
 Solaris 2.x does not have it either, but
 .Nm
 reads
 .Pa /etc/.cshrc .
+.Pp
 (+)
 .
 .It Pa /etc/csh.login
 Read by login shells after
 .Pa /etc/csh.cshrc .
+.Pp
 ConvexOS, Stellix and Intel use
-.Pa /etc/login ,
+.Pa /etc/login .
+.Pp
 NeXTs use
-.Pa /etc/login.std ,
+.Pa /etc/login.std .
+.Pp
 Solaris 2.x uses
-.Pa /etc/.login
-and
+.Pa /etc/.login .
+.Pp
 A/UX, AMIX, Cray and IRIX use
 .Pa /etc/cshrc .
 .
@@ -9446,6 +9982,7 @@ doesn't exist,
 after
 .Pa /etc/csh.cshrc
 or its equivalent.
+.Pp
 This manual uses
 .Sq Pa ~/.tcshrc
 to mean
@@ -9471,6 +10008,7 @@ Read by login shells after
 .Pa ~/.tcshrc
 or
 .Pa ~/.history .
+.Pp
 The shell may be compiled to read
 .Pa ~/.login
 before instead of after
@@ -9491,16 +10029,18 @@ is set, but see also
 .
 .It Pa /etc/csh.logout
 Read by login shells at logout.
+.Pp
 ConvexOS, Stellix and Intel use
-.Pa /etc/logout
-and
+.Pa /etc/logout .
 NeXTs use
 .Pa /etc/logout.std .
+.Pp
 A/UX, AMIX, Cray and IRIX have no equivalent in
 .Xr csh 1 ,
 but read this file in
 .Nm
 anyway.
+.Pp
 Solaris 2.x does not have it either, but
 .Nm
 reads
@@ -9534,7 +10074,7 @@ and the
 .Ic version
 shell variable.
 .
-.Sh "NEW FEATURES (+)"
+.Sh NEW FEATURES (+)
 This manual describes
 .Nm
 as a single entity,
@@ -9551,24 +10091,24 @@ or
 .Xr vi 1 Ns
 \-style key bindings.
 See
-.Sx The command-line editor
+.Sx The command-line editor (+)
 and
-.Sx Editor commands .
+.Sx Editor commands (+) .
 .Pp
 Programmable, interactive word completion and listing.
 See
-.Sx Completion and listing
+.Sx Completion and listing (+)
 and the
 .Ic complete
 and
 .Ic uncomplete
 builtin commands.
 .Pp
-.Sx Spelling correction
-(q.v.) of filenames, commands and variables.
+.Sx Spelling correction (+)
+of filenames, commands and variables.
 .Pp
-.Sx Editor commands
-(q.v.) which perform other useful functions in the middle of
+.Sx Editor commands (+)
+which perform other useful functions in the middle of
 typed commands, including documentation lookup
 .Ic ( run-help ) ,
 quick editor restarting
@@ -9613,7 +10153,7 @@ and
 .Ic dirs
 commands and their associated
 shell variables, the description of
-.Sx Directory stack substitution ,
+.Sx Directory stack substitution (+) ,
 the
 .Ic dirstack ,
 .Ic owd ,
@@ -9632,22 +10172,22 @@ See
 .Pp
 New
 .Sx File inquiry operators
-(q.v.) and a
+and a
 .Ic filetest
 builtin which uses them.
 .Pp
 A variety of
-.Sx Automatic, periodic and timed events
-(q.v.) including
+.Sx Automatic, periodic and timed events (+)
+including
 scheduled events, special aliases, automatic logout and terminal locking,
 command timing and watching for logins and logouts.
 .Pp
 Support for the Native Language System
 (see
-.Sx Native Language System support ) ,
+.Sx Native Language System support (+) ) ,
 OS variant features
 (see
-.Sx OS variant support
+.Sx OS variant support (+)
 and the
 .Ic echo_style
 shell variable)
@@ -9656,7 +10196,7 @@ and system-dependent file locations (see
 .Pp
 Extensive terminal-management capabilities.
 See
-.Sx Terminal management .
+.Sx Terminal management (+) .
 .Pp
 New builtin commands including
 .Ic builtins ,
@@ -9666,8 +10206,7 @@ New builtin commands including
 .Ic printenv ,
 .Ic which ,
 and
-.Ic where
-(q.v.).
+.Ic where .
 .Pp
 New variables that make useful information easily available to the shell.
 See the
@@ -9703,6 +10242,420 @@ Read-only variables.
 See
 .Sx Variable substitution .
 .
+.Sh THE T IN TCSH
+In 1964, DEC produced the PDP-6.
+The PDP-10 was a later re-implementation.
+It
+was re-christened the DECsystem-10 in 1970 or so when DEC brought out the
+second model, the KI10.
+.Pp
+TENEX was created at Bolt, Beranek & Newman (a Cambridge, Massachusetts
+think tank) in
+1972 as an experiment in demand-paged virtual memory operating systems.
+They
+built a new pager for the DEC PDP-10 and created the OS to go with it.
+It was
+extremely successful in academia.
+.Pp
+In 1975, DEC brought out a new model of the PDP-10, the KL10; they intended to
+have only a version of TENEX, which they had licensed from BBN, for the new
+box.
+They called their version TOPS-20 (their capitalization is trademarked).
+A lot of TOPS-10 users (`The OPerating System for PDP-10') objected; thus DEC
+found themselves supporting two incompatible systems on the same hardware--but
+then there were 6 on the PDP-11!
+.Pp
+TENEX, and TOPS-20 to version 3, had command completion
+via a user-code-level subroutine library called ULTCMD.
+With version 3, DEC
+moved all that capability and more into the monitor (`kernel' for you Unix
+types), accessed by the COMND% JSYS (`Jump to SYStem' instruction, the
+supervisor call mechanism [are my IBM roots also showing?]).
+.Pp
+The creator of tcsh was impressed by this feature and several others of TENEX
+and TOPS-20, and created a version of csh which mimicked them.
+.
+.Sh LIMITATIONS
+The system limits argument lists to ARG_MAX characters.
+.Pp
+The number of arguments to a command which involves filename expansion is
+limited to 1/6th the number of characters allowed in an argument list.
+.Pp
+Command substitutions may substitute no more characters than are allowed in
+an argument list.
+.Pp
+To detect looping, the shell restricts the number of
+.Ic alias
+substitutions on a single line to 20.
+.
+.Sh SEE ALSO
+.Xr csh 1 ,
+.Xr dircolors 1 ,
+.Xr emacs 1 ,
+.Xr ls 1 ,
+.Xr newgrp 1 ,
+.Xr setpath 1 ,
+.Xr sh 1 ,
+.Xr stty 1 ,
+.Xr su 1 ,
+.Xr tset 1 ,
+.Xr vi 1 ,
+.Xr x 1 ,
+.Xr access 2 ,
+.Xr execve 2 ,
+.Xr fork 2 ,
+.Xr killpg 2 ,
+.Xr pipe 2 ,
+.Xr setrlimit 2 ,
+.Xr sigvec 2 ,
+.Xr stat 2 ,
+.Xr umask 2 ,
+.Xr vfork 2 ,
+.Xr wait 2 ,
+.Xr malloc 3 ,
+.Xr setlocale 3 ,
+.Xr tty 4 ,
+.Xr a.out 5 ,
+.Xr termcap 5 ,
+.Xr environ 7 ,
+.Xr termio 7 ,
+.Em Introduction to the C Shell
+.
+.Sh VERSION
+This manual documents tcsh @PACKAGE_VERSION@
+(@PACKAGE_ORIGIN@) @PACKAGE_DATE@.
+.
+.Sh AUTHORS
+.
+.An -nosplit
+.Bl -hang -width 2n -compact
+.
+.It An William Joy .
+.br
+Original author of
+.Xr csh 1 .
+.
+.It An J.E. Kulp ,
+IIASA, Laxenburg, Austria.
+.br
+Job control and directory stack features.
+.
+.It An Ken Greer ,
+HP Labs, 1981.
+.br
+File name completion.
+.
+.It An Mike Ellis ,
+Fairchild, 1983.
+.br
+Command name recognition/completion.
+.
+.It An Paul Placeway ,
+Ohio State CIS Dept., 1983-1993.
+.br
+Command line editor, prompt routines, new glob syntax and numerous fixes
+and speedups.
+.
+.It An Karl Kleinpaste ,
+CCI, 1983-4.
+.br
+Special aliases, directory stack extraction stuff, login/logout watch,
+scheduled events, and the idea of the new prompt format.
+.
+.It An Rayan Zachariassen ,
+University of Toronto, 1984.
+.br
+.Ic ls\-F
+and
+.Ic which
+builtins and numerous bug fixes, modifications
+and speedups.
+.
+.It An Chris Kingsley ,
+Caltech.
+.br
+Fast storage allocator routines.
+.
+.It An Chris Grevstad ,
+TRW, 1987.
+.br
+Incorporated 4.3BSD
+.Xr csh 1
+into
+.Nm .
+.
+.It An Christos S. Zoulas ,
+Cornell U. EE Dept., 1987-94.
+.br
+Ports to HPUX, SVR2 and SVR3, a SysV version of getwd.c, SHORT_STRINGS support
+and a new version of sh.glob.c.
+.
+.It An James J Dempsey ,
+BBN, and
+.An Paul Placeway ,
+OSU, 1988.
+.br
+A/UX port.
+.
+.It An Daniel Long ,
+NNSC, 1988.
+.br
+.Ic wordchars .
+.
+.It An Patrick Wolfe ,
+Kuck and Associates, Inc., 1988.
+.br
+.Ic vi
+mode cleanup.
+.
+.It An David C Lawrence ,
+Rensselaer Polytechnic Institute, 1989.
+.br
+.Ic autolist
+and ambiguous completion listing.
+.
+.It An Alec Wolman ,
+DEC, 1989.
+.br
+Newlines in the prompt.
+.
+.It An Matt Landau ,
+BBN, 1989.
+.br
+.Pa ~/.tcshrc .
+.
+.It An Ray Moody ,
+Purdue Physics, 1989.
+.br
+Magic space bar history expansion.
+.
+.It An Mordechai ???? ,
+Intel, 1989.
+.br
+.Fn printprompt
+fixes and additions.
+.
+.It An Kazuhiro Honda ,
+Dept. of Computer Science, Keio University, 1989.
+.br
+Automatic spelling correction and
+.Ic prompt3 .
+.
+.It An Per Hedeland ,
+Ellemtel, Sweden, 1990-.
+.br
+Various bugfixes, improvements and manual updates.
+.
+.It An Hans J. Albertsson ,
+Sun Sweden.
+.br
+.Ic ampm ,
+.Ic settc ,
+and
+.Ic telltc .
+.
+.It An Michael Bloom .
+.br
+Interrupt handling fixes.
+.
+.It An Michael Fine ,
+Digital Equipment Corp.
+.br
+Extended key support.
+.
+.It An Eric Schnoebelen ,
+Convex, 1990.
+.br
+Convex support, lots of
+.Xr csh 1
+bug fixes,
+save and restore of directory stack.
+.
+.It An Ron Flax ,
+Apple, 1990.
+.br
+A/UX 2.0 (re)port.
+.
+.It An Dan Oscarsson ,
+LTH Sweden, 1990.
+.br
+NLS support and simulated NLS support for non NLS sites, fixes.
+.
+.It An Johan Widen ,
+SICS Sweden, 1990.
+.br
+.Ic shlvl ,
+Mach support,
+.Ic correct-line ,
+8-bit printing.
+.
+.It An Matt Day ,
+Sanyo Icon, 1990.
+.br
+POSIX termio support, SysV limit fixes.
+.
+.It An Jaap Vermeulen ,
+Sequent, 1990-91.
+.br
+Vi mode fixes, expand-line, window change fixes, Symmetry port.
+.
+.It An Martin Boyer ,
+Institut de recherche d'Hydro-Quebec, 1991.
+.br
+.Ic autolist
+beeping options, modified the history search to search for
+the whole string from the beginning of the line to the cursor.
+.
+.It An Scott Krotz ,
+Motorola, 1991.
+.br
+Minix port.
+.
+.It An David Dawes ,
+Sydney U. Australia, Physics Dept., 1991.
+.br
+SVR4 job control fixes.
+.
+.It An Kimmo Suominen ,
+1991-.
+.br
+Various portability and other fixes.
+Added
+.Ql $''
+(dollar-single-quotes).
+.
+.It An Jose Sousa ,
+Interactive Systems Corp., 1991.
+.br
+Extended
+.Ic vi
+fixes and
+.Ic vi
+delete command.
+.
+.It An Marc Horowitz ,
+MIT, 1991.
+.br
+ANSIfication fixes, new exec hashing code, imake fixes,
+.Ic where .
+.
+.It An Luke Mewburn ,
+1991-.
+.br
+Enhanced directory printing in
+.Ic prompt .
+Added
+.Ic ellipsis
+and
+.Ic rprompt .
+.Ic vimode
+improvements.
+Manual page improvements.
+.
+.It An Bruce Sterling Woodcock ,
+sterling@netcom.com, 1991-1995.
+.br
+ETA and Pyramid port, Makefile and lint fixes,
+.Ic ignoreeof= Ns Ar n
+addition, and
+various other portability changes and bug fixes.
+.
+.It An Jeff Fink ,
+1992.
+.br
+.Ic complete-word-fwd
+and
+.Ic complete-word-back .
+.
+.It An Harry C. Pulley ,
+1992.
+.br
+Coherent port.
+.
+.It An Andy Phillips ,
+Mullard Space Science Lab U.K., 1992.
+.br
+VMS-POSIX port.
+.
+.It An Beto Appleton ,
+IBM Corp., 1992.
+.br
+Walking process group fixes,
+.Xr csh 1
+bug fixes,
+POSIX file tests, POSIX SIGHUP.
+.
+.It An Scott Bolte ,
+Cray Computer Corp., 1992.
+.br
+CSOS port.
+.
+.It An Kaveh R. Ghazi ,
+Rutgers University, 1992.
+.br
+Tek, m88k, Titan and Masscomp ports and fixes.
+Added autoconf support.
+.
+.It An Mark Linderman ,
+Cornell University, 1992.
+.br
+OS/2 port.
+.
+.It An Mika Liljeberg ,
+liljeber@kruuna.Helsinki.FI, 1992.
+.br
+Linux port.
+.
+.It An Tim P. Starrin ,
+NASA Langley Research Center Operations, 1993.
+.br
+Read-only variables.
+.
+.It An Dave Schweisguth ,
+Yale University, 1993-4.
+.br
+New man page and tcsh.man2html.
+.
+.It An Larry Schwimmer ,
+Stanford University, 1993.
+.br
+AFS and HESIOD patches.
+.
+.It An Edward Hutchins ,
+Silicon Graphics Inc., 1996.
+.br
+Added implicit cd.
+.
+.It An Martin Kraemer ,
+1997.
+.br
+Ported to Siemens Nixdorf EBCDIC machine.
+.
+.It An Amol Deshpande ,
+Microsoft, 1997.
+.br
+Ported to WIN32 (Windows/95 and Windows/NT); wrote all the missing library
+and message catalog code to interface to Windows.
+.
+.It An Taga Nayuta ,
+1998.
+.br
+Color ls additions.
+.
+.El
+.
+.Sh THANKS TO
+Bryan Dunlap, Clayton Elwell, Karl Kleinpaste, Bob Manson, Steve Romig,
+Diana Smetters, Bob Sutterfield, Mark Verber, Elizabeth Zwicky and all
+the other people at Ohio State for suggestions and encouragement
+.Pp
+All the people on the net, for putting up with,
+reporting bugs in, and suggesting new additions to each and every version
+.Pp
+Richard M. Alderson III, for writing the
+.Sx T in tcsh
+section
+.
 .Sh BUGS
 When a suspended command is restarted, the shell prints the directory
 it started in if this is different from the current directory.
@@ -9712,7 +10665,7 @@ be misleading (i.e., wrong) as the job may have changed directories internally.
 Shell builtin functions are not stoppable/restartable.
 Command sequences
 of the form
-.Ql a \&; b \&; c
+.Dl a \&; b \&; c
 are also not handled gracefully when stopping is
 attempted.
 If you suspend
@@ -9725,7 +10678,7 @@ It suffices to place the sequence of commands in
 .Ql () Ns
 \&'s to force it
 to a subshell, i.e.,
-.Ql \&( a \&; b \&; c \&) .
+.Dl \&( a \&; b \&; c \&)
 .Pp
 Control over tty output after processes are started is primitive; perhaps
 this will inspire someone to work on a good virtual terminal interface.
@@ -9792,308 +10745,8 @@ cycles or backward
 s.
 .Pp
 Report bugs at
-.Lk https://bugs.astron.com/
+.Lk @PACKAGE_BUGREPORT@
 preferably with fixes.
 If you want to
 help maintain and test tcsh, add yourself to the mailing list in
-.Lk https://mailman.astron.com/
-.
-.Sh THE T IN TCSH
-In 1964, DEC produced the PDP-6.
-The PDP-10 was a later re-implementation.
-It
-was re-christened the DECsystem-10 in 1970 or so when DEC brought out the
-second model, the KI10.
-.Pp
-TENEX was created at Bolt, Beranek & Newman (a Cambridge, Massachusetts
-think tank) in
-1972 as an experiment in demand-paged virtual memory operating systems.
-They
-built a new pager for the DEC PDP-10 and created the OS to go with it.
-It was
-extremely successful in academia.
-.Pp
-In 1975, DEC brought out a new model of the PDP-10, the KL10; they intended to
-have only a version of TENEX, which they had licensed from BBN, for the new
-box.
-They called their version TOPS-20 (their capitalization is trademarked).
-A lot of TOPS-10 users (`The OPerating System for PDP-10') objected; thus DEC
-found themselves supporting two incompatible systems on the same hardware--but
-then there were 6 on the PDP-11!
-.Pp
-TENEX, and TOPS-20 to version 3, had command completion
-via a user-code-level subroutine library called ULTCMD.
-With version 3, DEC
-moved all that capability and more into the monitor (`kernel' for you Unix
-types), accessed by the COMND% JSYS (`Jump to SYStem' instruction, the
-supervisor call mechanism [are my IBM roots also showing?]).
-.Pp
-The creator of tcsh was impressed by this feature and several others of TENEX
-and TOPS-20, and created a version of csh which mimicked them.
-.
-.Sh LIMITATIONS
-The system limits argument lists to ARG_MAX characters.
-.Pp
-The number of arguments to a command which involves filename expansion is
-limited to 1/6th the number of characters allowed in an argument list.
-.Pp
-Command substitutions may substitute no more characters than are allowed in
-an argument list.
-.Pp
-To detect looping, the shell restricts the number of
-.Ic alias
-substitutions on a single line to 20.
-.
-.Sh "SEE ALSO"
-.Xr csh 1 ,
-.Xr emacs 1 ,
-.Xr ls 1 ,
-.Xr newgrp 1 ,
-.Xr sh 1 ,
-.Xr setpath 1 ,
-.Xr stty 1 ,
-.Xr su 1 ,
-.Xr tset 1 ,
-.Xr vi 1 ,
-.Xr x 1 ,
-.Xr access 2 ,
-.Xr execve 2 ,
-.Xr fork 2 ,
-.Xr killpg 2 ,
-.Xr pipe 2 ,
-.Xr setrlimit 2 ,
-.Xr sigvec 2 ,
-.Xr stat 2 ,
-.Xr umask 2 ,
-.Xr vfork 2 ,
-.Xr wait 2 ,
-.Xr malloc 3 ,
-.Xr setlocale 3 ,
-.Xr tty 4 ,
-.Xr a.out 5 ,
-.Xr termcap 5 ,
-.Xr environ 7 ,
-.Xr termio 7 ,
-.Em Introduction to the C Shell
-.
-.Sh VERSION
-.\" UPDATE NEXT LINE FOR RELEASE
-This manual documents tcsh 6.24.02 (Astron) 2022-11-24.
-.
-.Sh AUTHORS
-.
-.Bl -tag -width 2n -compact
-.
-.It William Joy
-Original author of
-.Xr csh 1
-.
-.It J.E. Kulp, IIASA, Laxenburg, Austria
-Job control and directory stack features
-.
-.It Ken Greer, HP Labs, 1981
-File name completion
-.
-.It Mike Ellis, Fairchild, 1983
-Command name recognition/completion
-.
-.It Paul Placeway, Ohio State CIS Dept., 1983-1993
-Command line editor, prompt routines, new glob syntax and numerous fixes
-and speedups
-.
-.It Karl Kleinpaste, CCI 1983-4
-Special aliases, directory stack extraction stuff, login/logout watch,
-scheduled events, and the idea of the new prompt format
-.
-.It Rayan Zachariassen, University of Toronto, 1984
-.Ic ls\-F
-and
-.Ic which
-builtins and numerous bug fixes, modifications
-and speedups
-.
-.It Chris Kingsley, Caltech
-Fast storage allocator routines
-.
-.It Chris Grevstad, TRW, 1987
-Incorporated 4.3BSD
-.Xr csh 1
-into
-.Nm
-.
-.It Christos S. Zoulas, Cornell U. EE Dept., 1987-94
-Ports to HPUX, SVR2 and SVR3, a SysV version of getwd.c, SHORT_STRINGS support
-and a new version of sh.glob.c
-.
-.It James J Dempsey, BBN, and Paul Placeway, OSU, 1988
-A/UX port
-.
-.It Daniel Long, NNSC, 1988
-.Ic wordchars
-.
-.It Patrick Wolfe, Kuck and Associates, Inc., 1988
-.Ic vi
-mode cleanup
-.
-.It David C Lawrence, Rensselaer Polytechnic Institute, 1989
-.Ic autolist
-and ambiguous completion listing
-.
-.It Alec Wolman, DEC, 1989
-Newlines in the prompt
-.
-.It Matt Landau, BBN, 1989
-.Pa ~/.tcshrc
-.
-.It Ray Moody, Purdue Physics, 1989
-Magic space bar history expansion
-.
-.It Mordechai ????, Intel, 1989
-printprompt() fixes and additions
-.
-.It Kazuhiro Honda, Dept. of Computer Science, Keio University, 1989
-Automatic spelling correction and
-.Ic prompt3
-.
-.It Per Hedeland, Ellemtel, Sweden, 1990-
-Various bugfixes, improvements and manual updates
-.
-.It Hans J. Albertsson (Sun Sweden)
-.Ic ampm ,
-.Ic settc ,
-and
-.Ic telltc
-.
-.It Michael Bloom
-Interrupt handling fixes
-.
-.It Michael Fine, Digital Equipment Corp
-Extended key support
-.
-.It Eric Schnoebelen, Convex, 1990
-Convex support, lots of
-.Xr csh 1
-bug fixes,
-save and restore of directory stack
-.
-.It Ron Flax, Apple, 1990
-A/UX 2.0 (re)port
-.
-.It Dan Oscarsson, LTH Sweden, 1990
-NLS support and simulated NLS support for non NLS sites, fixes
-.
-.It Johan Widen, SICS Sweden, 1990
-.Ic shlvl ,
-Mach support,
-.Ic correct-line ,
-8-bit printing
-.
-.It Matt Day, Sanyo Icon, 1990
-POSIX termio support, SysV limit fixes
-.
-.It Jaap Vermeulen, Sequent, 1990-91
-Vi mode fixes, expand-line, window change fixes, Symmetry port
-.
-.It Martin Boyer, Institut de recherche d'Hydro-Quebec, 1991
-.Ic autolist
-beeping options, modified the history search to search for
-the whole string from the beginning of the line to the cursor.
-.
-.It Scott Krotz, Motorola, 1991
-Minix port
-.
-.It David Dawes, Sydney U. Australia, Physics Dept., 1991
-SVR4 job control fixes
-.
-.It Jose Sousa, Interactive Systems Corp., 1991
-Extended
-.Ic vi
-fixes and
-.Ic vi
-delete command
-.
-.It Marc Horowitz, MIT, 1991
-ANSIfication fixes, new exec hashing code, imake fixes,
-.Ic where
-.
-.It Bruce Sterling Woodcock, sterling@netcom.com, 1991-1995
-ETA and Pyramid port, Makefile and lint fixes,
-.Ic ignoreeof Ns
-=n addition, and
-various other portability changes and bug fixes
-.
-.It Jeff Fink, 1992
-.Ic complete-word-fwd
-and
-.Ic complete-word-back
-.
-.It Harry C. Pulley, 1992
-Coherent port
-.
-.It Andy Phillips, Mullard Space Science Lab U.K., 1992
-VMS-POSIX port
-.
-.It Beto Appleton, IBM Corp., 1992
-Walking process group fixes,
-.Xr csh 1
-bug fixes,
-POSIX file tests, POSIX SIGHUP
-.
-.It Scott Bolte, Cray Computer Corp., 1992
-CSOS port
-.
-.It Kaveh R. Ghazi, Rutgers University, 1992
-Tek, m88k, Titan and Masscomp ports and fixes.
-Added autoconf support.
-.
-.It Mark Linderman, Cornell University, 1992
-OS/2 port
-.
-.It Mika Liljeberg, liljeber@kruuna.Helsinki.FI, 1992
-Linux port
-.
-.It Tim P. Starrin, NASA Langley Research Center Operations, 1993
-Read-only variables
-.
-.It Dave Schweisguth, Yale University, 1993-4
-New man page and tcsh.man2html
-.
-.It Larry Schwimmer, Stanford University, 1993
-AFS and HESIOD patches
-.
-.It Luke Mewburn, 1991-
-Enhanced directory printing in prompt.
-Added
-.Ic ellipsis
-and
-.Ic rprompt .
-.Ic vimode
-improvements.
-Manual page improvements.
-.
-.It Edward Hutchins, Silicon Graphics Inc., 1996
-Added implicit cd.
-.
-.It Martin Kraemer, 1997
-Ported to Siemens Nixdorf EBCDIC machine
-.
-.It Amol Deshpande, Microsoft, 1997
-Ported to WIN32 (Windows/95 and Windows/NT); wrote all the missing library
-and message catalog code to interface to Windows.
-.
-.It Taga Nayuta, 1998
-Color ls additions.
-.
-.El
-.
-.Sh "THANKS TO"
-Bryan Dunlap, Clayton Elwell, Karl Kleinpaste, Bob Manson, Steve Romig,
-Diana Smetters, Bob Sutterfield, Mark Verber, Elizabeth Zwicky and all
-the other people at Ohio State for suggestions and encouragement
-.Pp
-All the people on the net, for putting up with,
-reporting bugs in, and suggesting new additions to each and every version
-.Pp
-Richard M. Alderson III, for writing the
-.Sq T in tcsh
-section
+.Lk @PACKAGE_MAILLIST@

@@ -75,7 +75,7 @@ typedef unsigned long intptr_t;
 # define force_read xread
 #endif /*!WINNT_NATIVE */
 
-#if defined(KANJI) && defined(WIDE_STRINGS) && defined(HAVE_NL_LANGINFO) && defined(CODESET)
+#if defined(KANJI) && defined(WIDE_STRINGS) && defined(HAVE_NL_LANGINFO)
 #define AUTOSET_KANJI
 #endif
 
@@ -125,6 +125,7 @@ typedef int eChar;
 #define reset_mbtowc() ((void)0)
 # define SAVE(a) (strsave(a))
 #endif
+#define CHAR_EOF (-2)
 
 #if !defined(__inline) && !defined(__GNUC__) && !defined(_MSC_VER)
 #define __inline
@@ -917,6 +918,8 @@ struct command {
 #ifdef apollo
 #define F_VER		(1<<16)	/* execute command under SYSTYPE */
 #endif
+#define F_FORK		(1<<17)	/* force forking		*/
+#define F_REDIR		(1<<18)	/* output redirected		*/
     union {
 	Char   *T_dlef;		/* Input redirect word 		 */
 	struct command *T_dcar;	/* Left part of list/pipe 	 */
