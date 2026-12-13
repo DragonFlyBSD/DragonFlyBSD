@@ -43,6 +43,7 @@
 #include <sys/systm.h>
 #include <sys/cdefs.h>
 #include <sys/kernel.h>
+#include <sys/kern_syscall.h>
 #include <sys/sysmsg.h>
 #include <sys/sysent.h>
 #include <sys/syscall.h>
@@ -249,13 +250,18 @@ done:
 int
 sys_umtx_wakeup(struct sysmsg *sysmsg, const struct umtx_wakeup_args *uap)
 {
+    return (kern_umtx_wakeup(uap->ptr, uap->count));
+}
+
+int
+kern_umtx_wakeup(volatile const int *ptr, int count)
+{
     int offset;
     int error;
     int fail_counter;
     int32_t value;
     void *waddr;
     void *uptr;
-    volatile const int *ptr = uap->ptr;
     thread_t td;
 
     td = curthread;
@@ -294,7 +300,7 @@ sys_umtx_wakeup(struct sysmsg *sysmsg, const struct umtx_wakeup_args *uap)
 	return EINVAL;
     }
 
-    if (uap->count == 1) {
+    if (count == 1) {
 	wakeup_domain_one(waddr, PDOMAIN_UMTX);
     } else {
 	/* XXX wakes them all up for now */
