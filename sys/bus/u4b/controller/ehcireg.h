@@ -40,7 +40,7 @@
 #define	PCI_USB_REV_1_0		0x10
 #define	PCI_USB_REV_1_1		0x11
 #define	PCI_USB_REV_2_0		0x20
-#define	PCI_EHCI_FLADJ		0x61	/* RW Frame len adj, SOF=59488+6*fladj */
+#define	PCI_EHCI_FLADJ		0x61	/* RW Frame len adj, SOF=59488+16*fladj */
 #define	PCI_EHCI_PORTWAKECAP	0x62	/* RW Port wake caps (opt)  */
 
 /* EHCI Extended Capabilities */

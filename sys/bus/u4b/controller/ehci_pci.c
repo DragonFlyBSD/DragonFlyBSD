@@ -259,7 +259,7 @@ ehci_pci_via_quirk(device_t self)
 {
 	uint32_t val;
 
-	if ((pci_get_device(self) == 0x3104) && 
+	if ((pci_get_device(self) == 0x3104) &&
 	    ((pci_get_revid(self) & 0xf0) == 0x60)) {
 		/* Correct schedule sleep time to 10us */
 		val = pci_read_config(self, 0x4b, 1);
@@ -269,6 +269,47 @@ ehci_pci_via_quirk(device_t self)
 		pci_write_config(self, 0x4b, val, 1);
 		device_printf(self, "VIA-quirk applied\n");
 	}
+}
+
+/*
+ * Some BIOSes leave the Frame Length Adjustment field at zero.  A zero field
+ * shortens the high-speed SOF frame to 59488 bit times, which corrupts
+ * full-size bulk packets (e.g. 512-byte mass-storage reads) with transaction
+ * errors while short packets still work.
+ *
+ * EHCI specification Section 2.1.5 (Frame Length Adjustment Register (FLADJ))
+ * says that the field is initialized by the system BIOS, that its default
+ * value is 0x20 and that it should only be modified while the host controller
+ * is halted.  Do so before ehci_init() resets and starts the controller.
+ */
+static void
+ehci_pci_fladj_quirk(device_t self)
+{
+	ehci_softc_t *sc = device_get_softc(self);
+	uint32_t fladj;
+	int i;
+
+	fladj = pci_read_config(self, PCI_EHCI_FLADJ, 1);
+	if ((fladj & 0x3f) != 0)
+		return;
+
+	if (EREAD4(sc, EHCI_USBCMD) & EHCI_CMD_RS) {
+		EWRITE4(sc, EHCI_USBCMD, 0);
+		for (i = 0; i < 100; i++) {
+			if (EREAD4(sc, EHCI_USBSTS) & EHCI_STS_HCH)
+				break;
+			usb_pause_mtx(NULL, hz / 128);
+		}
+		if (!(EREAD4(sc, EHCI_USBSTS) & EHCI_STS_HCH)) {
+			device_printf(self, "cannot halt controller, "
+			    "FLADJ left at zero\n");
+			return;
+		}
+	}
+
+	fladj |= 0x20;
+	pci_write_config(self, PCI_EHCI_FLADJ, fladj, 1);
+	device_printf(self, "FLADJ was zero, set to 0x%02x\n", fladj);
 }
 
 static int
@@ -447,6 +488,8 @@ ehci_pci_attach(device_t self)
 	default:
 		break;
 	}
+
+	ehci_pci_fladj_quirk(self);
 
 	err = ehci_init(sc);
 	if (!err) {
