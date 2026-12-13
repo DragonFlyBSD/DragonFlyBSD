@@ -55,22 +55,22 @@ CLEANFILES+=	common.h emacs.h fcns.h func.h help.h vi.h
 AHDR=		vi.h emacs.h common.h
 ASRC=		${SRCDIR}/vi.c ${SRCDIR}/emacs.c ${SRCDIR}/common.c
 
-vi.h:
+vi.h: ${SRCDIR}/vi.c ${SRCDIR}/makelist
 	AWK=awk sh ${SRCDIR}/makelist -h ${SRCDIR}/vi.c > ${.TARGET}
 
-emacs.h:
+emacs.h: ${SRCDIR}/emacs.c ${SRCDIR}/makelist
 	AWK=awk sh ${SRCDIR}/makelist -h ${SRCDIR}/emacs.c > ${.TARGET}
 
-common.h:
+common.h:  ${SRCDIR}/common.c ${SRCDIR}/makelist
 	AWK=awk sh ${SRCDIR}/makelist -h ${SRCDIR}/common.c > ${.TARGET}
 
-fcns.h: ${AHDR}
+fcns.h: ${AHDR} ${SRCDIR}/makelist
 	AWK=awk sh ${SRCDIR}/makelist -fh ${AHDR} > ${.TARGET}
 
-func.h: ${AHDR}
+func.h: ${AHDR} ${SRCDIR}/makelist
 	AWK=awk sh ${SRCDIR}/makelist -fc ${AHDR} > ${.TARGET}
 
-help.h:
+help.h: ${ASRC} ${SRCDIR}/makelist
 	AWK=awk sh ${SRCDIR}/makelist -bh ${ASRC} > ${.TARGET}
 
 .include <bsd.lib.mk>

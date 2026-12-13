@@ -4,10 +4,10 @@ LIBEDIT
 Original source can be downloaded from:
 http://www.thrysoee.dk/editline
 
-file = libedit-20221030-3.1.tar.gz
-date = 30 October 2022
-size = 533261
-sha1 = 2a178c4a09b11651427a9e911c56bb9fed811597
+file   = libedit-20260512-3.1.tar.gz
+date   = 12 MAY 2026
+size   = 550471
+sha256 = 432d5e7ea8b0116dd39f2eca7bc11d0eed77faa6b77ea526ace89907c23ea4a0
 
 A list of files and directories removed is in README.DELETED
 
