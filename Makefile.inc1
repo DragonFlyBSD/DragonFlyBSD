@@ -983,7 +983,7 @@ BSTRAPDIRS1= \
 # BSTRAPDIRS2 - may built in parallel
 #
 BSTRAPDIRS2= \
-	usr.bin/sed usr.bin/uname usr.bin/touch \
+	usr.bin/cut usr.bin/sed usr.bin/uname usr.bin/touch \
 	usr.bin/mkdep usr.bin/mktemp usr.bin/lorder usr.bin/file2c \
 	usr.bin/tsort usr.bin/tr usr.bin/join usr.bin/wc usr.bin/basename \
 	usr.bin/gencat usr.bin/chflags \
