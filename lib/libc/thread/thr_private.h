@@ -330,7 +330,7 @@ struct __pthread_s {
 	umtx_t			lock;
 
 	/* Thread is terminated in kernel, written by kernel. */
-	long			terminated;
+	umtx_t			terminated;
 
 	/* Kernel thread id. */
 	lwpid_t			tid;
