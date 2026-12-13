@@ -28,9 +28,9 @@ fi
 lang=$1
 srcdir=$2
 m4=$3
-VERSION=$(echo $4 | cut -d '-' -f 1)
+VERSION=${4%%-*}
 case $VERSION in
-   *[!0-9.]*) echo 'Invalid version number' >&2; exit 1;;
+   ''|*[!0-9.]*) echo 'Invalid version number' >&2; exit 1;;
 esac
 
 cr=`printf '\r'`
