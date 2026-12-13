@@ -93,6 +93,11 @@ int kern_sigaltstack(stack_t *ss, stack_t *oss);
 int kern_kill(int sig, pid_t pid, lwpid_t tid);
 
 /*
+ * Prototypes for syscalls in kern/kern_umtx.c
+ */
+int kern_umtx_wakeup(volatile const int *ptr, int count);
+
+/*
  * Prototypes for syscalls in kern/sys_generic.c
  */
 int kern_preadv(int fd, struct uio *auio, int flags, size_t *res);
