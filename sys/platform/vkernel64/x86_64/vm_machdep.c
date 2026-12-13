@@ -203,7 +203,7 @@ cpu_prepare_lwp(struct lwp *lp, struct lwp_params *params)
 	int error;
 
 	regs->tf_rip = (long)params->lwp_func;
-	regs->tf_rsp = (long)params->lwp_stack;
+	regs->tf_rsp = (long)params->lwp_stack & ~0xFUL;
 	/* Set up argument for function call */
 	regs->tf_rdi = (long)params->lwp_arg; /* JG Can this be in userspace addresses? */
 	/*
