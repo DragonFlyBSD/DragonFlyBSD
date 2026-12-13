@@ -376,7 +376,7 @@ execute(struct command *t, volatile int wanttty, int *pipein, int *pipeout,
 		       bifunc->bfunct == (bfunc_t)dopopd))
 	    t->t_dflg &= ~(F_NICE);
 
-	if (((t->t_dflg & F_TIME) || ((t->t_dflg & F_NOFORK) == 0 &&
+	if (((t->t_dflg & (F_TIME|F_FORK)) || ((t->t_dflg & F_NOFORK) == 0 &&
 	     (!bifunc || t->t_dflg &
 	      (F_PIPEOUT | F_AMPERSAND | F_NICE | F_NOHUP | F_HUP)))) ||
 	/*
@@ -574,6 +574,12 @@ execute(struct command *t, volatile int wanttty, int *pipein, int *pipeout,
 		    if (t->t_dflg & F_NICE) {
 			int nval = SIGN_EXTEND_CHAR(t->t_nice);
 # if defined(HAVE_SETPRIORITY) && defined(PRIO_PROCESS)
+			int oval;
+			errno = 0;
+			if ((oval = getpriority(PRIO_PROCESS, 0)) == -1 && errno)
+				stderror(ERR_SYSTEM, "getpriority",
+				    strerror(errno));
+			nval += oval;
 			if (setpriority(PRIO_PROCESS, 0, nval) == -1 && errno)
 				stderror(ERR_SYSTEM, "setpriority",
 				    strerror(errno));
@@ -837,8 +843,7 @@ doio(struct command *t, int *pipein, int *pipeout)
     int fd;
     Char *cp;
     unsigned long flags = t->t_dflg;
-
-    if (didfds || (flags & F_REPEAT))
+    if ((flags & F_FORK) == 0 && (didfds || (flags & F_REPEAT)))
 	return;
     if ((flags & F_READ) == 0) {/* F_READ already done */
 	if (t->t_dlef) {

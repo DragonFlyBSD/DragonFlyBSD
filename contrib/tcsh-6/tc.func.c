@@ -299,7 +299,11 @@ dolist(Char **v, struct command *c)
 	if (color_context_ls) {
 	    lastword = nextword;
 	    nextword = xcalloc(1, sizeof cmd);
-	    nextword->word = Strsave(STRmmcolormauto);
+	    if (color_force) {
+		nextword->word = Strsave(STRmmcolormalways);
+	    } else {
+		nextword->word = Strsave(STRmmcolormauto);
+	    }
 	    lastword->next = nextword;
 	    nextword->prev = lastword;
 	}
@@ -351,7 +355,7 @@ dolist(Char **v, struct command *c)
 		if (k != i) {
 		    if (i != 0)
 			xputchar('\n');
-		    print_by_column(STRNULL, &v[i], k - i, FALSE);
+		    print_by_column(tmp, &v[i], k - i, FALSE);
 		}
 		haderr = 1;
 		xprintf("%" TCSH_S ": %s.\n", tmp, strerror(err));
@@ -365,7 +369,7 @@ dolist(Char **v, struct command *c)
 		if (k != i) {
 		    if (i != 0)
 			xputchar('\n');
-		    print_by_column(STRNULL, &v[i], k - i, FALSE);
+		    print_by_column(tmp, &v[i], k - i, FALSE);
 		}
 		if (k != 0 && v[1] != NULL)
 		    xputchar('\n');
@@ -1944,13 +1948,17 @@ getremotehost(int dest_fd)
 	    char *sptr;
 
 	    /* Look for host:display.screen */
-	    /*
-	     * There is conflict with IPv6 address and X DISPLAY.  So,
-	     * we assume there is no IPv6 address in utmp and don't
-	     * touch here.
-	     */
-	    if ((sptr = strchr(name, ':')) != NULL)
-		*sptr = '\0';
+	    if ((sptr = strchr(name, ':')) != NULL) {
+		/*
+		 * Check for IPv6 address and leave it alone
+		 */
+		for (ptr = name; ptr < sptr; ptr++)
+		    if (!isxdigit((unsigned char)*ptr))
+			break;
+		if (ptr != sptr || sptr - name > 4)
+		    *sptr = '\0';
+	    }
+
 	    /* Leave IPv4 address as is */
 	    /*
 	     * we use inet_addr here, not inet_aton because many systems
