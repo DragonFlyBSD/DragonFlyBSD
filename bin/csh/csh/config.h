@@ -1,11 +1,11 @@
 /* config.h.  Generated from config.h.in by configure.  */
 /* config.h.in.  Generated from configure.ac by autoheader.  */
 
-/* Define to the type of elements in the array set by `getgroups'. Usually
-   this is either `int' or `gid_t'. */
+/* Define to the type of elements in the array argument to 'getgroups'.
+   Usually this is either 'int' or 'gid_t'. */
 #define GETGROUPS_T gid_t
 
-/* Define to 1 if the `getpgrp' function requires zero arguments. */
+/* Define to 1 if the 'getpgrp' function requires zero arguments. */
 #define GETPGRP_VOID 1
 
 /* Define to 1 if you have the <auth.h> header file. */
@@ -14,48 +14,48 @@
 /* Define to 1 if you have the <crypt.h> header file. */
 /* #undef HAVE_CRYPT_H */
 
-/* Define to 1 if you have the declaration of `crypt', and to 0 if you don't.
+/* Define to 1 if you have the declaration of 'crypt', and to 0 if you don't.
    */
 #define HAVE_DECL_CRYPT 1
 
-/* Define to 1 if you have the declaration of `environ', and to 0 if you
+/* Define to 1 if you have the declaration of 'environ', and to 0 if you
    don't. */
 #define HAVE_DECL_ENVIRON 0
 
-/* Define to 1 if you have the declaration of `gethostname', and to 0 if you
+/* Define to 1 if you have the declaration of 'gethostname', and to 0 if you
    don't. */
 #define HAVE_DECL_GETHOSTNAME 1
 
-/* Define to 1 if you have the declaration of `getpgrp', and to 0 if you
+/* Define to 1 if you have the declaration of 'getpgrp', and to 0 if you
    don't. */
 #define HAVE_DECL_GETPGRP 1
 
-/* Define to 1 if you have the <dirent.h> header file, and it defines `DIR'.
+/* Define to 1 if you have the <dirent.h> header file, and it defines 'DIR'.
    */
 #define HAVE_DIRENT_H 1
 
-/* Define to 1 if you have the `dup2' function. */
+/* Define to 1 if you have the 'dup2' function. */
 #define HAVE_DUP2 1
 
 /* Define to 1 if you have the <features.h> header file. */
 /* #undef HAVE_FEATURES_H */
 
-/* Define to 1 if you have the `getauthid' function. */
+/* Define to 1 if you have the 'getauthid' function. */
 /* #undef HAVE_GETAUTHID */
 
-/* Define to 1 if you have the `getcwd' function. */
+/* Define to 1 if you have the 'getcwd' function. */
 #define HAVE_GETCWD 1
 
-/* Define to 1 if you have the `gethostname' function. */
+/* Define to 1 if you have the 'gethostname' function. */
 #define HAVE_GETHOSTNAME 1
 
-/* Define to 1 if you have the `getpwent' function. */
+/* Define to 1 if you have the 'getpwent' function. */
 #define HAVE_GETPWENT 1
 
-/* Define to 1 if you have the `getutent' function. */
+/* Define to 1 if you have the 'getutent' function. */
 /* #undef HAVE_GETUTENT */
 
-/* Define to 1 if you have the `getutxent' function. */
+/* Define to 1 if you have the 'getutxent' function. */
 #define HAVE_GETUTXENT 1
 
 /* Define if you have the iconv() function and it works. */
@@ -64,52 +64,52 @@
 /* Define to 1 if you have the <inttypes.h> header file. */
 #define HAVE_INTTYPES_H 1
 
-/* Define to 1 if the system has the type `long long'. */
+/* Define to 1 if the system has the type 'long long'. */
 #define HAVE_LONG_LONG 1
 
-/* Define to 1 if you have the `mallinfo' function. */
+/* Define to 1 if you have the 'mallinfo' function. */
 /* #undef HAVE_MALLINFO */
 
-/* Define to 1 if you have the `mallinfo2' function. */
+/* Define to 1 if you have the 'mallinfo2' function. */
 /* #undef HAVE_MALLINFO2 */
 
-/* Define to 1 if you have the `mblen' function. */
+/* Define to 1 if you have the 'mblen' function. */
 #define HAVE_MBLEN 1
 
 /* Define to 1 if mbrtowc and mbstate_t are properly declared. */
 #define HAVE_MBRTOWC 1
 
-/* Define to 1 if you have the `memmove' function. */
+/* Define to 1 if you have the 'memmove' function. */
 #define HAVE_MEMMOVE 1
 
-/* Define to 1 if you have the `memset' function. */
+/* Define to 1 if you have the 'memset' function. */
 #define HAVE_MEMSET 1
 
-/* Define to 1 if you have the `mkstemp' function. */
+/* Define to 1 if you have the 'mkstemp' function. */
 #define HAVE_MKSTEMP 1
 
-/* Define to 1 if you have the <ndir.h> header file, and it defines `DIR'. */
+/* Define to 1 if you have the <ndir.h> header file, and it defines 'DIR'. */
 /* #undef HAVE_NDIR_H */
 
-/* Define to 1 if you have the `nice' function. */
+/* Define to 1 if you have the 'nice' function. */
 #define HAVE_NICE 1
 
-/* Define to 1 if you have the `nl_langinfo' function. */
+/* Define to 1 if you have the 'nl_langinfo' function. */
 #define HAVE_NL_LANGINFO 1
 
 /* Define to 1 if you have the <paths.h> header file. */
 #define HAVE_PATHS_H 1
 
-/* Define to 1 if you have the `sbrk' function. */
+/* Define to 1 if you have the 'sbrk' function. */
 #define HAVE_SBRK 1
 
-/* Define to 1 if you have the `setpgid' function. */
+/* Define to 1 if you have the 'setpgid' function. */
 #define HAVE_SETPGID 1
 
-/* Define to 1 if you have the `setpriority' function. */
+/* Define to 1 if you have the 'setpriority' function. */
 #define HAVE_SETPRIORITY 1
 
-/* Define to 1 if you have the `setproctitle' function. */
+/* Define to 1 if you have the 'setproctitle' function. */
 #define HAVE_SETPROCTITLE 1
 
 /* Define to 1 if you have the <shadow.h> header file. */
@@ -124,11 +124,11 @@
 /* Define to 1 if you have the <stdlib.h> header file. */
 #define HAVE_STDLIB_H 1
 
-/* Define to 1 if you have the `strcoll' function and it is properly defined.
+/* Define to 1 if you have the 'strcoll' function and it is properly defined.
    */
 #define HAVE_STRCOLL 1
 
-/* Define to 1 if you have the `strerror' function. */
+/* Define to 1 if you have the 'strerror' function. */
 #define HAVE_STRERROR 1
 
 /* Define to 1 if you have the <strings.h> header file. */
@@ -137,47 +137,47 @@
 /* Define to 1 if you have the <string.h> header file. */
 #define HAVE_STRING_H 1
 
-/* Define to 1 if you have the `strstr' function. */
+/* Define to 1 if you have the 'strstr' function. */
 #define HAVE_STRSTR 1
 
-/* Define to 1 if `d_ino' is a member of `struct dirent'. */
+/* Define to 1 if 'd_ino' is a member of 'struct dirent'. */
 #define HAVE_STRUCT_DIRENT_D_INO 1
 
-/* Define to 1 if `ss_family' is a member of `struct sockaddr_storage'. */
+/* Define to 1 if 'ss_family' is a member of 'struct sockaddr_storage'. */
 #define HAVE_STRUCT_SOCKADDR_STORAGE_SS_FAMILY 1
 
-/* Define to 1 if `ut_host' is a member of `struct utmpx'. */
+/* Define to 1 if 'ut_host' is a member of 'struct utmpx'. */
 #define HAVE_STRUCT_UTMPX_UT_HOST 1
 
-/* Define to 1 if `ut_tv' is a member of `struct utmpx'. */
+/* Define to 1 if 'ut_tv' is a member of 'struct utmpx'. */
 #define HAVE_STRUCT_UTMPX_UT_TV 1
 
-/* Define to 1 if `ut_user' is a member of `struct utmpx'. */
+/* Define to 1 if 'ut_user' is a member of 'struct utmpx'. */
 #define HAVE_STRUCT_UTMPX_UT_USER 1
 
-/* Define to 1 if `ut_xtime' is a member of `struct utmpx'. */
+/* Define to 1 if 'ut_xtime' is a member of 'struct utmpx'. */
 #define HAVE_STRUCT_UTMPX_UT_XTIME 1
 
-/* Define to 1 if `ut_host' is a member of `struct utmp'. */
-/* #undef HAVE_STRUCT_UTMP_UT_HOST */
+/* Define to 1 if 'ut_host' is a member of 'struct utmp'. */
+#define HAVE_STRUCT_UTMP_UT_HOST 1
 
-/* Define to 1 if `ut_tv' is a member of `struct utmp'. */
-/* #undef HAVE_STRUCT_UTMP_UT_TV */
+/* Define to 1 if 'ut_tv' is a member of 'struct utmp'. */
+#define HAVE_STRUCT_UTMP_UT_TV 1
 
-/* Define to 1 if `ut_user' is a member of `struct utmp'. */
-/* #undef HAVE_STRUCT_UTMP_UT_USER */
+/* Define to 1 if 'ut_user' is a member of 'struct utmp'. */
+#define HAVE_STRUCT_UTMP_UT_USER 1
 
-/* Define to 1 if `ut_xtime' is a member of `struct utmp'. */
-/* #undef HAVE_STRUCT_UTMP_UT_XTIME */
+/* Define to 1 if 'ut_xtime' is a member of 'struct utmp'. */
+#define HAVE_STRUCT_UTMP_UT_XTIME 1
 
-/* Define to 1 if you have the `sysconf' function. */
+/* Define to 1 if you have the 'sysconf' function. */
 #define HAVE_SYSCONF 1
 
-/* Define to 1 if you have the <sys/dir.h> header file, and it defines `DIR'.
+/* Define to 1 if you have the <sys/dir.h> header file, and it defines 'DIR'.
    */
 /* #undef HAVE_SYS_DIR_H */
 
-/* Define to 1 if you have the <sys/ndir.h> header file, and it defines `DIR'.
+/* Define to 1 if you have the <sys/ndir.h> header file, and it defines 'DIR'.
    */
 /* #undef HAVE_SYS_NDIR_H */
 
@@ -202,8 +202,11 @@
 /* Define to 1 if you have the <wctype.h> header file. */
 #define HAVE_WCTYPE_H 1
 
-/* Define to 1 if you have the `wcwidth' function. */
+/* Define to 1 if you have the 'wcwidth' function. */
 #define HAVE_WCWIDTH 1
+
+/* Define to 1 if sbrk(N) works. */
+#define HAVE_WORKING_SBRK 1
 
 /* Define as const if the declaration of iconv() needs const. */
 #define ICONV_CONST
@@ -218,30 +221,30 @@
 #define PACKAGE_BUGREPORT "https://bugs.astron.com/"
 
 /* Define to the full name of this package. */
-#define PACKAGE_NAME "tcsh"
+#define PACKAGE_NAME "Tcsh"
 
 /* Define to the full name and version of this package. */
-#define PACKAGE_STRING "tcsh 6.24.02"
+#define PACKAGE_STRING "Tcsh 6.24.16"
 
 /* Define to the one symbol short name of this package. */
 #define PACKAGE_TARNAME "tcsh"
 
 /* Define to the home page for this package. */
-#define PACKAGE_URL ""
+#define PACKAGE_URL "https://www.tcsh.org/"
 
 /* Define to the version of this package. */
-#define PACKAGE_VERSION "6.24.02"
+#define PACKAGE_VERSION "6.24.16"
 
-/* Define to 1 if the `setpgrp' function requires zero arguments. */
+/* Define to 1 if the 'setpgrp' function requires zero arguments. */
 /* #undef SETPGRP_VOID */
 
-/* The size of `wchar_t', as computed by sizeof. */
+/* The size of 'wchar_t', as computed by sizeof. */
 #define SIZEOF_WCHAR_T 4
 
-/* Define to 1 if the `S_IS*' macros in <sys/stat.h> do not work properly. */
+/* Define to 1 if the 'S_IS*' macros in <sys/stat.h> do not work properly. */
 /* #undef STAT_MACROS_BROKEN */
 
-/* Define to 1 if all of the C90 standard headers exist (not just the ones
+/* Define to 1 if all of the C89 standard headers exist (not just the ones
    required in a freestanding environment). This macro is provided for
    backward compatibility; new code need not use it. */
 #define STDC_HEADERS 1
@@ -251,16 +254,16 @@
    #define below would cause a syntax error. */
 /* #undef _UINT32_T */
 
-/* Define to empty if `const' does not conform to ANSI C. */
+/* Define to empty if 'const' does not conform to ANSI C. */
 /* #undef const */
 
-/* Define to `int' if <sys/types.h> doesn't define. */
+/* Define as 'int' if <sys/types.h> doesn't define. */
 /* #undef gid_t */
 
-/* Define to `int' if <sys/types.h> does not define. */
+/* Define to 'int' if <sys/types.h> does not define. */
 /* #undef mode_t */
 
-/* Define to `unsigned int' if <sys/types.h> does not define. */
+/* Define as 'unsigned int' if <stddef.h> doesn't define. */
 /* #undef size_t */
 
 /* Define to `int' if neither <sys/types.h> nor <sys/socket.h> define. */
@@ -269,15 +272,15 @@
 /* Define to `int' not defined in <sys/types.h>. */
 /* #undef ssize_t */
 
-/* Define to `int' if <sys/types.h> doesn't define. */
+/* Define as 'int' if <sys/types.h> doesn't define. */
 /* #undef uid_t */
 
 /* Define to the type of an unsigned integer type of width exactly 32 bits if
    such a type exists and the standard includes do not define it. */
 /* #undef uint32_t */
 
-/* Define to empty if the keyword `volatile' does not work. Warning: valid
-   code using `volatile' can become incorrect without. Disable with care. */
+/* Define to empty if the keyword 'volatile' does not work. Warning: valid
+   code using 'volatile' can become incorrect without. Disable with care. */
 /* #undef volatile */
 
 #include "config_p.h"

@@ -456,8 +456,6 @@ realloc(ptr_t cp, size_t nbytes)
  */
 #if defined(__linux__) || defined(SOLARIS2)
 #define M_U_S_CONST
-#elif defined(__DragonFly__)
-#define M_U_S_CONST const
 #else
 #define M_U_S_CONST const
 #endif

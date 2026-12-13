@@ -629,14 +629,14 @@ machtype: defined(M_amd64)				: "x86_64"
 enddef	:
 
 
-newdef	: defined(__DragonFly__)
+newdef  : defined(__DragonFly__)
 comment : DragonFly
-vendor	: defined(M_intel)				: "intel"
-vendor	: defined(x86_64)				: "amd"
+vendor  : defined(M_intel)				: "intel"
+vendor  : defined(x86_64)				: "amd"
 hosttype:						: "DragonFly"
-ostype	:						: "DragonFly"
+ostype  :						: "DragonFly"
 machtype: defined(x86_64)				: "x86_64"
-enddef	:
+enddef  :
 
 
 newdef	: defined(MidnightBSD)

@@ -78,10 +78,8 @@
 
 /****************** local defines *********************/
 
-#if defined(__DragonFly__)
 #define NLS_BUGS
 #define BSD_STYLE_COLORLS
-#endif
 
 #if defined(__bsdi__)
 /*
