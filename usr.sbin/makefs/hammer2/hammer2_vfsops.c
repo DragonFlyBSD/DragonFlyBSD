@@ -395,7 +395,7 @@ hammer2_vfs_uninit(void)
  * The pmp can be passed in or loaded by this function using the chain and
  * inode data.
  *
- * pmp->mirror_tid tracks new modify_tid transaction ids for front-end
+ * pmp->mirror_tid tracks new mirror_tid transaction ids for front-end
  * transactions.  Note that synchronization does not use this field.
  * (typically frontend operations and synchronization cannot run on the
  * same PFS node at the same time).
@@ -1214,14 +1214,14 @@ next_hmp:
 		spmp->pfs_hmps[0] = hmp;
 
 		/*
-		 * Dummy-up vchain and fchain's modify_tid.  mirror_tid
+		 * Dummy-up vchain and fchain's mirror_tid.  modify_tid
 		 * is inherited from the volume header's modify_tid.
 		 */
-		hmp->vchain.bref.mirror_tid = hmp->voldata.modify_tid;
-		hmp->vchain.bref.modify_tid = hmp->vchain.bref.mirror_tid;
+		hmp->vchain.bref.modify_tid = hmp->voldata.modify_tid;
+		hmp->vchain.bref.mirror_tid = hmp->vchain.bref.modify_tid;
 		hmp->vchain.pmp = spmp;
-		hmp->fchain.bref.mirror_tid = hmp->voldata.freemap_tid;
-		hmp->fchain.bref.modify_tid = hmp->fchain.bref.mirror_tid;
+		hmp->fchain.bref.modify_tid = hmp->voldata.freemap_tid;
+		hmp->fchain.bref.mirror_tid = hmp->fchain.bref.modify_tid;
 		hmp->fchain.pmp = spmp;
 
 		/*
@@ -1260,7 +1260,7 @@ next_hmp:
 		 * creating PFSs.
 		 */
 		spmp->inode_tid = 1;
-		spmp->mirror_tid = schain->bref.modify_tid + 1;
+		spmp->mirror_tid = schain->bref.mirror_tid + 1;
 
 		/*
 		 * Sanity-check schain's pmp and finish initialization.
@@ -1947,7 +1947,7 @@ hammer2_vfs_root(struct mount *mp, struct m_vnode **vpp)
 			if (pmp->inode_tid < HAMMER2_INODE_START)
 				pmp->inode_tid = HAMMER2_INODE_START;
 			pmp->mirror_tid =
-				xop->head.cluster.focus->bref.modify_tid + 1;
+				xop->head.cluster.focus->bref.mirror_tid + 1;
 #if 0
 			kprintf("PFS: Starting inode %jd\n",
 				(intmax_t)pmp->inode_tid);
@@ -2287,7 +2287,7 @@ hammer2_recovery_scan(hammer2_dev_t *hmp, hammer2_chain_t *parent,
 		 * If this is a leaf
 		 */
 		if (chain == NULL) {
-			if (bref.mirror_tid > sync_tid) {
+			if (bref.modify_tid > sync_tid) {
 				hammer2_freemap_adjust(hmp, &bref,
 						     HAMMER2_FREEMAP_DORECOVER);
 			}
@@ -2298,7 +2298,7 @@ hammer2_recovery_scan(hammer2_dev_t *hmp, hammer2_chain_t *parent,
 		 * This may or may not be a recursive node.
 		 */
 		atomic_set_int(&chain->flags, HAMMER2_CHAIN_RELEASE);
-		if (bref.mirror_tid > sync_tid) {
+		if (bref.modify_tid > sync_tid) {
 			++info->depth;
 			tmp_error = hammer2_recovery_scan(hmp, chain,
 							   info, sync_tid);
@@ -2365,7 +2365,7 @@ hammer2_fixup_pfses(hammer2_dev_t *hmp)
 			ripdata = &chain->data->ipdata;
 			hammer2_trans_init(hmp->spmp, 0);
 			error2 = hammer2_chain_modify(chain,
-						      chain->bref.modify_tid,
+						      chain->bref.mirror_tid,
 						      0, 0);
 			if (error2 == 0) {
 				kprintf("hammer2: Correct mis-flagged PFS %s\n",
@@ -3037,7 +3037,7 @@ hammer2_voldata_modify(hammer2_dev_t *hmp)
 		atomic_add_long(&hammer2_count_modified_chains, 1);
 		atomic_set_int(&hmp->vchain.flags, HAMMER2_CHAIN_MODIFIED);
 		hammer2_pfs_memory_inc(hmp->vchain.pmp);
-		hmp->vchain.bref.mirror_tid = hmp->voldata.modify_tid + 1;
+		hmp->vchain.bref.modify_tid = hmp->voldata.modify_tid + 1;
 	}
 }
 

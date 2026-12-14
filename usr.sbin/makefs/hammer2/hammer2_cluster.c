@@ -132,7 +132,7 @@ hammer2_cluster_type(hammer2_cluster_t *cluster)
  * Returns the bref of the cluster's focus, sans any data-offset information
  * (since offset information is per-node and wouldn't be useful).
  *
- * Callers use this function to access modify_tid, mirror_tid, type,
+ * Callers use this function to access mirror_tid, modify_tid, type,
  * key, and keybits.
  *
  * If the cluster is errored, returns an empty bref.
@@ -485,9 +485,9 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 				    chain->bref.key == key)) {
 				++nmasters_keymatch;
 
-				if (chain->bref.modify_tid <
+				if (chain->bref.mirror_tid <
 				     last_best_quorum_tid &&
-				    quorum_tid < chain->bref.modify_tid) {
+				    quorum_tid < chain->bref.mirror_tid) {
 					/*
 					 * Select new TID as master if better
 					 * than any found so far in this loop,
@@ -495,9 +495,9 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 					 * best tid found in the previous loop.
 					 */
 					nmasters = 0;
-					quorum_tid = chain->bref.modify_tid;
+					quorum_tid = chain->bref.mirror_tid;
 				}
-				if (quorum_tid == chain->bref.modify_tid) {
+				if (quorum_tid == chain->bref.mirror_tid) {
 					/*
 					 * TID matches current collection.
 					 *
@@ -561,7 +561,7 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 		error = cluster->array[i].error;
 		if (chain == NULL ||
 		    chain->bref.key != key ||
-		    chain->bref.modify_tid != quorum_tid) {
+		    chain->bref.mirror_tid != quorum_tid) {
 			continue;
 		}
 
@@ -583,8 +583,8 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 		case HAMMER2_PFSTYPE_SLAVE:
 			/*
 			 * We must have enough up-to-date masters to reach
-			 * a quorum and the slave modify_tid must match the
-			 * quorum's modify_tid.
+			 * a quorum and the slave mirror_tid must match the
+			 * quorum's mirror_tid.
 			 *
 			 * Do not select an errored slave.
 			 */
@@ -667,20 +667,20 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 		if (chain->bref.type != focus->bref.type ||
 		    chain->bref.key != focus->bref.key ||
 		    chain->bref.keybits != focus->bref.keybits ||
-		    chain->bref.modify_tid != focus->bref.modify_tid ||
+		    chain->bref.mirror_tid != focus->bref.mirror_tid ||
 		    chain->bytes != focus->bytes ||
 		    ddflag != cluster->ddflag) {
 			cluster->array[i].flags |= HAMMER2_CITEM_INVALID;
 			if (hammer2_debug & 1)
-			kprintf("cluster_check: matching modify_tid failed "
+			kprintf("cluster_check: matching mirror_tid failed "
 				"bref test: idx=%d type=%02x/%02x "
 				"key=%016jx/%d-%016jx/%d "
-				"mod=%016jx/%016jx bytes=%u/%u\n",
+				"mir=%016jx/%016jx bytes=%u/%u\n",
 				i,
 				chain->bref.type, focus->bref.type,
 				chain->bref.key, chain->bref.keybits,
 				focus->bref.key, focus->bref.keybits,
-				chain->bref.modify_tid, focus->bref.modify_tid,
+				chain->bref.mirror_tid, focus->bref.mirror_tid,
 				chain->bytes, focus->bytes);
 			if (hammer2_debug & 0x4000)
 				panic("cluster_check");

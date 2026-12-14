@@ -202,7 +202,7 @@ hammer2_trans_init(hammer2_pfs_t *pmp, uint32_t flags)
 
 /*
  * Start a sub-transaction, there is no 'subdone' function.  This will
- * issue a new modify_tid (mtid) for the current transaction, which is a
+ * issue a new mirror_tid (mtid) for the current transaction, which is a
  * CLC (cluster level change) id and not a per-node id.
  *
  * This function must be called for each XOP when multiple XOPs are run in
@@ -330,13 +330,13 @@ hammer2_trans_assert_strategy(hammer2_pfs_t *pmp)
 /*
  * Flush the chain and all modified sub-chains through the specified
  * synchronization point, propagating blockref updates back up.  As
- * part of this propagation, mirror_tid and inode/data usage statistics
+ * part of this propagation, modify_tid and inode/data usage statistics
  * propagates back upward.
  *
  * Returns a HAMMER2 error code, 0 if no error.  Note that I/O errors from
  * buffers dirtied during the flush operation can occur later.
  *
- * modify_tid (clc - cluster level change) is not propagated.
+ * mirror_tid (clc - cluster level change) is not propagated.
  *
  * update_tid (clc) is used for validation and is not propagated by this
  * function.
@@ -476,8 +476,8 @@ hammer2_flush(hammer2_chain_t *chain, int flags)
  *
  *			WARNING ON BREF MODIFY_TID/MIRROR_TID
  *
- * blockref.modify_tid is consistent only within a PFS, and will not be
- * consistent during synchronization.  mirror_tid is consistent across the
+ * blockref.mirror_tid is consistent only within a PFS, and will not be
+ * consistent during synchronization.  modify_tid is consistent across the
  * block device regardless of the PFS.
  */
 static int
@@ -702,7 +702,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 	 *
 	 * If parent is present, the UPDATE bit should already be set.
 	 * UPDATE should already be set.
-	 * bref.mirror_tid should already be set.
+	 * bref.modify_tid should already be set.
 	 */
 	if (chain->flags & HAMMER2_CHAIN_MODIFIED) {
 		KKASSERT((chain->flags & HAMMER2_CHAIN_UPDATE) ||
@@ -759,17 +759,17 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		case HAMMER2_BREF_TYPE_FREEMAP:
 			/*
 			 * Update the volume header's freemap_tid to the
-			 * freemap's flushing mirror_tid.
+			 * freemap's flushing modify_tid.
 			 *
 			 * (note: embedded data, do not call setdirty)
 			 */
 			KKASSERT(hmp->vchain.flags & HAMMER2_CHAIN_MODIFIED);
 			KKASSERT(chain == &hmp->fchain);
-			hmp->voldata.freemap_tid = chain->bref.mirror_tid;
+			hmp->voldata.freemap_tid = chain->bref.modify_tid;
 			if (hammer2_debug & 0x8000) {
 				/* debug only, avoid syslogd loop */
-				kprintf("sync freemap mirror_tid %08jx\n",
-					(intmax_t)chain->bref.mirror_tid);
+				kprintf("sync freemap modify_tid %08jx\n",
+					(intmax_t)chain->bref.modify_tid);
 			}
 
 			/*
@@ -802,20 +802,20 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			hammer2_voldata_lock(hmp);
 			if (hammer2_debug & 0x8000) {
 				/* debug only, avoid syslogd loop */
-				kprintf("sync volume  mirror_tid %08jx\n",
-					(intmax_t)chain->bref.mirror_tid);
+				kprintf("sync volume  modify_tid %08jx\n",
+					(intmax_t)chain->bref.modify_tid);
 			}
 
 			/*
 			 * Update the volume header's modify_tid to the
-			 * main topology's flushing mirror_tid.  It is
+			 * main topology's flushing modify_tid.  It is
 			 * possible that voldata.modify_tid is already
-			 * beyond bref.mirror_tid due to the bump we made
+			 * beyond bref.modify_tid due to the bump we made
 			 * above in BREF_TYPE_FREEMAP.
 			 */
-			if (hmp->voldata.modify_tid < chain->bref.mirror_tid) {
+			if (hmp->voldata.modify_tid < chain->bref.modify_tid) {
 				hmp->voldata.modify_tid =
-					chain->bref.mirror_tid;
+					chain->bref.modify_tid;
 			}
 
 			/*
@@ -846,7 +846,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 				/* debug only, avoid syslogd loop */
 				kprintf("syncvolhdr %016jx %016jx\n",
 					hmp->voldata.modify_tid,
-					hmp->vchain.bref.mirror_tid);
+					hmp->vchain.bref.modify_tid);
 			}
 			hmp->volsync = hmp->voldata;
 			atomic_set_int(&chain->flags, HAMMER2_CHAIN_VOLUMESYNC);
@@ -1001,7 +1001,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 
 		/*
 		 * Clear UPDATE flag, mark parent modified, update its
-		 * modify_tid if necessary, and adjust the parent blockmap.
+		 * mirror_tid if necessary, and adjust the parent blockmap.
 		 */
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_UPDATE);
 
@@ -1015,9 +1015,9 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		 * (see MODIFIED code above) can only handle a few cases.
 		 */
 		if (parent->flags & HAMMER2_CHAIN_DESTROY) {
-			if (parent->bref.modify_tid < chain->bref.modify_tid) {
-				parent->bref.modify_tid =
-					chain->bref.modify_tid;
+			if (parent->bref.mirror_tid < chain->bref.mirror_tid) {
+				parent->bref.mirror_tid =
+					chain->bref.mirror_tid;
 			}
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_BLKMAPPED |
 							HAMMER2_CHAIN_BLKMAPUPD);
@@ -1063,8 +1063,8 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			atomic_set_int(&chain->flags, HAMMER2_CHAIN_UPDATE);
 			goto skipupdate;
 		}
-		if (parent->bref.modify_tid < chain->bref.modify_tid)
-			parent->bref.modify_tid = chain->bref.modify_tid;
+		if (parent->bref.mirror_tid < chain->bref.mirror_tid)
+			parent->bref.mirror_tid = chain->bref.mirror_tid;
 
 		/*
 		 * Calculate blockmap pointer
@@ -1155,7 +1155,7 @@ done:
  * This function may set info->error as a side effect.
  *
  * WARNING! If we do not call hammer2_flush_core() we must update
- *	    bref.mirror_tid ourselves to indicate that the flush has
+ *	    bref.modify_tid ourselves to indicate that the flush has
  *	    processed the child.
  *
  * WARNING! parent->core spinlock is held on entry and return.

@@ -528,10 +528,10 @@ cmd_show(const char *devpath, const char *chspec, int which)
 			lseek(fd, off, SEEK_SET);
 			if (read(fd, &media, HAMMER2_PBUFSIZE) ==
 			    (ssize_t)HAMMER2_PBUFSIZE) {
-				broot.mirror_tid = media.voldata.modify_tid;
+				broot.modify_tid = media.voldata.modify_tid;
 				printf("Volume %d header %d: modify_tid=%016jx\n",
 				       media.voldata.volu_id, j,
-				       (intmax_t)broot.mirror_tid);
+				       (intmax_t)broot.modify_tid);
 				if (all_volume_headers || bests[i] == j) {
 					switch(which) {
 					case 0:
@@ -781,12 +781,12 @@ show_bref(hammer2_volume_data_t *voldata, int tab, int bi,
 		uint64_t digest64[SHA256_DIGEST_LENGTH/8];
 	} u;
 
-	/* omit if smaller than mininum mirror_tid threshold */
-	if (bref->mirror_tid < show_min_mirror_tid)
-		return;
 	/* omit if smaller than mininum modify_tid threshold */
-	if (bref->modify_tid < show_min_modify_tid) {
-		if (bref->modify_tid)
+	if (bref->modify_tid < show_min_modify_tid)
+		return;
+	/* omit if smaller than mininum mirror_tid threshold */
+	if (bref->mirror_tid < show_min_mirror_tid) {
+		if (bref->mirror_tid)
 			return;
 		else if (bref->type == HAMMER2_BREF_TYPE_INODE && !bref->leaf_count)
 			return;

@@ -300,8 +300,8 @@ read_label(FILE *fp, char *label, size_t size, const char *devpath)
 			warnx("hammer2: failed to read volume data");
 			goto fail;
 		}
-		broot.mirror_tid = vols[i]->voldata.modify_tid;
-		if (best_i < 0 || best.mirror_tid < broot.mirror_tid) {
+		broot.modify_tid = vols[i]->voldata.modify_tid;
+		if (best_i < 0 || best.modify_tid < broot.modify_tid) {
 			best_i = i;
 			best = broot;
 		}

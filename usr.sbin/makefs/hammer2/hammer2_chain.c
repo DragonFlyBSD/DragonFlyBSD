@@ -1418,7 +1418,7 @@ hammer2_chain_resize(hammer2_chain_t *chain,
  * set of modifications it makes, even if the chain is already flagged
  * MODIFIED.
  *
- * Sets bref.modify_tid to mtid only if mtid != 0.  Note that bref.modify_tid
+ * Sets bref.mirror_tid to mtid only if mtid != 0.  Note that bref.mirror_tid
  * is a CLC (cluster level change) field and is not updated by parent
  * propagation during a flush.
  *
@@ -1500,7 +1500,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		/*
 		 * We may be able to avoid a copy-on-write if the chain's
 		 * check mode is set to NONE and the chain's current
-		 * modify_tid is beyond the last explicit snapshot tid.
+		 * mirror_tid is beyond the last explicit snapshot tid.
 		 *
 		 * This implements HAMMER2's overwrite-in-place feature.
 		 *
@@ -1514,7 +1514,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		    HAMMER2_DEC_CHECK(chain->bref.methods) ==
 		     HAMMER2_CHECK_NONE &&
 		    chain->pmp &&
-		    chain->bref.modify_tid >
+		    chain->bref.mirror_tid >
 		     chain->pmp->iroot->meta.pfs_lsnap_tid) {
 			/*
 			 * Sector overwrite allowed.
@@ -1522,7 +1522,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 			newmod = 0;
 		} else if ((hmp->hflags & HMNT2_EMERG) &&
 			   chain->pmp &&
-			   chain->bref.modify_tid >
+			   chain->bref.mirror_tid >
 			    chain->pmp->iroot->meta.pfs_lsnap_tid) {
 			/*
 			 * If in emergency delete mode then do a modify-in-
@@ -1694,15 +1694,15 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 	}
 
 	/*
-	 * Update mirror_tid and modify_tid.  modify_tid is only updated
+	 * Update modify_tid and mirror_tid.  mirror_tid is only updated
 	 * if not passed as zero (during flushes, parent propagation passes
 	 * the value 0).
 	 *
 	 * NOTE: chain->pmp could be the device spmp.
 	 */
-	chain->bref.mirror_tid = hmp->voldata.modify_tid + 1;
+	chain->bref.modify_tid = hmp->voldata.modify_tid + 1;
 	if (mtid)
-		chain->bref.modify_tid = mtid;
+		chain->bref.mirror_tid = mtid;
 
 	/*
 	 * Set BLKMAPUPD to tell the flush code that an existing blockmap entry
@@ -4100,7 +4100,7 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 	 */
 	if (chain->core.live_count == 0 && RB_EMPTY(&chain->core.rbtree)) {
 		hammer2_chain_delete(parent, chain,
-				     chain->bref.modify_tid,
+				     chain->bref.mirror_tid,
 				     HAMMER2_DELETE_PERMANENT);
 		hammer2_chain_repchange(parent, chain);
 		return 1;
@@ -4154,7 +4154,7 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 			    hammer2_error_str(error));
 		return 0;
 	}
-	error = hammer2_chain_modify(chain, chain->bref.modify_tid, 0, 0);
+	error = hammer2_chain_modify(chain, chain->bref.mirror_tid, 0, 0);
 	if (error) {
 		krateprintf(&krate_h2me, "hammer2: indirect_maint: %s\n",
 			    hammer2_error_str(error));
@@ -4164,7 +4164,7 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 	chain->bref.embed.stats.inode_count = 0;
 	chain->bref.embed.stats.data_count = 0;
 	error = hammer2_chain_delete(parent, chain,
-				     chain->bref.modify_tid,
+				     chain->bref.mirror_tid,
 				     HAMMER2_DELETE_PERMANENT);
 	KKASSERT(error == 0);
 
@@ -4215,11 +4215,11 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 			continue;
 		}
 		error = hammer2_chain_delete_obref(chain, sub,
-						   sub->bref.modify_tid, 0,
+						   sub->bref.mirror_tid, 0,
 						   &bsave);
 		KKASSERT(error == 0);
 		hammer2_chain_rename_obref(&parent, sub,
-				     sub->bref.modify_tid,
+				     sub->bref.mirror_tid,
 				     HAMMER2_INSERT_SAMEPARENT, &bsave);
 		hammer2_chain_unlock(sub);
 		hammer2_chain_drop(sub);

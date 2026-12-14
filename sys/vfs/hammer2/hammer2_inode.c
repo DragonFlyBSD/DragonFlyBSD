@@ -1674,8 +1674,8 @@ hammer2_inode_vprecycle(struct vnode *vp)
  *	 shortcut vsyncscan() and flush inodes and their related vnodes
  *	 in a two stages.  H2 still calls vfsync() for each vnode.
  *
- * NOTE: No mtid (modify_tid) is passed into this routine.  The caller is
- *	 only modifying the in-memory inode.  A modify_tid is synchronized
+ * NOTE: No mtid (mirror_tid) is passed into this routine.  The caller is
+ *	 only modifying the in-memory inode.  A mirror_tid is synchronized
  *	 later when the inode gets flushed.
  *
  * NOTE: As an exception to the general rule, the inode MAY be locked

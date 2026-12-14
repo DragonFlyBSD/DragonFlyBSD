@@ -68,12 +68,12 @@ static int hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 static void hammer2_update_pfs_status(hammer2_thread_t *thr, uint32_t flags);
 				nerror = hammer2_sync_insert(
 						thr, &parent, &chain,
-						focus->bref.modify_tid,
+						focus->bref.mirror_tid,
 						idx, focus);
 #endif
 static int hammer2_sync_insert(hammer2_thread_t *thr,
 			hammer2_chain_t **parentp, hammer2_chain_t **chainp,
-			hammer2_tid_t modify_tid, int idx,
+			hammer2_tid_t mirror_tid, int idx,
 			hammer2_xop_head_t *xop, hammer2_chain_t *focus);
 static int hammer2_sync_destroy(hammer2_thread_t *thr,
 			hammer2_chain_t **parentp, hammer2_chain_t **chainp,
@@ -396,7 +396,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 
 	/*
 	 * Resolve the root inode of the PFS and determine if synchronization
-	 * is needed by checking modify_tid.
+	 * is needed by checking mirror_tid.
 	 *
 	 * Retain the synchronization TID from the focus inode and use it
 	 * later to synchronize the focus inode if/when the recursion
@@ -413,12 +413,12 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 		hammer2_inode_unlock(ip);
 		merror = hammer2_xop_collect(&xop2->head, 0);
 		if (merror == 0 && (focus = xop2->head.cluster.focus) != NULL) {
-			sync_tid = focus->bref.modify_tid;
+			sync_tid = focus->bref.mirror_tid;
 			chain = hammer2_inode_chain_and_parent(ip, idx,
 						    &parent,
 						    HAMMER2_RESOLVE_ALWAYS |
 						    HAMMER2_RESOLVE_SHARED);
-			want_update = (chain->bref.modify_tid != sync_tid);
+			want_update = (chain->bref.mirror_tid != sync_tid);
 			if (chain) {
 				hammer2_chain_unlock(chain);
 				hammer2_chain_drop(chain);
@@ -522,13 +522,13 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			 */
 			nerror = hammer2_sync_destroy(thr, &parent, &chain,
 						      0, idx);
-		} else if (n == 0 && chain->bref.modify_tid !=
-				     focus->bref.modify_tid) {
+		} else if (n == 0 && chain->bref.mirror_tid !=
+				     focus->bref.mirror_tid) {
 			/*
 			 * Matching key but local data or meta-data requires
 			 * updating.  If we will recurse, we still need to
 			 * update to compatible content first but we do not
-			 * synchronize modify_tid until the entire recursion
+			 * synchronize mirror_tid until the entire recursion
 			 * has completed successfully.
 			 */
 			if (focus->bref.type == HAMMER2_BREF_TYPE_INODE) {
@@ -540,7 +540,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			} else {
 				nerror = hammer2_sync_replace(
 						thr, parent, chain,
-						focus->bref.modify_tid,
+						focus->bref.mirror_tid,
 						idx, &xop->head, focus, 0);
 			}
 			advance_local = 1;
@@ -558,7 +558,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			 *
 			 * If we will recurse, we still need to update to
 			 * compatible content first but we do not synchronize
-			 * modify_tid until the entire recursion has
+			 * mirror_tid until the entire recursion has
 			 * completed successfully.
 			 */
 			if (focus->bref.type == HAMMER2_BREF_TYPE_INODE) {
@@ -570,7 +570,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			} else {
 				nerror = hammer2_sync_insert(
 						thr, &parent, &chain,
-						focus->bref.modify_tid,
+						focus->bref.mirror_tid,
 						idx, &xop->head, focus);
 			}
 			advance_local = 1;
@@ -659,7 +659,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 
 	/*
 	 * If no error occurred we can synchronize the inode meta-data
-	 * and modify_tid.  Only limited changes are made to PFSROOTs.
+	 * and mirror_tid.  Only limited changes are made to PFSROOTs.
 	 *
 	 * XXX inode lock was lost
 	 */
@@ -778,8 +778,8 @@ hammer2_sync_insert(hammer2_thread_t *thr,
 		chain->bref.methods = focus->bref.methods;
 		/* keybits already set */
 		chain->bref.vradix = focus->bref.vradix;
-		/* mirror_tid set by flush */
-		KKASSERT(chain->bref.modify_tid == mtid);
+		/* modify_tid set by flush */
+		KKASSERT(chain->bref.mirror_tid == mtid);
 		chain->bref.flags = focus->bref.flags;
 		/* key already present */
 		/* check code will be recalculated */
@@ -952,8 +952,8 @@ hammer2_sync_replace(hammer2_thread_t *thr,
 		chain->bref.methods = focus->bref.methods;
 		chain->bref.keybits = focus->bref.keybits;
 		chain->bref.vradix = focus->bref.vradix;
-		/* mirror_tid updated by flush */
-		KKASSERT(mtid == 0 || chain->bref.modify_tid == mtid);
+		/* modify_tid updated by flush */
+		KKASSERT(mtid == 0 || chain->bref.mirror_tid == mtid);
 		chain->bref.flags = focus->bref.flags;
 		/* key already present */
 		/* check code will be recalculated */

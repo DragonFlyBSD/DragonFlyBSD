@@ -585,8 +585,8 @@ typedef struct hammer2_dirent_head hammer2_dirent_head_t;
  *
  * --
  *
- * mirror_tid - per cluster node modified (propagated upward by flush)
- * modify_tid - clc record modified (not propagated).
+ * modify_tid - per cluster node modified (propagated upward by flush)
+ * mirror_tid - clc record modified (not propagated).
  * update_tid - clc record updated (propagated upward on verification)
  *
  * CLC - Stands for 'Cluster Level Change', identifiers which are identical
@@ -625,8 +625,8 @@ struct hammer2_blockref {		/* MUST BE EXACTLY 128 BYTES */
 	uint8_t		flags;		/* blockref flags */
 	uint16_t	leaf_count;	/* leaf aggregation count */
 	hammer2_key_t	key;		/* key specification */
-	hammer2_tid_t	mirror_tid;	/* media flush topology & freemap */
-	hammer2_tid_t	modify_tid;	/* clc modify (not propagated) */
+	hammer2_tid_t	modify_tid;	/* media flush topology & freemap */
+	hammer2_tid_t	mirror_tid;	/* clc modify (not propagated) */
 	hammer2_off_t	data_off;	/* low 6 bits is phys size (radix)*/
 	hammer2_tid_t	update_tid;	/* clc modify (propagated upward) */
 	union {
@@ -986,7 +986,7 @@ struct hammer2_inode_meta {
 	hammer2_key_t	unusedC8;	/* 00C8 */
 
 	/*
-	 * The last snapshot tid is tested against modify_tid to determine
+	 * The last snapshot tid is tested against mirror_tid to determine
 	 * when a copy must be made of a data block whos check mode has been
 	 * disabled (a disabled check mode allows data blocks to be updated
 	 * in place instead of copy-on-write).

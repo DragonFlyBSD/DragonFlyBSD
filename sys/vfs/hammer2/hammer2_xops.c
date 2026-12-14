@@ -153,7 +153,7 @@ checkdirempty(hammer2_chain_t *oparent, hammer2_chain_t *ochain, int clindex)
  * Backend for hammer2_vfs_root()
  *
  * This is called when a newly mounted PFS has not yet synchronized
- * to the inode_tid and modify_tid.
+ * to the inode_tid and mirror_tid.
  */
 void
 hammer2_xop_ipcluster(hammer2_xop_t *arg, void *scratch, int clindex)

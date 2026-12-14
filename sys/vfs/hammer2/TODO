@@ -1,6 +1,6 @@
 
 * Need backend synchronization / serialization when the frontend detaches
-  a XOP.  modify_tid tests won't be enough, the backend may wind up executing
+  a XOP.  mirror_tid tests won't be enough, the backend may wind up executing
   the XOP out of order after the detach.
 
 * xop_start - only start synchronized elements
@@ -17,7 +17,7 @@
 * FIXME - modifying backend ops are not currently validating the cluster.
   That probably needs to be done by the frontend in hammer2_xop_start()
 
-* modify_tid handling probably broken w/ the XOP code for the moment.
+* mirror_tid handling probably broken w/ the XOP code for the moment.
 
 * embedded transactions in XOPs - interlock early completion
 
@@ -33,7 +33,7 @@
 * recovery scan vs unmount.  At the moment an unmount does its flushes,
   and if successful the freemap will be fully up-to-date, but the mount
   code doesn't know that and the last flush batch will probably match
-  the PFS root mirror_tid.  If it was a large cpdup the (unnecessary)
+  the PFS root modify_tid.  If it was a large cpdup the (unnecessary)
   recovery pass at mount time can be extensive.  Add a CLEAN flag to the
   volume header to optimize out the unnecessary recovery pass.
 
@@ -155,7 +155,7 @@ cpdup /build/boomdata/jails/bleeding-edge/usr/share/man/man4 /mnt/x3
   inode_lock_*()) which will be pointing to an older deleted hardlink
   target.
 
-* Filesystem must ensure that modify_tid is not too large relative to
+* Filesystem must ensure that mirror_tid is not too large relative to
   the iterator in the volume header, on load, or flush sequencing will
   not work properly.  We should be able to just override it, but we
   should complain if it happens.

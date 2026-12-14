@@ -476,7 +476,7 @@ general sync mechanism operates in four phases:
 	I/O prior to this step occurred asynchronously.  This is the only
 	step which must occur synchronously.
 
-			MIRROR_TID, MODIFY_TID, UPDATE_TID
+			MODIFY_TID, MIRROR_TID, UPDATE_TID
 
 In HAMMER2, the core block reference is a 128-byte structure called a blockref.
 The blockref contains various bits of information including the 64-bit radix
@@ -489,25 +489,24 @@ three 64-bit transaction ids, type information, and up to 512 bits worth
 of check data for the block being reference which can be anything from
 a simple CRC to a strong cryptographic hash.
 
-mirror_tid - This is a media-centric (as in physical disk partition)
-	     transaction id which tracks media-level updates.  The mirror_tid
+modify_tid - This is a media-centric (as in physical disk partition)
+	     transaction id which tracks media-level updates.  The modify_tid
 	     can be different at the same point on different nodes in a
 	     cluster.
 
 	     Whenever any block in the media topology is modified, its
-	     mirror_tid is updated with the flush id and will propagate
-	     upward during the flush all the way to the volume header,
-	     which keeps it in its modify_tid field.
+	     modify_tid is updated with the flush id and will propagate
+	     upward during the flush all the way to the volume header's own
+	     modify_tid.
 
-	     mirror_tid is monotonic.  It is primarily used for on-mount
-	     recovery and volume root validation.  The name is historical
-	     from H1, it is not used for nominal mirroring.
+	     modify_tid is monotonic.  It is primarily used for on-mount
+	     recovery and volume root validation.
 
-modify_tid - This is a cluster-centric (as in across all the nodes used
+mirror_tid - This is a cluster-centric (as in across all the nodes used
 	     to build a cluster) transaction id which tracks filesystem-level
 	     updates.
 
-	     modify_tid is updated when the front-end of the filesystem makes
+	     mirror_tid is updated when the front-end of the filesystem makes
 	     a change to an inode or data block.  It does NOT propagate upward
 	     during a flush.
 
@@ -517,7 +516,7 @@ update_tid - This is a cluster synchronization transaction id.  Modifications
 	     determine what needs revalidation.
 
 	     The synchronizer revalidates the cluster bottom-up by validating
-	     a sub-topology and propagating the highest modify_tid in the
+	     a sub-topology and propagating the highest mirror_tid in the
 	     validated sub-topology up via the update_tid field.
 
 	     Update to this field may be optimized by the HAMMER2 VFS to
@@ -525,15 +524,16 @@ update_tid - This is a cluster synchronization transaction id.  Modifications
 
 The synchronization code updates an out-of-sync node bottom-up and will
 dynamically set update_tid as it goes, but media flushes can occur at any
-time and these flushes will use mirror_tid for flush and freemap management.
-The mirror_tid for each flush propagates upward to the volume header on each
-flush.  modify_tid is set for any chains modified by a cluster op but does
+time and these flushes will use modify_tid for flush and freemap management.
+The modify_tid for each flush propagates upward to the volume header on each
+flush.  mirror_tid is set for any chains modified by a cluster op but does
 not propagate up, instead serving as a seed for update_tid.
 
-The volume header keeps the device's transaction id, the highest mirror_tid
-committed by a flush, in its modify_tid field, and the mirror_tid of the
+The volume header keeps the device's transaction id, the highest modify_tid
+committed by a flush, in its own modify_tid field, and the modify_tid of the
 last freemap flush in its freemap_tid field.  (The volume header's
-modify_tid was called mirror_tid; it is the same field.)
+modify_tid was called mirror_tid, and the blockref's modify_tid and
+mirror_tid had each other's names; the media layout is the same.)
 
 * The synchronization code is able to determine that a sub-tree is
   synchronized simply by observing the update_tid at the root of the sub-tree,
@@ -588,7 +588,7 @@ On mount, HAMMER2 will first locate the check-code-validated volume header
 with the highest modify_tid from the 4 copies available (if the filesystem is
 big enough, e.g. > ~8GB or so, there will be 4 copies of the volume header).
 
-HAMMER2 will then run an incremental scan of the topology for mirror_tid
+HAMMER2 will then run an incremental scan of the topology for modify_tid
 transaction ids between the volume header's freemap_tid (the last freemap
 flush) and its modify_tid (the last topology flush) in order to synchronize
 the freemap.  Because this scan is incremental the time it takes to run will

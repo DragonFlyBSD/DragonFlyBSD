@@ -407,7 +407,7 @@ format_hammer2_inode(hammer2_volume_t *vol, hammer2_mkfs_options_t *opt,
 		root_blockref[i].methods =
 				HAMMER2_ENC_CHECK(HAMMER2_CHECK_XXHASH64) |
 				HAMMER2_ENC_COMP(HAMMER2_COMP_NONE);
-		root_blockref[i].mirror_tid = 16;
+		root_blockref[i].modify_tid = 16;
 		root_blockref[i].flags = HAMMER2_BREF_FLAG_PFSROOT;
 	}
 
@@ -475,7 +475,7 @@ format_hammer2_inode(hammer2_volume_t *vol, hammer2_mkfs_options_t *opt,
 	sroot_blockref.type = HAMMER2_BREF_TYPE_INODE;
 	sroot_blockref.methods = HAMMER2_ENC_CHECK(HAMMER2_CHECK_XXHASH64) |
 			         HAMMER2_ENC_COMP(HAMMER2_COMP_AUTOZERO);
-	sroot_blockref.mirror_tid = 16;
+	sroot_blockref.modify_tid = 16;
 	rawip = NULL;
 
 	/*
@@ -594,8 +594,8 @@ format_hammer2(hammer2_ondisk_t *fso, hammer2_mkfs_options_t *opt, int index)
 	}
 
 	voldata->sroot_blockset = sroot_blockset;
-	voldata->modify_tid = 16;	/* all blockref mirror TIDs set to 16 */
-	voldata->freemap_tid = 16;	/* all blockref mirror TIDs set to 16 */
+	voldata->modify_tid = 16;	/* all blockref modify TIDs set to 16 */
+	voldata->freemap_tid = 16;	/* all blockref modify TIDs set to 16 */
 	voldata->icrc_sects[HAMMER2_VOL_ICRC_SECT1] =
 			hammer2_icrc32((char *)voldata + HAMMER2_VOLUME_ICRC1_OFF,
 				       HAMMER2_VOLUME_ICRC1_SIZE);
