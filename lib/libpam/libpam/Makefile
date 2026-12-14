@@ -1,6 +1,11 @@
 .include <bsd.dragonfly.mk>
 SRCDIR=	${DF.SRCTOP}/contrib/openpam
 
+# Override default system library version with the replacement
+# of _pam_verbose_error() with a macro.  OpenPAM now matches
+# stock pam.
+SHLIB_MAJOR=	4
+
 #
 # Only build shared lib here, libpam.a is built by static_libpam.
 # This is done to avoid circular dependencies for static modules.
@@ -67,8 +72,6 @@ SRCS=	\
 	pam_verror.c \
 	pam_vinfo.c \
 	pam_vprompt.c
-# Local files
-SRCS+=	pam_debug_log.c
 
 WARNS?=	2
 

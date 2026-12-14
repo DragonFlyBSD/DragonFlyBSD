@@ -32,9 +32,7 @@
 .\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.\" $FreeBSD: head/lib/libpam/modules/pam_unix/pam_unix.8 227044 2011-11-02 23:40:21Z des $
-.\"
-.Dd June 20, 2009
+.Dd April 3, 2020
 .Dt PAM_UNIX 8
 .Os
 .Sh NAME
@@ -62,10 +60,7 @@ and
 .Dq Li password
 features.
 It also provides a null function for session management.
-.Ss Eo
-.Ux
-Authentication Module
-.Ec
+.Ss Ux Ss Authentication Module
 The
 .Ux
 authentication component provides functions to verify the identity of
@@ -119,6 +114,16 @@ privileges), the
 option may cause
 .Nm
 to allow any user to log in with any password.
+.It Cm emptyok
+If the password database contains the password for the entity being
+authenticated, but the password matches an empty string,
+then this option will forgo password prompting, and
+silently allow authentication to succeed.
+.Pp
+The difference between this and
+.Cm nullok
+is that it avoids prompting for password when the password is set
+to an empty string, as opposed to not being set.
 .It Cm local_pass
 Use only the local password database, even if NIS is in use.
 This will cause an authentication failure if the system is configured
@@ -128,10 +133,7 @@ Use only the NIS password database.
 This will cause an authentication failure if the system is not
 configured to use NIS.
 .El
-.Ss Eo
-.Ux
-Account Management Module
-.Ec
+.Ss Ux Ss Account Management Module
 The
 .Ux
 account management component provides a function to perform account
@@ -160,10 +162,7 @@ debugging information at
 .Dv LOG_DEBUG
 level.
 .El
-.Ss Eo
-.Ux
-Password Management Module
-.Ec
+.Ss Ux Ss Password Management Module
 The
 .Ux
 password management component provides a function to perform password

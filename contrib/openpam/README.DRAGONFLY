@@ -1,0 +1,25 @@
+OPENPAM
+=======
+
+Original source can be downloaded from:
+https://www.openpam.org/downloads/
+
+file   = openpam-20250531.tar.gz
+date   = 31 MAY 2025
+size   = 559851
+sha256 =c1eb2f3698b0125820d98ddbe569aa6d478d796b8b42590b11ae00f3e7201595
+
+* env CFLAGS='-I/usr/include/priv' LDFLAGS='-rpath /lib/priv -L/usr/lib/priv'
+  ./configure --with-modules-dir=/usr/lib/security --with-pam-unix --with-su
+
+* Change back the OPENPAM_MODULES_DIR definition in config.h and move it
+  to lib/libpam/libpam/config.h
+
+A list of files and directories removed is in README.DELETED
+
+Use "git diff vendor/OPENPAM contrib/openpam" to see local modifications.
+
+These files are locally modified:
+   include/security/openpam.h
+   include/security/pam_appl.h
+   lib/libpam/openpam_configure.c
