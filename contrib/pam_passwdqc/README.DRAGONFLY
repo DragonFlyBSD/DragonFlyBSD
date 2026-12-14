@@ -1,15 +1,15 @@
-PASSWDQC 2.0.2
-==============
+PASSWDQC
+========
 
-This directory contains a selected set of files from passwdqc 2.0.2
+This directory contains a selected set of files from passwdqc 2.1.0
 
 Original source can be downloaded from:
 https://www.openwall.com/passwdqc/
 
-file = passwdqc-2.0.2
-date = 4 Apr 2021
-size = 88796
-sha1 = 70d439a470bff19b3c29ce402daede989657c983
+file   = passwdqc-2.1.0.tar.gz
+date   = 2 MAR 2026
+size   = 210003
+sha256 = 52fa12271104e74126145c6224b22b4a8dd32cc47de04c1e9fb8f348340df4d2
 
 A list of the omitted files and directories can be found in README.DELETED.
 
@@ -17,3 +17,9 @@ This is used in lib/libpam/modules/pam_passwdqc.
 
 Use "git diff vendor/PAM_PASSWDQC contrib/pam_passwdqc" to see local
 modifications.
+
+Current local modifications:
+  pam_macros.h
+  pam_passwdqc.8
+  pam_passwdqc.c
+  passwdqc.conf.5

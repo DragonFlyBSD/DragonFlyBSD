@@ -1,4 +1,3 @@
-CHANGES
 INSTALL
 INTERNALS
 Makefile
@@ -7,6 +6,7 @@ libpasswdqc.3
 libpasswdqc.map
 pam_passwdqc.map
 passwdqc.conf
+passwdqc.pc.in
 passwdqc.spec
 passwdqc_check.3
 passwdqc_params_free.3
@@ -22,3 +22,5 @@ pwqfilter.1
 pwqfilter.c
 pwqgen.1
 pwqgen.c
+tests/
+wordlist.sh
