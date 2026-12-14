@@ -4011,6 +4011,24 @@ TO_REMOVE+=/usr/lib/priv/libprivate_ssh.a
 TO_REMOVE+=/usr/lib/priv/libprivate_ssh.so
 TO_REMOVE+=/usr/lib/priv/profile/libprivate_ssh.a
 TO_REMOVE+=/usr/include/sys/assym.h
+TO_REMOVE+=/usr/lib/security/pam_chroot.so.2
+TO_REMOVE+=/usr/lib/security/pam_deny.so.2
+TO_REMOVE+=/usr/lib/security/pam_echo.so.2
+TO_REMOVE+=/usr/lib/security/pam_exec.so.2
+TO_REMOVE+=/usr/lib/security/pam_ftpusers.so.2
+TO_REMOVE+=/usr/lib/security/pam_group.so.2
+TO_REMOVE+=/usr/lib/security/pam_guest.so.2
+TO_REMOVE+=/usr/lib/security/pam_lastlog.so.2
+TO_REMOVE+=/usr/lib/security/pam_login_access.so.2
+TO_REMOVE+=/usr/lib/security/pam_nologin.so.2
+TO_REMOVE+=/usr/lib/security/pam_passwdqc.so.2
+TO_REMOVE+=/usr/lib/security/pam_permit.so.2
+TO_REMOVE+=/usr/lib/security/pam_rhosts.so.2
+TO_REMOVE+=/usr/lib/security/pam_rootok.so.2
+TO_REMOVE+=/usr/lib/security/pam_securetty.so.2
+TO_REMOVE+=/usr/lib/security/pam_self.so.2
+TO_REMOVE+=/usr/lib/security/pam_unix.so.2
+TO_REMOVE+=/usr/lib/libpam.so.3
 
 .if !defined(WANT_INSTALLER)
 TO_REMOVE+=/usr/sbin/dfuibe_installer
