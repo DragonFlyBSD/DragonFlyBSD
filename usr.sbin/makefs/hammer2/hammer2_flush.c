@@ -220,7 +220,7 @@ hammer2_trans_sub(hammer2_pfs_t *pmp)
 {
 	hammer2_tid_t mtid;
 
-	mtid = atomic_fetchadd_64(&pmp->modify_tid, 1);
+	mtid = atomic_fetchadd_64(&pmp->mirror_tid, 1);
 
 	return (mtid);
 }
@@ -787,7 +787,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			 *
 			 * Otherwise the mount recovery code will get confused.
 			 */
-			++hmp->voldata.mirror_tid;
+			++hmp->voldata.modify_tid;
 			break;
 		case HAMMER2_BREF_TYPE_VOLUME:
 			/*
@@ -811,14 +811,14 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			}
 
 			/*
-			 * Update the volume header's mirror_tid to the
+			 * Update the volume header's modify_tid to the
 			 * main topology's flushing mirror_tid.  It is
-			 * possible that voldata.mirror_tid is already
+			 * possible that voldata.modify_tid is already
 			 * beyond bref.mirror_tid due to the bump we made
 			 * above in BREF_TYPE_FREEMAP.
 			 */
-			if (hmp->voldata.mirror_tid < chain->bref.mirror_tid) {
-				hmp->voldata.mirror_tid =
+			if (hmp->voldata.modify_tid < chain->bref.mirror_tid) {
+				hmp->voldata.modify_tid =
 					chain->bref.mirror_tid;
 			}
 
@@ -849,7 +849,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			if (hammer2_debug & 0x8000) {
 				/* debug only, avoid syslogd loop */
 				kprintf("syncvolhdr %016jx %016jx\n",
-					hmp->voldata.mirror_tid,
+					hmp->voldata.modify_tid,
 					hmp->vchain.bref.mirror_tid);
 			}
 			hmp->volsync = hmp->voldata;

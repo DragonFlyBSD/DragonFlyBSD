@@ -496,7 +496,8 @@ mirror_tid - This is a media-centric (as in physical disk partition)
 
 	     Whenever any block in the media topology is modified, its
 	     mirror_tid is updated with the flush id and will propagate
-	     upward during the flush all the way to the volume header.
+	     upward during the flush all the way to the volume header,
+	     which keeps it in its modify_tid field.
 
 	     mirror_tid is monotonic.  It is primarily used for on-mount
 	     recovery and volume root validation.  The name is historical
@@ -528,6 +529,11 @@ time and these flushes will use mirror_tid for flush and freemap management.
 The mirror_tid for each flush propagates upward to the volume header on each
 flush.  modify_tid is set for any chains modified by a cluster op but does
 not propagate up, instead serving as a seed for update_tid.
+
+The volume header keeps the device's transaction id, the highest mirror_tid
+committed by a flush, in its modify_tid field, and the mirror_tid of the
+last freemap flush in its freemap_tid field.  (The volume header's
+modify_tid was called mirror_tid; it is the same field.)
 
 * The synchronization code is able to determine that a sub-tree is
   synchronized simply by observing the update_tid at the root of the sub-tree,
@@ -576,19 +582,20 @@ referencing the same inode and that inode containing a nlinks count.
 
 H2 allows freemap flushes to lag behind topology flushes.  This improves
 filesystem sync performance.  The freemap flush tracks a separate
-transaction id (via mirror_tid) in the volume header.
+transaction id (freemap_tid) in the volume header.
 
-On mount, HAMMER2 will first locate the highest-sequenced check-code-validated
-volume header from the 4 copies available (if the filesystem is big enough,
-e.g. > ~8GB or so, there will be 4 copies of the volume header).
+On mount, HAMMER2 will first locate the check-code-validated volume header
+with the highest modify_tid from the 4 copies available (if the filesystem is
+big enough, e.g. > ~8GB or so, there will be 4 copies of the volume header).
 
 HAMMER2 will then run an incremental scan of the topology for mirror_tid
-transaction ids between the last freemap flush tid and the last topology
-flush tid in order to synchronize the freemap.  Because this scan is
-incremental the time it takes to run will be relatively short and well-bounded
-at mount-time.  This is NOT an fsck.  Freemap flushes can be avoided for any
-number of normal topology flushes but should still occur frequently enough
-to avoid long recovery times in case of a crash.
+transaction ids between the volume header's freemap_tid (the last freemap
+flush) and its modify_tid (the last topology flush) in order to synchronize
+the freemap.  Because this scan is incremental the time it takes to run will
+be relatively short and well-bounded at mount-time.  This is NOT an fsck.
+Freemap flushes can be avoided for any number of normal topology flushes but
+should still occur frequently enough to avoid long recovery times in case of
+a crash.
 
 The filesystem is then ready for use.
 

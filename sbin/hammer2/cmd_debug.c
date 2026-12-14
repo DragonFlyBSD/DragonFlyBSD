@@ -422,7 +422,7 @@ cmd_show(const char *devpath, const char *chspec, int which)
 	hammer2_blockref_t broot;
 	hammer2_media_data_t media;
 	hammer2_off_t off, volu_loff, next_volu_loff = 0;
-	hammer2_tid_t best_mirror_tid = 0;
+	hammer2_tid_t best_modify_tid = 0;
 	int bests[HAMMER2_MAX_VOLUMES];
 	int fd;
 	int i, j;
@@ -502,10 +502,10 @@ cmd_show(const char *devpath, const char *chspec, int which)
 			lseek(fd, off, SEEK_SET);
 			if (read(fd, &media, HAMMER2_PBUFSIZE) ==
 			    (ssize_t)HAMMER2_PBUFSIZE) {
-				if (bests[i] < 0 || best_mirror_tid <
-				    media.voldata.mirror_tid) {
+				if (bests[i] < 0 || best_modify_tid <
+				    media.voldata.modify_tid) {
 					bests[i] = j;
-					best_mirror_tid = media.voldata.mirror_tid;
+					best_modify_tid = media.voldata.modify_tid;
 				}
 			}
 		}
@@ -528,8 +528,8 @@ cmd_show(const char *devpath, const char *chspec, int which)
 			lseek(fd, off, SEEK_SET);
 			if (read(fd, &media, HAMMER2_PBUFSIZE) ==
 			    (ssize_t)HAMMER2_PBUFSIZE) {
-				broot.mirror_tid = media.voldata.mirror_tid;
-				printf("Volume %d header %d: mirror_tid=%016jx\n",
+				broot.mirror_tid = media.voldata.modify_tid;
+				printf("Volume %d header %d: modify_tid=%016jx\n",
 				       media.voldata.volu_id, j,
 				       (intmax_t)broot.mirror_tid);
 				if (all_volume_headers || bests[i] == j) {
@@ -646,7 +646,7 @@ show_volhdr(hammer2_volume_data_t *voldata, int bi)
 	       voldata->allocator_beg,
 	       (double)voldata->allocator_beg / GIG);
 
-	printf("    mirror_tid     0x%016jx\n", voldata->mirror_tid);
+	printf("    modify_tid     0x%016jx\n", voldata->modify_tid);
 	printf("    reserved0080   0x%016jx\n", voldata->reserved0080);
 	printf("    reserved0088   0x%016jx\n", voldata->reserved0088);
 	printf("    freemap_tid    0x%016jx\n", voldata->freemap_tid);
@@ -1133,14 +1133,14 @@ show_bref(hammer2_volume_data_t *voldata, int tab, int bi,
 		obrace = 0;
 		break;
 	case HAMMER2_BREF_TYPE_VOLUME:
-		printf("mirror_tid=%016jx freemap_tid=%016jx ",
-			media.voldata.mirror_tid,
+		printf("modify_tid=%016jx freemap_tid=%016jx ",
+			media.voldata.modify_tid,
 			media.voldata.freemap_tid);
 		printf("{\n");
 		break;
 	case HAMMER2_BREF_TYPE_FREEMAP:
-		printf("mirror_tid=%016jx freemap_tid=%016jx ",
-			media.voldata.mirror_tid,
+		printf("modify_tid=%016jx freemap_tid=%016jx ",
+			media.voldata.modify_tid,
 			media.voldata.freemap_tid);
 		printf("{\n");
 		break;

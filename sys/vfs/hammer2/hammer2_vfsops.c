@@ -368,7 +368,7 @@ hammer2_vfs_uninit(struct vfsconf *vfsp __unused)
  * The pmp can be passed in or loaded by this function using the chain and
  * inode data.
  *
- * pmp->modify_tid tracks new modify_tid transaction ids for front-end
+ * pmp->mirror_tid tracks new modify_tid transaction ids for front-end
  * transactions.  Note that synchronization does not use this field.
  * (typically frontend operations and synchronization cannot run on the
  * same PFS node at the same time).
@@ -1254,9 +1254,9 @@ next_hmp:
 
 		/*
 		 * Dummy-up vchain and fchain's modify_tid.  mirror_tid
-		 * is inherited from the volume header.
+		 * is inherited from the volume header's modify_tid.
 		 */
-		hmp->vchain.bref.mirror_tid = hmp->voldata.mirror_tid;
+		hmp->vchain.bref.mirror_tid = hmp->voldata.modify_tid;
 		hmp->vchain.bref.modify_tid = hmp->vchain.bref.mirror_tid;
 		hmp->vchain.pmp = spmp;
 		hmp->fchain.bref.mirror_tid = hmp->voldata.freemap_tid;
@@ -1299,7 +1299,7 @@ next_hmp:
 		 * creating PFSs.
 		 */
 		spmp->inode_tid = 1;
-		spmp->modify_tid = schain->bref.modify_tid + 1;
+		spmp->mirror_tid = schain->bref.modify_tid + 1;
 
 		/*
 		 * Sanity-check schain's pmp and finish initialization.
@@ -1985,13 +1985,13 @@ hammer2_vfs_root(struct mount *mp, struct vnode **vpp)
 
 			if (pmp->inode_tid < HAMMER2_INODE_START)
 				pmp->inode_tid = HAMMER2_INODE_START;
-			pmp->modify_tid =
+			pmp->mirror_tid =
 				xop->head.cluster.focus->bref.modify_tid + 1;
 #if 0
 			kprintf("PFS: Starting inode %jd\n",
 				(intmax_t)pmp->inode_tid);
 			kprintf("PMP focus good set nextino=%ld mod=%016jx\n",
-				pmp->inode_tid, pmp->modify_tid);
+				pmp->inode_tid, pmp->mirror_tid);
 #endif
 			wakeup(&pmp->iroot);
 
@@ -2178,20 +2178,20 @@ hammer2_recovery(hammer2_dev_t *hmp)
 	struct hammer2_recovery_elm *elm;
 	hammer2_chain_t *parent;
 	hammer2_tid_t sync_tid;
-	hammer2_tid_t mirror_tid;
+	hammer2_tid_t vol_tid;
 	int error;
 
 	hammer2_trans_init(hmp->spmp, 0);
 
 	sync_tid = hmp->voldata.freemap_tid;
-	mirror_tid = hmp->voldata.mirror_tid;
+	vol_tid = hmp->voldata.modify_tid;
 
 	kprintf("hammer2_mount: \"%s\": ", hmp->devrepname);
-	if (sync_tid >= mirror_tid) {
+	if (sync_tid >= vol_tid) {
 		kprintf("no recovery needed\n");
 	} else {
 		kprintf("freemap recovery %016jx-%016jx\n",
-			sync_tid + 1, mirror_tid);
+			sync_tid + 1, vol_tid);
 	}
 
 	TAILQ_INIT(&info.list);
@@ -3057,7 +3057,7 @@ hammer2_voldata_unlock(hammer2_dev_t *hmp)
  * Caller indicates that the volume header is being modified.  Flag
  * the related chain and adjust its transaction id.
  *
- * The transaction id is set to voldata.mirror_tid + 1, similar to
+ * The transaction id is set to voldata.modify_tid + 1, similar to
  * what hammer2_chain_modify() does.  Be very careful here, volume
  * data can be updated independently of the rest of the filesystem.
  */
@@ -3068,7 +3068,7 @@ hammer2_voldata_modify(hammer2_dev_t *hmp)
 		atomic_add_long(&hammer2_count_modified_chains, 1);
 		atomic_set_int(&hmp->vchain.flags, HAMMER2_CHAIN_MODIFIED);
 		hammer2_pfs_memory_inc(hmp->vchain.pmp);
-		hmp->vchain.bref.mirror_tid = hmp->voldata.mirror_tid + 1;
+		hmp->vchain.bref.mirror_tid = hmp->voldata.modify_tid + 1;
 	}
 }
 

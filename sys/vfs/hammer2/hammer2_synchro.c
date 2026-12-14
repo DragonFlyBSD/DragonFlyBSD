@@ -181,7 +181,7 @@ hammer2_primary_sync_thread(void *arg)
 
 		for (;;) {
 			int didbreak = 0;
-			/* XXX lock synchronize pmp->modify_tid */
+			/* XXX lock synchronize pmp->mirror_tid */
 			error = hammer2_sync_slaves(thr, pmp->iroot, &list, 1);
 			if (hammer2_debug & 0x8000) {
 				kprintf("sync_slaves error %d defer %p\n",

@@ -1266,7 +1266,7 @@ struct hammer2_pfs {
 	hammer2_inum_hash_t inumhash[HAMMER2_INUMHASH_SIZE];
 	long			inum_count;	/* #of inodes in inumhash */
 	int			flags;
-	hammer2_tid_t		modify_tid;	/* modify transaction id */
+	hammer2_tid_t		mirror_tid;	/* PFS transaction id */
 	hammer2_tid_t		inode_tid;	/* inode allocator */
 	uint8_t			pfs_nmasters;	/* total masters */
 	uint8_t			pfs_mode;	/* operating mode PFSMODE */

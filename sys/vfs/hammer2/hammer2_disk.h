@@ -1187,14 +1187,15 @@ struct hammer2_volume_data {
 	hammer2_off_t	allocator_beg;		/* 0070 Initial allocations */
 
 	/*
-	 * mirror_tid reflects the highest committed change for this
+	 * modify_tid reflects the highest committed change for this
 	 * block device regardless of whether it is to the super-root
-	 * or to a PFS or whatever.
+	 * or to a PFS or whatever.  (Called mirror_tid before; same
+	 * offset.)
 	 *
 	 * freemap_tid reflects the highest committed freemap change for
 	 * this block device.
 	 */
-	hammer2_tid_t	mirror_tid;		/* 0078 committed tid (vol) */
+	hammer2_tid_t	modify_tid;		/* 0078 committed tid (vol) */
 	hammer2_tid_t	reserved0080;		/* 0080 */
 	hammer2_tid_t	reserved0088;		/* 0088 */
 	hammer2_tid_t	freemap_tid;		/* 0090 committed tid (fmap) */

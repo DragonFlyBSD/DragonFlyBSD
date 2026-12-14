@@ -234,7 +234,7 @@ find_best_zone(void)
 			if ((voldata.magic != HAMMER2_VOLUME_ID_HBO) &&
 			    (voldata.magic != HAMMER2_VOLUME_ID_ABO))
 				continue;
-			broot.mirror_tid = voldata.mirror_tid;
+			broot.mirror_tid = voldata.modify_tid;
 			if (best_i < 0 || best.mirror_tid < broot.mirror_tid) {
 				best_i = i;
 				best = broot;

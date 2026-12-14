@@ -594,7 +594,7 @@ format_hammer2(hammer2_ondisk_t *fso, hammer2_mkfs_options_t *opt, int index)
 	}
 
 	voldata->sroot_blockset = sroot_blockset;
-	voldata->mirror_tid = 16;	/* all blockref mirror TIDs set to 16 */
+	voldata->modify_tid = 16;	/* all blockref mirror TIDs set to 16 */
 	voldata->freemap_tid = 16;	/* all blockref mirror TIDs set to 16 */
 	voldata->icrc_sects[HAMMER2_VOL_ICRC_SECT1] =
 			hammer2_icrc32((char *)voldata + HAMMER2_VOLUME_ICRC1_OFF,

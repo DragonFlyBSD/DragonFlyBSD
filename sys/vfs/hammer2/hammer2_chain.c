@@ -1693,7 +1693,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 	 *
 	 * NOTE: chain->pmp could be the device spmp.
 	 */
-	chain->bref.mirror_tid = hmp->voldata.mirror_tid + 1;
+	chain->bref.mirror_tid = hmp->voldata.modify_tid + 1;
 	if (mtid)
 		chain->bref.modify_tid = mtid;
 

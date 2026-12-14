@@ -557,7 +557,7 @@ hammer2_read_volume_header(struct vnode *devvp, const char *path,
 			continue;
 		}
 
-		if (zone == -1 || voldata->mirror_tid < vd->mirror_tid) {
+		if (zone == -1 || voldata->modify_tid < vd->modify_tid) {
 			*voldata = *vd;
 			zone = i;
 		}

@@ -364,7 +364,7 @@ h2disk_check(const char *devpath, cmd_callback callback1)
 		/* XXX multiple volumes currently unsupported */
 		if (voldata->nvolumes > 1)
 			break;
-		broot.mirror_tid = voldata->mirror_tid;
+		broot.mirror_tid = voldata->modify_tid;
 		if (best_i < 0 || best.mirror_tid < broot.mirror_tid) {
 			best_i = i;
 			best = broot;

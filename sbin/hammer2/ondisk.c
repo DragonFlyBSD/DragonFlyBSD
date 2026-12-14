@@ -97,14 +97,14 @@ hammer2_uninstall_volume(hammer2_volume_t *vol)
 
 /*
  * Locate a valid volume header.  If any of the four volume headers is good,
- * we have a valid volume header and choose the best one based on mirror_tid.
+ * we have a valid volume header and choose the best one based on modify_tid.
  */
 static int
 hammer2_read_volume_header(int fd, const char *path,
 			   hammer2_volume_data_t *voldata)
 {
 	hammer2_volume_data_t vd;
-	hammer2_tid_t mirror_tid = -1;
+	hammer2_tid_t modify_tid = -1;
 	hammer2_off_t size = check_volume(fd);
 	hammer2_crc32_t crc0, crc1;
 	const char *p;
@@ -177,9 +177,9 @@ hammer2_read_volume_header(int fd, const char *path,
 				path, i, crc0, crc1);
 			continue;
 		}
-		if (zone == -1 || mirror_tid < vd.mirror_tid) {
+		if (zone == -1 || modify_tid < vd.modify_tid) {
 			bcopy(&vd, voldata, sizeof(vd));
-			mirror_tid = vd.mirror_tid;
+			modify_tid = vd.modify_tid;
 			zone = i;
 		}
 	}

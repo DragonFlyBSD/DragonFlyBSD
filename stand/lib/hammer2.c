@@ -656,9 +656,9 @@ h2init(struct hammer2_fs *hfs)
 			break;
 		if (media.voldata.magic != HAMMER2_VOLUME_ID_HBO)
 			break;
-		if (best < 0 || best_tid < media.voldata.mirror_tid) {
+		if (best < 0 || best_tid < media.voldata.modify_tid) {
 			best = i;
-			best_tid = media.voldata.mirror_tid;
+			best_tid = media.voldata.modify_tid;
 		}
 	}
 #ifdef BOOT2
