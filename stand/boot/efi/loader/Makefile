@@ -1,11 +1,10 @@
 # $FreeBSD: head/sys/boot/efi/loader/Makefile 296769 2016-03-12 21:44:33Z emaste $
 
-MAN=
-
-MK_SSP=		no
+.include <bsd.dragonfly.mk>
 
 PROG=		loader.sym
 INTERNALPROG=
+NOMAN=
 WARNS?=		3
 
 # architecture-specific loader code
@@ -34,22 +33,12 @@ BOOT_DLOADER=	yes
 CFLAGS+=	-I${.CURDIR}
 CFLAGS+=	-I${.CURDIR}/arch/${MACHINE}
 CFLAGS+=	-I${.CURDIR}/../include
-CFLAGS+=	-I${.CURDIR}/../../../../sys/contrib/dev/acpica/source/include
-CFLAGS+=	-I${.CURDIR}/../../../../sys
+CFLAGS+=	-I${DF.SRCTOP}/sys/contrib/dev/acpica/source/include
+CFLAGS+=	-I${DF.SRCTOP}/sys
 CFLAGS+=	-I${.CURDIR}/../../pc32/libi386
 CFLAGS+=	-I${.CURDIR}/../../dloader
 CFLAGS+=	-I${.CURDIR}/../../../lib
 CFLAGS+=	-DNO_PCI -DEFI
-
-# make buildenv doesn't set DESTDIR, this means LIBSTAND
-# will be wrong when crossbuilding.
-.if exists(${.OBJDIR}/../../../lib/libstand.a)
-LIBSTAND=	${.OBJDIR}/../../../lib/libstand.a
-.endif
-
-.if exists(${.OBJDIR}/../../dloader/libdloader.a)
-LIBDLOADER=	${.OBJDIR}/../../dloader/libdloader.a
-.endif
 
 .if defined(EFI_STAGING_SIZE)
 CFLAGS+=	-DEFI_STAGING_SIZE=${EFI_STAGING_SIZE}
@@ -76,7 +65,7 @@ CLEANFILES+=	vers.c loader.efi
 
 NEWVERSWHAT=	"EFI loader" ${MACHINE}
 
-vers.c:	${.CURDIR}/../../common/newvers.sh ${.CURDIR}/../../efi/loader/version
+vers.c:	${.CURDIR}/../../common/newvers.sh ${.CURDIR}/version
 	sh ${.CURDIR}/../../common/newvers.sh ${.CURDIR}/version ${NEWVERSWHAT}
 
 NM?=		nm
@@ -103,6 +92,8 @@ loader.efi: ${PROG}
 		--output-target=${EFI_TARGET} ${.ALLSRC} ${.TARGET}
 
 LIBEFI=		${.OBJDIR}/../libefi/libefi.a
+LIBDLOADER=	${.OBJDIR}/../../dloader/libdloader.a
+LIBSTAND=	${.OBJDIR}/../../../lib/libstand.a
 
 DPADD=		${LIBEFI} ${LIBDLOADER} ${LIBSTAND} ${LDSCRIPT}
 LDADD=		${LIBEFI} ${LIBDLOADER} ${LIBSTAND}

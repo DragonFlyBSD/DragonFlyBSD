@@ -43,15 +43,13 @@ CFLAGS+=	-DLOADER_SPLITFS_SUPPORT
 CFLAGS+=	-DLOADER_GZIP_SUPPORT
 .endif
 
-# Always add MI sources 
+# Always add MI sources
 .PATH:		${.CURDIR}/../../common
-.include	<${.CURDIR}/../../common/Makefile.inc>
+.include	"${.CURDIR}/../../common/Makefile.inc"
 CFLAGS+=	-I${.CURDIR}/../../common
-CFLAGS+=	-I${.CURDIR}/../../.. -I.
 
 CLEANFILES+=	vers.c vers.o ${PROG}.list ${PROG}.bin ${PROG}.sym ${PROG}.help
 
-CFLAGS+=		-Wall
 COMPILER_LDFLAGS=	-nostdlib -static
 COMPILER_LDFLAGS+=	-Wl,--script,${.CURDIR}/../loader/loader.ldscript
 
@@ -60,11 +58,7 @@ LIBI386=	${.OBJDIR}/../libi386/libi386.a
 CFLAGS+=	-I${.CURDIR}/..
 
 # where to get libstand from
-#XXX need a better way to do this
-LIBSTAND=	${.CURDIR}/../../libstand32/libstand32.a
-.if !exists(${LIBSTAND})
 LIBSTAND=	${.OBJDIR}/../../libstand32/libstand32.a
-.endif
 CFLAGS+=	-I${.CURDIR}/../../../lib
 
 # BTX components
@@ -100,7 +94,7 @@ ${PROG}.help: help.common help.i386
 
 .PATH: ${.CURDIR}/../../dloader
 FILES=	${PROG}.help loader.conf loader-bootp.conf
-FILESDIR_loader.conf=	/boot/defaults
+FILESDIR_loader.conf=		/boot/defaults
 FILESDIR_loader-bootp.conf=	/boot/defaults
 
 .if !exists(${DESTDIR}/boot/dloader.rc)

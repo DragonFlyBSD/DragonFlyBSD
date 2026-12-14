@@ -1,9 +1,10 @@
 # $FreeBSD: head/sys/boot/efi/boot1/Makefile 296769 2016-03-12 21:44:33Z emaste $
 
-MAN=
+.include <bsd.dragonfly.mk>
 
 PROG=		boot1.sym
 INTERNALPROG=
+NOMAN=
 WARNS?=		6
 
 # architecture-specific loader code
@@ -15,10 +16,10 @@ SRCS=	boot1.c self_reloc.c start.S ufs_module.c hammer2_module.c
 CFLAGS+=	-I.
 CFLAGS+=	-I${.CURDIR}/../include
 CFLAGS+=	-I${.CURDIR}/../../../lib
-CFLAGS+=	-I${.CURDIR}/../../../../sys/contrib/dev/acpica/source/include
+CFLAGS+=	-I${DF.SRCTOP}/sys/contrib/dev/acpica/source/include
 CFLAGS+=	-I${.CURDIR}/../../../contrib/edk2/MdePkg/Include
 CFLAGS+=	-I${.CURDIR}/../../../contrib/edk2/MdeModulePkg/Include
-CFLAGS+=	-I${.CURDIR}/../../../../sys
+CFLAGS+=	-I${DF.SRCTOP}/sys
 CFLAGS+=	-DEFI_UFS_BOOT
 
 .if ${MACHINE_ARCH} == "x86_64"
@@ -55,18 +56,12 @@ CFLAGS+=	-fPIC
 LDFLAGS+=	-Wl,-znocombreloc
 .endif
 
-.if exists(${.OBJDIR}/../libefi/libefi.a)
-LIBEFI=		${.OBJDIR}/../libefi/libefi.a
-.endif
-.if exists(${.OBJDIR}/../../../lib/libstand.a)
-LIBSTAND=	${.OBJDIR}/../../../lib/libstand.a
-.endif
-
-#
 # Add libstand for the runtime functions used by the compiler - for example
 # __aeabi_* (arm) or __divdi3 (i386).
 # as well as required string and memory functions for all platforms.
 #
+LIBEFI=		${.OBJDIR}/../libefi/libefi.a
+LIBSTAND=	${.OBJDIR}/../../../lib/libstand.a
 DPADD+=		${LIBEFI} ${LIBSTAND}
 LDADD+=		${LIBEFI} ${LIBSTAND}
 

@@ -1,11 +1,11 @@
 # $FreeBSD: src/sys/boot/i386/boot2/Makefile,v 1.47 2003/06/26 03:51:57 peter Exp $
 
+.include <bsd.dragonfly.mk>
+
 BINDIR?=	/boot
 BINMODE=	444
 CLEANFILES=	boot \
 		sio.o
-
-CSTD?=		c99
 
 NM?=		nm
 NXCFLAGS=
@@ -14,7 +14,7 @@ NXLDFLAGS=
 .PATH: ${.CURDIR}/..
 .PATH: ${.CURDIR}/../../common
 .PATH: ${.CURDIR}/../../../lib
-.PATH: ${.CURDIR}/../../../../sys/libkern
+.PATH: ${DF.SRCTOP}/sys/libkern
 
 # A value of 0x80 enables LBA support.
 B1FLAGS=	0x80
@@ -31,10 +31,10 @@ BTX=	${.CURDIR}/../btx
 
 # These origins are taken from bootasm.h.
 #
-REL1 = `${.OBJDIR}/../asmdef/bootasmdef.nx BOOT1_ORIGIN`
-REL1D = `${.OBJDIR}/../asmdef/bootasmdef.nx -d BOOT1_ORIGIN`
-ORG1 = `${.OBJDIR}/../asmdef/bootasmdef.nx MEM_BIOS_LADDR`
-ORG1D = `${.OBJDIR}/../asmdef/bootasmdef.nx -d MEM_BIOS_LADDR`
+REL1=	`${.OBJDIR}/../asmdef/bootasmdef.nx BOOT1_ORIGIN`
+REL1D=	`${.OBJDIR}/../asmdef/bootasmdef.nx -d BOOT1_ORIGIN`
+ORG1=	`${.OBJDIR}/../asmdef/bootasmdef.nx MEM_BIOS_LADDR`
+ORG1D=	`${.OBJDIR}/../asmdef/bootasmdef.nx -d MEM_BIOS_LADDR`
 
 # WARNING!  The ORG2 calculation is the origin of boot2.bin relative to
 # the start of the BTX *USER* address space, not the start of physical
@@ -121,8 +121,6 @@ boot1$s.out: boot1$s.o bootasm.h
 boot1$s.o: boot1.S
 	${CC} ${CFLAGS} ${_ADDCFLAGS$s} -DFLAGS=${B1FLAGS} \
 		${BOOT_CCASM_FLAGS} ${.ALLSRC} -o ${.TARGET} -c
-
-#${.CURDIR}/../../common/ufsread.c ${.CURDIR}/../../../lib/hammer2.c
 
 boot2$s.s: boot2.c boot2$s.h ufsread.c hammer2.c scrc32.c
 	${CC} ${CFLAGS} ${_ADDCFLAGS$s} -S -o boot2$s.s.tmp ${.CURDIR}/boot2.c
