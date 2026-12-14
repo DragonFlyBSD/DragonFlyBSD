@@ -5,15 +5,9 @@
  * See LICENSE
  */
 
-#ifdef __FreeBSD__
-/* For vsnprintf(3) */
 #define _XOPEN_SOURCE 600
-#else
-#define _XOPEN_SOURCE 500
 #define _XOPEN_SOURCE_EXTENDED
-#define _XOPEN_VERSION 500
 #define _DEFAULT_SOURCE
-#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
@@ -45,7 +39,7 @@
 #define PAM_AUTHTOK_RECOVERY_ERR	PAM_AUTHTOK_RECOVER_ERR
 #endif
 
-#if (defined(__sun) || defined(__hpux)) && \
+#if (defined(__sun) || defined(__hpux) || defined(_AIX)) && \
     !defined(LINUX_PAM) && !defined(_OPENPAM)
 /* Sun's PAM doesn't use const here, while Linux-PAM and OpenPAM do */
 #define lo_const
@@ -296,7 +290,7 @@ static int am_root(pam_handle_t *pamh)
 		return 0;
 	service = item;
 
-	return !strcmp(service, "passwd");
+	return !strcmp(service, "passwd") || !strcmp(service, "chpasswd");
 }
 
 PAM_EXTERN int pam_sm_chauthtok(pam_handle_t *pamh, int flags,
@@ -499,7 +493,7 @@ retry:
 
 	check_reason = NULL; /* unused */
 	if (status == PAM_SUCCESS &&
-	    (!randompass || !strstr(trypass, randompass)) &&
+	    (!randompass || strcmp(trypass, randompass)) &&
 	    (randomonly ||
 	     (check_reason = passwdqc_check(&params.qc, trypass, oldpass, pw)))) {
 		if (randomonly)
