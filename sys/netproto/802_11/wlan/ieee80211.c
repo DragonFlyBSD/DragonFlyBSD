@@ -776,6 +776,7 @@ ieee80211_vap_detach(struct ieee80211vap *vap)
 	 */
 	ieee80211_draintask(ic, &vap->iv_nstate_task);
 	ieee80211_draintask(ic, &vap->iv_swbmiss_task);
+	ieee80211_draintask(ic, &ic->ic_parent_task);
 
 #if defined(__DragonFly__)
 	/* XXX hmm, not sure what we should do here */
