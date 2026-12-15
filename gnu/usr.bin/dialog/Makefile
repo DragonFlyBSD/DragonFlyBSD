@@ -1,4 +1,5 @@
-.PATH:	${.CURDIR}/../../../contrib/dialog
+.include <bsd.dragonfly.mk>
+.PATH:	${DF.SRCTOP}/contrib/dialog
 
 PROG=	dialog
 

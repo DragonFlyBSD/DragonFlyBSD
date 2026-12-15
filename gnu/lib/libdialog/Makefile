@@ -1,4 +1,5 @@
-CONTRIBDIR=	${.CURDIR}/../../../contrib/dialog
+.include <bsd.dragonfly.mk>
+CONTRIBDIR=	${DF.SRCTOP}/contrib/dialog
 .PATH:	${CONTRIBDIR}
 
 LIB=	dialog

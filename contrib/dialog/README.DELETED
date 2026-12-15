@@ -8,8 +8,8 @@ demo.pl
 dialog-config.in
 dialog.lsm
 dialog.pl
+gen-pkgconfig.in
 headers-sh.in
-headers.sh
 install-sh
 makefile.in
 package/
