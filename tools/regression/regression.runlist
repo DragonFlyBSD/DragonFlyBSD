@@ -3,6 +3,7 @@ usr.sbin/installer/libaura/dict1/dict1		userland	defaults
 usr.sbin/installer/libaura/dict2/dict2		userland	defaults
 usr.sbin/installer/libaura/dict3/dict3		userland	defaults
 usr.sbin/installer/libaura/fspred1/fspred1	userland	defaults
+usr.sbin/installer/libinstaller/storage1/storage1	userland	defaults
 usr.sbin/installer/flow/smoke1/smoke1		userland	timeout=60
 usr.sbin/installer/flow/uefi_hammer2/uefi_hammer2	userland	timeout=300
 usr.sbin/installer/flow/wipe_slice/wipe_slice	userland	timeout=60

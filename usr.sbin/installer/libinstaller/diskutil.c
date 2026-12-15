@@ -328,7 +328,8 @@ disk_get_geometry(const struct disk *d, int *cyl, int *hd, int *sec)
 }
 
 /*
- * Free the memory allocated to hold the set of disk descriptions.
+ * Free the memory allocated to hold the set of disk descriptions,
+ * and clear the selection, which points into it.
  */
 void
 disks_free(struct storage *s)
@@ -346,6 +347,8 @@ disks_free(struct storage *s)
 
 	s->disk_head = NULL;
 	s->disk_tail = NULL;
+	s->selected_disk = NULL;
+	s->selected_slice = NULL;
 }
 
 /*
