@@ -63,9 +63,6 @@ parametrized.h: MKparametrized.sh Caps
 init_keytry.h: make_keys keys.list
 	./make_keys keys.list > ${.TARGET}
 
-make_keys: make_keys.c names.c ncurses_def.h ${VERSION_MAP} ${HEADERS}
-	${NXCC} ${NXCFLAGS:N-flto:N-W*} -static ${NCURSESTINFODIR}/make_keys.c ${NXLDLIBS} -o ${.TARGET}
-
 keys.list: MKkeys_list.sh Caps
 	sh ${NCURSESTINFODIR}/MKkeys_list.sh ${TERMINFO_CAPS} | LC_ALL=C sort > ${.TARGET}
 
@@ -78,17 +75,22 @@ codes.c: MKcodes.awk Caps
 comp_captab.c: make_hash MKcaptab.sh MKcaptab.awk Caps
 	sh -e ${NCURSESTINFODIR}/MKcaptab.sh awk 1 ${NCURSESTINFODIR}/MKcaptab.awk ${TERMINFO_CAPS} > ${.TARGET}
 
-make_hash: make_hash.c hashsize.h ncurses_def.h ${HEADERS}
-	${NXCC} ${NXCFLAGS:N-flto:N-W*} -static -DMAIN_PROGRAM ${NCURSESTINFODIR}/make_hash.c ${NXLDLIBS} -o ${.TARGET}
+# MKcaptab.sh invokes ./make_hash directly.
+make_keys: make_keys.c names.c
+make_hash: make_hash.c hashsize.h
+make_keys make_hash: ncurses_def.h ${HEADERS} ../Makefile.tools
+	+${MAKE} -C ${.CURDIR} -f ../Makefile.tools \
+	    LDFLAGS= ${ENABLE_WIDEC:D-DENABLE_WIDEC} ${.TARGET}.nx
+	mv -f ${.TARGET}.nx ${.TARGET}
 
 expanded.c: MKexpanded.sh ${GENHDRS_NWP}
-	${NXENV} sh ${NCURSESSERIALDIR}/MKexpanded.sh "${CC}" -E ${NXCFLAGS:N-W*} > ${.TARGET}
+	${NXENV} sh ${NCURSESSERIALDIR}/MKexpanded.sh "${HOST_CC:U${CC}}" -E ${NXCFLAGS:N-W*} > ${.TARGET}
 
 fallback.c: MKfallback.sh
 	sh ${NCURSESTINFODIR}/MKfallback.sh /usr/share/terminfo ${NCURSESDIR}/misc/terminfo.src tic infocmp > ${.TARGET}
 
 lib_gen.c: MKlib_gen.sh curses.h ncurses_def.h term.h
-	${NXENV} sh ${NCURSESBASEDIR}/MKlib_gen.sh "${CC} -E ${NXCFLAGS:N-W*}" awk generated <curses.h > ${.TARGET}
+	${NXENV} sh ${NCURSESBASEDIR}/MKlib_gen.sh "${HOST_CC:U${CC}} -E ${NXCFLAGS:N-W*}" awk generated <curses.h > ${.TARGET}
 
 lib_keyname.c: MKkeyname.awk keys.list
 	awk -f ${NCURSESBASEDIR}/MKkeyname.awk bigstrings=1 keys.list > ${.TARGET}
@@ -102,7 +104,8 @@ SRCS_ALL+=	${GENHDRS_NWP}
 .if defined(ZNCURSES) || defined(ZTIC)
 SRCS_ALL+=	${GENHDRS_NWB} ${GENSRCS_NWB}
 CLEANFILES+=	${GENHDRS_NWB} ${GENSRCS_NWB}
-CLEANFILES+=	make_keys make_hash keys.list
+CLEANFILES+=	make_keys make_hash make_keys.no make_hash.no keys.list
+CLEANFILES+=	make_keys.nx make_hash.nx
 .endif
 .if defined(ZNCURSES)
 SRCS_ALL+=	${GENSRCS_NW} ${GENHDRS_NW}

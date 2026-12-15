@@ -1,0 +1,13 @@
+PROGS=		make_keys make_hash
+WARNS=		1
+CFLAGS+=	-DDRAGONFLY_NATIVE
+CFLAGS_make_hash= -DMAIN_PROGRAM
+
+.include <bsd.init.mk>
+.PATH:		${NCURSESTINFODIR}
+
+# The calling makefile tracks the generated headers.
+make_keys.no make_hash.no: FORCE
+FORCE: .PHONY
+
+.include <bsd.hostprog.mk>
