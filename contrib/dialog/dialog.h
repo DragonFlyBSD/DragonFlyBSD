@@ -1,9 +1,9 @@
 /*
- *  $Id: dialog.h,v 1.308 2022/04/03 22:38:16 tom Exp $
+ *  $Id: dialog.h,v 1.313 2026/01/02 11:28:17 tom Exp $
  *
  *  dialog.h -- common declarations for all dialog modules
  *
- *  Copyright 2000-2021,2022	Thomas E. Dickey
+ *  Copyright 2000-2025,2026	Thomas E. Dickey
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU Lesser General Public License, version 2.1
@@ -135,11 +135,13 @@
 #define DLG_EXIT_ITEM_HELP	4	/* actually DLG_EXIT_HELP */
 #define DLG_EXIT_TIMEOUT	5
 
-#define MARGIN 1	/* width of the line drawn around each box */
-#define GUTTER 2	/* minimum columns between name/description in menu */
-#define SHADOW_ROWS 1	/* rows to reserve for window's shadow */
-#define SHADOW_COLS 2	/* columns to reserve for window's shadow */
-#define ARROWS_COL  5	/* distance from left margin to up/down arrows */
+#define PROMPT_ROWS  1	/* rows to allow for subtitle/caption/prompt */
+#define BUTTON_ROWS  1	/* rows to allow for buttons */
+#define MARGIN       1	/* width of the line drawn around each box */
+#define GUTTER       2	/* minimum columns between name/description in menu */
+#define SHADOW_ROWS  1	/* rows to reserve for window's shadow */
+#define SHADOW_COLS  2	/* columns to reserve for window's shadow */
+#define ARROWS_COL   5	/* distance from left margin to up/down arrows */
 
 #define DEFAULT_SEPARATE_STR "\t"
 #define DEFAULT_ASPECT_RATIO 9
@@ -354,6 +356,8 @@ typedef struct {
     /* 1.3-20190724 */
     bool had_resize;		/* ERR may follow KEY_RESIZE when polling */
 #endif
+    /* 1.3-20240307 */
+    int color_mode;		/* use colors in textbox, etc? */
 } DIALOG_STATE;
 
 extern DIALOG_STATE dialog_state;
@@ -448,7 +452,7 @@ typedef struct {
     bool no_hot_list;		/* option "--no-hot-list" */
 } DIALOG_VARS;
 
-#define USE_ITEM_HELP(s)        (dialog_vars.item_help && (s) != 0)
+#define USE_ITEM_HELP(s)        (dialog_vars.item_help && (s) != NULL)
 
 /*
  * Some settings change the number of data items per row which dialog reads
@@ -710,6 +714,7 @@ extern void dlg_item_help(const char * /*txt*/);
 extern void dlg_keep_tite(FILE * /*output */);
 extern void dlg_print_autowrap(WINDOW * /*win*/, const char * /*prompt*/, int /*height*/, int /*width*/);
 extern void dlg_print_listitem(WINDOW * /*win*/, const char * /*text*/, int /*climit*/, bool /*first*/, int /*selected*/);
+extern void dlg_print_nowrap(WINDOW * /*win*/, const char * /*line*/, int /*width*/);
 extern void dlg_print_size(int /*height*/, int /*width*/);
 extern void dlg_print_text(WINDOW * /*win*/, const char * /*txt*/, int /*len*/, chtype * /*attr*/);
 extern void dlg_put_backtitle(void);
