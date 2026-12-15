@@ -43,6 +43,7 @@
 
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -149,7 +150,7 @@ survey_storage(struct i_fn_args *a)
 	char *disk, *disk_ptr;
 	struct commands *cmds;
 	struct command *cmd;
-	FILE *f;
+	FILE *f = NULL;
 	char *filename;
 	struct disk *d = NULL;
 	int number = 0;
@@ -162,9 +163,19 @@ survey_storage(struct i_fn_args *a)
 	size_t rk_len;
 	struct partinfo diskpart;
 	char diskpath[PATH_MAX];
+	const char *testfile;
 
 	sleep(1);		/* give devfs time to probe */
 	disks_free(a->s);
+
+	/*
+	 * The installer's regression tests (tools/regression/usr.sbin/
+	 * installer) give a recorded survey instead of probing this system.
+	 */
+	if ((testfile = getenv("INSTALLER_SURVEY_FILE")) != NULL) {
+		filename = strdup(testfile);
+		goto parse;
+	}
 
 	len = sizeof(mem);
 	if (sysctlbyname("hw.physmem", &mem, &len, NULL, 0) < 0) {
@@ -295,7 +306,8 @@ survey_storage(struct i_fn_args *a)
 	 * Now read in and parse the file that those commands just created.
 	 */
 	asprintf(&filename, "%ssurvey.txt", a->tmp);
-	if ((f = fopen(filename, "r")) == NULL)
+parse:
+	if (filename == NULL || (f = fopen(filename, "r")) == NULL)
 		failure |= 1;
 	free(filename);
 
@@ -309,6 +321,11 @@ survey_storage(struct i_fn_args *a)
 			while (d != NULL && strcmp(line, "@END") != 0 && fgets_chomp(line, 255, f)) {
 				disk_set_desc(d, line);
 			}
+		} else if (strcmp(line, "@MEMORY") == 0) {
+			/* Only in recorded surveys: RAM in MB. */
+			if (fgets_chomp(line, 255, f))
+				storage_set_memsize(a->s,
+				    strtoul(line, NULL, 10));
 		} else if (strcmp(line, "@SERNO") == 0) {
 			fgets_chomp(line, 255, f);
 			if (line[0] != '\0' && strcmp(line, "@END") != 0)
