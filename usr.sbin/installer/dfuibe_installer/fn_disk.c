@@ -417,7 +417,7 @@ fn_wipe_start_of_disk(struct i_fn_args *a)
 }
 
 /*
- * Wipes the start of the selected slice.
+ * Asks for a disk and a slice on it, and wipes the start of the slice.
  */
 void
 fn_wipe_start_of_slice(struct i_fn_args *a)
@@ -432,6 +432,9 @@ fn_wipe_start_of_slice(struct i_fn_args *a)
 	    "However, this is a rather drastic action to take, so it is not "
 	    "recommended unless you are otherwise encountering problems.");
 	a->cancel_desc = _("Return to Utilities Menu");
+	fn_select_disk(a);
+	if (!a->result)
+		return;
 	fn_select_slice(a);
 	if (!a->result)
 		return;

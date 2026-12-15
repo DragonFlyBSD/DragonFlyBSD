@@ -1,0 +1,2 @@
+rm -f /tmp/env.before /tmp/env.after
+dd if=/dev/zero of=/dev/da0s1 bs=32k count=16
