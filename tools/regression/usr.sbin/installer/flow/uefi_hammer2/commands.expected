@@ -1,0 +1,116 @@
+rm -f /tmp/env.before /tmp/env.after
+dd if=/dev/zero of=/dev/da0 bs=32k count=16
+gpt destroy da0
+gpt create -f da0
+gpt add -i 0 -s 262144 -t efi da0
+gpt add -i 1 -t dragonfly da0
+newfs_msdos -F 32 -c 2 -L EFI -m 0xf8 da0s0
+mount_msdos /dev/da0s0 ROOT/mnt
+mkdir -p ROOT/mnt/EFI/BOOT
+cp ROOT//boot/boot1.efi ROOT/mnt/EFI/BOOT/BOOTX64.EFI
+umount ROOT/mnt
+swapinfo -k
+disklabel64 -W da0s1
+dd if=/dev/zero of=/dev/da0s1 bs=32k count=16
+disklabel64 -B -r -w da0s1
+disklabel64 -r da0s1
+disklabel64 -R -B -r da0s1 ROOT/tmp/install.disklabel
+	| 16 partitions:
+	| #          size     offset    fstype
+	|   a:	1024M	0	4.2BSD
+	|   b:	8192M	*	swap
+	|   d:	68G	*	HAMMER2
+	|   e:	*	*	HAMMER2
+disklabel64 da0s1
+newfs -i 65536 /dev/serno/TESTDISK0.s1a
+newfs_hammer2 /dev/serno/TESTDISK0.s1d
+newfs_hammer2 /dev/serno/TESTDISK0.s1e
+swapinfo -k
+swapon /dev/serno/TESTDISK0.s1b
+mkdir -p ROOT/mnt/
+mount_hammer2 /dev/serno/TESTDISK0.s1d ROOT/mnt/
+mkdir -p ROOT/mnt/build
+mount_hammer2 /dev/serno/TESTDISK0.s1e ROOT/mnt/build
+mkdir -p ROOT/mnt/boot
+mount /dev/serno/TESTDISK0.s1a ROOT/mnt/boot
+dumpon off
+dumpon -v /dev/serno/TESTDISK0.s1b
+mkdir -p ROOT/mnt/build/usr.obj
+mkdir -p ROOT/mnt/usr/obj
+mount_null ROOT/mnt/build/usr.obj ROOT/mnt/usr/obj
+mkdir -p ROOT/mnt/build/var.crash
+mkdir -p ROOT/mnt/var/crash
+mount_null ROOT/mnt/build/var.crash ROOT/mnt/var/crash
+mkdir -p ROOT/mnt/build/var.cache
+mkdir -p ROOT/mnt/var/cache
+mount_null ROOT/mnt/build/var.cache ROOT/mnt/var/cache
+mkdir -p ROOT/mnt/build/var.spool
+mkdir -p ROOT/mnt/var/spool
+mount_null ROOT/mnt/build/var.spool ROOT/mnt/var/spool
+mkdir -p ROOT/mnt/build/var.log
+mkdir -p ROOT/mnt/var/log
+mount_null ROOT/mnt/build/var.log ROOT/mnt/var/log
+mkdir -p ROOT/mnt/build/var.tmp
+mkdir -p ROOT/mnt/var/tmp
+mount_null ROOT/mnt/build/var.tmp ROOT/mnt/var/tmp
+mkdir -p ROOT/mnt/tmp
+chmod 1777 ROOT/mnt/tmp
+mount_tmpfs dummy ROOT/mnt/tmp
+cpdup -o -vvv -u ROOT/COPYRIGHT ROOT/mnt/COPYRIGHT
+cpdup -o -vvv -u ROOT/bin ROOT/mnt/bin
+cpdup -o -vvv -u ROOT/boot ROOT/mnt/boot
+cpdup -o -vvv -u ROOT/compat ROOT/mnt/compat
+cpdup -o -vvv -u ROOT/etc ROOT/mnt/etc
+cpdup -o -vvv -u ROOT/lib ROOT/mnt/lib
+cpdup -o -vvv -u ROOT/libexec ROOT/mnt/libexec
+cpdup -o -vvv -u ROOT/root ROOT/mnt/root
+cpdup -o -vvv -u ROOT/sbin ROOT/mnt/sbin
+cpdup -o -vvv -u ROOT/tmp ROOT/mnt/tmp
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/Makefile ROOT/mnt/usr/Makefile
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/bin ROOT/mnt/usr/bin
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/games ROOT/mnt/usr/games
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/include ROOT/mnt/usr/include
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/lib ROOT/mnt/usr/lib
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/libdata ROOT/mnt/usr/libdata
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/libexec ROOT/mnt/usr/libexec
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/local ROOT/mnt/usr/local
+mkdir -p ROOT/mnt/usr/local
+cpdup -o -vvv -u ROOT/usr/local/etc ROOT/mnt/usr/local/etc
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/obj ROOT/mnt/usr/obj
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/sbin ROOT/mnt/usr/sbin
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/share ROOT/mnt/usr/share
+mkdir -p ROOT/mnt/usr
+cpdup -o -vvv -u ROOT/usr/src ROOT/mnt/usr/src
+cpdup -o -vvv -u ROOT/var ROOT/mnt/var
+cpdup -o -vvv -u ROOT/var/log ROOT/mnt/var/log
+cpdup -o -vvv -u ROOT/var/tmp ROOT/mnt/var/tmp
+mtree -deiU -f ROOT/etc/mtree/BSD.var.dist -p ROOT/mnt/var
+ln -s usr/src/sys ROOT/mnt/sys
+mkdir -p ROOT/mnt/home
+rm -f ROOT/mnt/boot/loader.conf
+rm -f ROOT/mnt/tmp/install.log
+rm -f ROOT/mnt/tmp/t[12]
+rm -f ROOT/mnt/tmp/test_in
+rm -f ROOT/mnt/tmp/test_out
+pwd_mkdb -p -d ROOT/mnt/etc ROOT/mnt/etc/master.passwd
+mkdir ROOT/mnt/proc
+mkdir ROOT/mnt/dev
+mkdir ROOT/mnt/mnt
+disklabel64 da0s1
+cp ROOT/tmp/install.log ROOT/mnt/var/log/install.log
+chmod 600 ROOT/mnt/var/log/install.log
+disklabel64 -B da0s1
+dumpon off
+swapinfo
+ls -1 /dev/mapper

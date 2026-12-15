@@ -1,0 +1,13 @@
+# Device		Mountpoint	FStype	Options		Dump	Pass#
+/dev/serno/TESTDISK0.s1a		/boot		ufs	rw		2	2
+/dev/serno/TESTDISK0.s1b		none		swap	sw		0	0
+/dev/serno/TESTDISK0.s1d		/		hammer2	rw		1	1
+/dev/serno/TESTDISK0.s1e		/build		hammer2	rw		2	2
+/build/usr.obj	/usr/obj		null	rw		0	0
+/build/var.crash	/var/crash		null	rw		0	0
+/build/var.cache	/var/cache		null	rw		0	0
+/build/var.spool	/var/spool		null	rw		0	0
+/build/var.log	/var/log		null	rw		0	0
+/build/var.tmp	/var/tmp		null	rw		0	0
+tmpfs	/tmp		tmpfs	rw		0	0
+proc			/proc		procfs	rw		0	0

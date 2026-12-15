@@ -1,0 +1,41 @@
+Test harness for the installer's flow tests (../flow).
+
+A flow test runs the real backend, dfuibe_installer's flow(), in a child
+process and answers its forms with a scripted test frontend, so a whole
+install or configuration runs without a disk or the system being
+touched.
+
+  check.h	CHECK() and CHECK_MSG() count checks and print the failed
+		ones; check_done() gives the exit status.
+  tfe.c		The scripted frontend: answers each form from a list of
+		{ form id, action id, fields } steps, accepting the form's
+		own rows (defaults), and stops at a form it did not expect,
+		printing its id, actions and text.
+  inst.c	Makes a test root (mkroot.sh), starts the backend with it
+		as its -o root, waits, compares output with expected files
+		and cleans up.
+  mkroot.sh	The test root: each command in cmdnames.conf is a stub,
+		the source tree sources.conf names is an empty skeleton.
+  stub.sh	The stub.  Read-only tools (awk, echo, grep, ...) run for
+		real and are not recorded.  Every other command is recorded
+		in the root's commands.log, with the root shown as ROOT/;
+		tools that change files (cp, cpdup, mkdir, rm, ...) then run
+		on paths inside the root only, the rest (fdisk, gpt, newfs*,
+		mount*, cryptsetup, pw, date, ...) just succeed.  A label
+		given to "disklabel64 -R" is copied into the log.
+
+The disk survey reads a recorded survey (survey.txt in the test's
+directory, through INSTALLER_SURVEY_FILE) instead of probing the
+system; "@MEMORY" gives the RAM size in MB.
+
+Environment:
+  INSTALLER_TEST_FAIL	"name=status ...": these commands fail.
+  INSTALLER_TEST_KEEP	Keep the test root (/tmp/insttest.*).
+
+To write a test, start from flow/uefi_hammer2: list the steps you know,
+run it, and the frontend prints the next form it did not expect.
+Expected files are the installer's current behaviour; a change that
+alters them on purpose updates them in the same commit.
+
+The tests need no root and run under dfregress(8) from
+tools/regression/regression.runlist.

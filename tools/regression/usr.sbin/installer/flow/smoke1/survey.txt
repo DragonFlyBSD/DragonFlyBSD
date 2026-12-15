@@ -1,0 +1,16 @@
+@MEMORY
+4096
+@DISK
+da0
+@DESC
+da0: 102400MB
+@END
+@SERNO
+TESTDISK0
+@END
+@SLICES
+/dev/da0: 13054 cyl 255 hd 63 sec
+Part        Start        Size Type Flags
+   1:           1   209715199 0xee 0x00
+@END
+.
