@@ -1,6 +1,6 @@
 '\" t
-.\" $Id: dialog.3,v 1.143 2022/06/15 20:15:28 tom Exp $
-.\" Copyright 2005-2021,2022  Thomas E. Dickey
+.\" $Id: dialog.3,v 1.150 2025/12/22 22:22:18 tom Exp $
+.\" Copyright 2005-2024,2025  Thomas E. Dickey
 .\"
 .\" This program is free software; you can redistribute it and/or modify
 .\" it under the terms of the GNU Lesser General Public License, version 2.1
@@ -22,6 +22,12 @@
 .ds l dialog
 .ds L Dialog
 .ds D DIALOG
+.\"
+.ie n .ds CW R
+.el   \{
+.ie \n(.g .ds CW CR
+.el       .ds CW CW
+.\}
 .
 .de ES
 .ne 8
@@ -31,7 +37,7 @@
 .RS +7
 .PP
 .nf
-.ft CW
+.ft \*(CW
 ..
 .de Ee
 .fi
@@ -43,13 +49,25 @@
 .ie n  .IP \(bu 4
 .el    .IP \(bu 2
 ..
-.ie \n(.g .ds `` \(lq
-.el       .ds `` ``
-.ie \n(.g .ds '' \(rq
-.el       .ds '' ''
-.TH \*D 3 "" "$Date: 2022/06/15 20:15:28 $"
+.
+.ie \n(.g \{\
+.ds `` \(lq
+.ds '' \(rq
+.ds '  \(aq
+.\}
+.el \{\
+.ie t .ds `` ``
+.el   .ds `` ""
+.ie t .ds '' ''
+.el   .ds '' ""
+.ie t .ds '  \(aq
+.el   .ds '  '
+.\}",
+.
+.TH \*D "" 2025-12-22 "" "Library calls"
 .SH NAME
-dialog \- widgets and utilities for the \*p program
+dialog \-
+widgets and utilities for the \*p program
 .SH SYNOPSIS
 .B cc [ flag ... ] file ...  \-l\*l [ library ... ]
 .br
@@ -122,7 +140,7 @@ are used for convenience in building the library or main program.
 These include definitions based on the generated \fI<dlg_config.h>\fP header.
 .
 .\" ************************************************************************
-.SH DATA STRUCTURES
+.SH "DATA STRUCTURES"
 All of the global data for the \fB\*l\fP library is stored in
 a few structures:
 \fIDIALOG_STATE\fP, \fIDIALOG_VARS\fP and \fIDIALOG_COLORS\fP.
@@ -324,9 +342,7 @@ accepting options to invoke each widget.
 Most of the \fIDIALOG_VARS\fP members are set directly from \fB\*p\fP's
 command-line options:
 .\" ---------------------------------------------------------------------------
-.SH
-DIALOG_VARS
-.PP
+.SH DIALOG_VARS
 In contrast to \fBDIALOG_STATE\fP, the members of \fBDIALOG_VARS\fP
 are set by command-line options in \fB\*p\fP.
 .\" ---------------------------------------------------------------------------
@@ -528,10 +544,17 @@ The given string overrides the label used for \*(``Help\*('' buttons.
 This corresponds to the command-line option "\fB\-\-hline\fP \fIstring\/\fP".
 The given string is displayed in the bottom of dialog windows,
 like a subtitle.
+.PP
+Scrollable windows have an indicator near the left side of the widget,
+and a corresponding space is reserved on the right side.
+This limits the amount of text which can be displayed to 9 columns less
+than the window width.
+If insufficient space is available,
+no text is shown.
 .\" ---------------------------------------------------------------------------
 .SS .help_status
 This corresponds to the command-line option "\fB\-\-help\-status\fP".
-If true, and the the help-button is selected,
+If true, and the help-button is selected,
 writes the checklist or radiolist information
 after the item-help \*(``HELP\*('' information.
 This can be used to reconstruct the state of a checklist after processing
@@ -1518,7 +1541,7 @@ is the desired width of the box.
 If zero, the height is based on the screen size.
 .
 .\" ************************************************************************
-.SH UTILITY FUNCTIONS
+.SH "UTILITY FUNCTIONS"
 Most functions that implement lower-level
 functionality for the command-line \fB\*p\fP
 program or widgets, have names beginning "\fIdlg_\fP".
@@ -2097,7 +2120,6 @@ DLGK_PAGE_PREV or
 .br
 DLGK_PAGE_NEXT.
 .RE
-.fi
 .LP
 Some widgets use these key bindings for scrolling the prompt-text up and
 down, to allow for display in very small windows.
@@ -3196,6 +3218,32 @@ is a list of (pointers to) button labels terminated by a null pointer.
 .B int \fIbutton
 is the current button index
 .\" ---------------------------------------------------------------------------
+.SS dlg_print_line
+Print one line of the prompt in the window within the limits of the
+specified right margin.
+The line will end on a word boundary and a pointer
+to the start of the next line is returned, or a NULL pointer if the end of
+*prompt is reached.
+.TP 5
+.B WINDOW *\fIwin
+is the window to update.
+.TP 5
+.B chtype *\fIattr
+holds the starting attributes, and is updated to reflect the final attributes
+applied to the string.
+.TP 5
+.B const char *\fIprompt
+is the string to print
+.TP 5
+.B int \fIlm
+is the left margin.
+.TP 5
+.B int \fIrm
+is the right margin
+.TP 5
+.B int *\fIx
+returns the ending x-ordinate.
+.\" ---------------------------------------------------------------------------
 .SS dlg_print_listitem
 This is a helper function used for the various \*(``list\*('' widgets,
 e.g., checklist, menu, buildlist, treeview.
@@ -3221,6 +3269,20 @@ and the first character of the value should be highlighted.
 .TP 5
 .B int \fIselected
 nonzero if the text should be displayed using the \*(``selected\*('' colors
+.\" ---------------------------------------------------------------------------
+.SS dlg_print_nowrap
+Print the \fIline\fP within the given \fIwidth\fP, without wrapping.
+Fill the remainder of the width with spaces.
+.TP 5
+.B WINDOW *\fIwin
+the window in which to display the text
+.TP 5
+.B const char *\fIlin
+the value to display
+.TP 5
+.B int \fIwidth
+the number of columns available for printing the text,
+including a margin.
 .\" ---------------------------------------------------------------------------
 .SS dlg_print_scrolled
 This is a wrapper for \fBdlg_print_autowrap\fP which allows the user
@@ -3250,32 +3312,6 @@ is the width that the wrapping should occur in
 .B int \fIpauseopt
 is true if the extra functionality for scrolling should be enabled.
 If false, this calls \fBdlg_print_autowrap\fP without doing any scrolling.
-.\" ---------------------------------------------------------------------------
-.SS dlg_print_line
-Print one line of the prompt in the window within the limits of the
-specified right margin.
-The line will end on a word boundary and a pointer
-to the start of the next line is returned, or a NULL pointer if the end of
-*prompt is reached.
-.TP 5
-.B WINDOW *\fIwin
-is the window to update.
-.TP 5
-.B chtype *\fIattr
-holds the starting attributes, and is updated to reflect the final attributes
-applied to the string.
-.TP 5
-.B const char *\fIprompt
-is the string to print
-.TP 5
-.B int \fIlm
-is the left margin.
-.TP 5
-.B int \fIrm
-is the right margin
-.TP 5
-.B int *\fIx
-returns the ending x-ordinate.
 .\" ---------------------------------------------------------------------------
 .SS dlg_prev_ok_buttonindex
 Find the previous button index in the list from \fBdlg_ok_labels\fP.
@@ -3840,9 +3876,9 @@ Usually it is the standard error, but
 if \fB\-\-stdout\fP or \fB\-\-output\-fd\fP is used, it may be anything.
 .
 .\" ************************************************************************
-.SH SEE ALSO
-\fB\*p\fP(1).
+.SH AUTHORS
+Thomas E.\& Dickey
 .
 .\" ************************************************************************
-.SH AUTHOR
-Thomas E.\& Dickey
+.SH SEE ALSO
+\fB\*p\fP(1).

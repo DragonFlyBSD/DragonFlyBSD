@@ -1,9 +1,9 @@
 /*
- *  $Id: textbox.c,v 1.128 2022/04/03 22:38:16 tom Exp $
+ *  $Id: textbox.c,v 1.136 2025/01/09 22:33:20 tom Exp $
  *
  *  textbox.c -- implements the text box
  *
- *  Copyright 2000-2021,2022	Thomas E. Dickey
+ *  Copyright 2000-2024,2025	Thomas E. Dickey
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU Lesser General Public License, version 2.1
@@ -209,7 +209,7 @@ read_high(MY_OBJ * obj, size_t size_read)
 }
 
 static long
-find_first(MY_OBJ * obj, char *buffer, long length)
+find_first(const MY_OBJ * obj, const char *buffer, long length)
 {
     long result = 0;
 
@@ -249,11 +249,11 @@ tabize(MY_OBJ * obj, long val, long *first_pos)
 	dlg_exiterr("Error reading file in tabize().");
 
     begin_line = count = 0;
-    if (first_pos != 0)
+    if (first_pos != NULL)
 	*first_pos = 0;
 
     for (i = 0; i < val; i++) {
-	if ((first_pos != 0) && (count >= val)) {
+	if ((first_pos != NULL) && (count >= val)) {
 	    *first_pos = find_first(obj, buftab, i);
 	    break;
 	}
@@ -316,10 +316,10 @@ get_line(MY_OBJ * obj)
 }
 
 static bool
-match_string(MY_OBJ * obj, char *string)
+match_string(MY_OBJ * obj, const char *string)
 {
     char *match = get_line(obj);
-    return strstr(match, string) != 0;
+    return strstr(match, string) != NULL;
 }
 
 /*
@@ -432,8 +432,21 @@ print_line(MY_OBJ * obj, int row, int width)
 	for (i = first; (i <= limit) && ((cols[i] - cols[first]) < width); ++i)
 	    last = i;
 
-	(void) waddch(obj->text, ' ');
-	(void) waddnstr(obj->text, line + indx[first], indx[last] - indx[first]);
+	if (dialog_state.color_mode & coloredContent) {
+	    bool save_colors = dialog_vars.colors;
+	    chtype my_attr = dialog_attr;
+	    x = 1;
+	    dialog_vars.colors = TRUE;
+	    wmove(obj->text, row, x);
+	    dlg_attrset(obj->text, my_attr);
+	    dlg_print_line(obj->text, &my_attr, line + first,
+			   obj->hscroll + first,
+			   obj->hscroll + last, &x);
+	    dialog_vars.colors = save_colors;
+	} else {
+	    (void) waddch(obj->text, ' ');
+	    (void) waddnstr(obj->text, line + indx[first], indx[last] - indx[first]);
+	}
 
 	getyx(obj->text, y, x);
 	if (y == row) {		/* Clear 'residue' of previous line */

@@ -1,8 +1,140 @@
--- $Id: CHANGES,v 1.777 2022/07/28 22:54:15 tom Exp $
+-- $Id: CHANGES,v 1.856 2026/07/21 20:12:42 tom Exp $
 -- Thomas E. Dickey <dickey@invisible-island.net>
 
 This version of dialog was originally from a Debian snapshot.  I've done this
 to it:
+
+2026/07/21
+	+ correct order of sprintf parameters for token-count error messages
+	  (patch by Xinting Zhou).
+	+ updated cs.po, zh_CN.po from
+		https://translationproject.org/latest/dialog/
+
+2026/04/19
+	+ configure script fixes for compiler warnings
+	+ updated ms.po from
+		https://translationproject.org/latest/dialog/
+
+2026/03/18
+	+ updated ar.po, ka.po, ms.po, ru.po, sr.po from
+		https://translationproject.org/latest/dialog/
+
+2026/01/07
+	+ modify package/debian/* to work with Debian 13+.
+	+ modify run_test.sh to set LD_LIBRARY_PATH in case "make check" is
+	  used on a system where dialog's shared library was not installed.
+	+ improve gen-pkgconfig.in by widening the filter for "-z" options.
+	+ improve layout of menu and checklist/radiolist widgets (report by
+	  Mike Castle).
+	+ add a limit-check in the tailbox widget.
+	+ correct length of input-fields in form widget (report by Mike Castle).
+
+2025/12/23
+	+ correct a typo for aspect ratio in files written by --create-rc
+	  (report by Mike Castle).
+	+ improve manpage description of --hline (report by Mike Castle).
+	+ update configure script macros for cross-compatibility.
+	+ added kab.po from
+		https://translationproject.org/latest/dialog/
+	+ updated bg.po, de.po, eo.po, fa.po, id.po, ja.po, ms.po, pl.po,
+	  pt.po, ro.po, sq.po, sv.po, uk.po from
+		https://translationproject.org/latest/dialog/
+
+2025/10/01
+	+ configure script fixes for compiler warnings
+	+ update config.guess, config.sub
+
+2025/08/17
+	+ amend macros for temporarily disabling --no-tags in buildlist and
+	  treeview to allow --no-items (report/testcase by Maksym Telychko).
+	+ configure script fixes for compiler warnings
+
+2025/01/16
+	+ modify dialog-config.in to allow for include-subdirectory.
+	+ update configure script macros for changes made with Cdk.
+
+2025/01/14
+	+ use $ LIB_ROOTNAME, e.g., set by --with-libname, in generating
+	  *-config and ".pc" files
+
+2025/01/12
+	+ further improvements to matching output from *-config and ".pc"
+	+ improve gen-pkgconfig.in to mark the screen library, e.g., ncurses,
+	  as "Required" and filter the cflags/libs from required packages out
+	  of the ".pc" file, because pkg-config will add those automatically.
+
+2025/01/09
+	+ fix some gcc15 strict compiler warnings
+	+ configure script fixes for compiler warnings
+	+ update config.guess, config.sub
+
+2024/06/19
+	+ modify configure script to ease deprecation of libtool-bin package
+	  (Debian #1071581).
+	+ update dialog.map, dialog.sym for 2023/10/02 changes.
+	+ improve dialog-config.in,
+	  + suppressing several special cases of linker options, and
+	  + adding support for --cflags-only-I, --cflags-only-other
+
+2024/04/08
+	+ fix a few cppcheck warnings
+	+ improvements to NLS configuration.
+
+2024/03/12
+	+ add configure check for PIC vs PIE, needed for linking to libraries
+	  which lack pkg-config scripts to specify LDFLAGS.
+
+2024/03/07
+	+ add option --color-modes, which can be used to color the content of
+	  programbox, tailbox, textbox (requested by Rafał Radziejewski).
+
+2024/03/06
+	+ updated configure script, e.g., for compiler-warning fixes.
+	+ amend change to formbox while revising --max-input to work with the
+	  form's "ilen" parameter (report by Anna-Maria Gruber, cf: 2022/04/14)
+	+ update config.guess, config.sub
+
+2024/01/01
+	+ updated configure script, e.g., for compiler-warning fixes.
+	+ updated lv.po from
+		http://translationproject.org/latest/dialog/
+
+2023/10/02
+	+ add/use dlg_print_nowrap(), to handle multibyte character strings in
+	  progressbox and tailbox (report/testcase by Sergey Merzlikin).
+	+ updated configure script, e.g., for compiler-warning fixes.
+	+ update config.guess, config.sub
+
+2023/08/18
+	+ updated configure script, e.g., for compiler-warning fixes.
+	+ minor fixes for manpages to address mandoc warnings.
+	+ updated th.po from
+		http://translationproject.org/latest/dialog/
+	+ update config.guess, config.sub
+
+2023/02/09
+	+ install ".pc" files in the test-packages.
+	+ add pkg-config ".pc" file, for use with the development library.
+
+2023/02/07
+	+ change shared-library configuration in test-packages to use the
+	  ABI version in the library filename to match its SONAME.
+	+ add sample scripts to test-packages, using new makefile rule
+	  "install-examples".
+	+ corrected cdialog*.install helper scripts in test-package for Debian
+	+ change ftp URLs in test-packages to https
+	+ updated configure script, e.g., for compiler-warning fixes.
+	+ updated fur.po, zh_TW.po from
+		http://translationproject.org/latest/dialog/
+
+2022/12/29
+	+ modify slackware.rc to match dialog's output from "make check" using
+	  this configuration file (FreeBSD #267777).
+	+ fix shellcheck warnings in helper-scripts for building/installing.
+	+ updated configure script, e.g., for compiler-warning fixes.
+	+ updated hu.po from
+		http://translationproject.org/latest/dialog/
+	+ update config.guess, config.sub, install-sh
 
 2022/07/28
 	+ initialize color-settings before --create-rc option is processed.
@@ -234,7 +366,7 @@ to it:
 	+ add dlg_trace_va_msg to manpage, symbol files.
 
 2019/11/10
-	+ improve layout of several widgets' data area when maximizing. 
+	+ improve layout of several widgets' data area when maximizing.
 	+ modify dselect/fselect to work with autosizing (Debian #915949).
 	+ add error messages from dlg_exiterr() to trace file.
 	+ improve manual page description of escaping in key-bindings.
@@ -268,7 +400,7 @@ to it:
 	+ extend --last-key feature to the remaining widgets which have
 	  ok/cancel buttons, and add logic to map keys which happen to be
 	  bound to ok/extra/cancel/help to simulate a button-press on the
-	  corresponding button (report by "sgewrk"). 
+	  corresponding button (report by "sgewrk").
 
 2019/08/01
 	+ further fixes for dialog-config.in (report by Andrew Kosteltsev).
@@ -367,7 +499,7 @@ to it:
 	  "David").
 	+ improved configure macros for ncurses: CF_GNU_SOURCE, CF_SHARED_OPTS,
 	  CF_CURSES_LIBS, CF_CURSES_FUNCS, CF_NCURSES_CONFIG
-	+ improved configure script checks for groff vs man2html: 
+	+ improved configure script checks for groff vs man2html:
 	  CF_PROG_GROFF and CF_WITH_MAN2HTML
 	+ build-fix from lynx for AM_WITH_NLS configure macro
 	+ update config.guess, config.sub
@@ -528,7 +660,7 @@ to it:
 	  + In the alternative case (at least one argument read from the file),
 	    the previous code used to do '--j;' in order to "force rescan" of
 	    the inserted arguments.  However, control then flowed to outer
-	    blocks where a '++j;' counteracted this measure, causing "Error: 
+	    blocks where a '++j;' counteracted this measure, causing "Error:
 	    Unknown option --msgbox" (for instance) later on.
 	+ modify escaping in argv.c to be more uniform, whether or not the
 	  backslash is found within a parameter.

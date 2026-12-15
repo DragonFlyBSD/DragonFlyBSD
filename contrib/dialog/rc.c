@@ -1,9 +1,9 @@
 /*
- *  $Id: rc.c,v 1.62 2022/07/28 08:17:21 tom Exp $
+ *  $Id: rc.c,v 1.65 2025/12/22 22:25:21 tom Exp $
  *
  *  rc.c -- routines for processing the configuration file
  *
- *  Copyright 2000-2020,2022	Thomas E. Dickey
+ *  Copyright 2000-2024,2025	Thomas E. Dickey
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU Lesser General Public License, version 2.1
@@ -105,7 +105,7 @@ static const vars_st vars[] =
     {"aspect",
      &dialog_state.aspect_ratio,
      VAL_INT,
-     "Set aspect-ration."},
+     "Set aspect-ratio."},
 
     {"separate_widget",
      &dialog_state.separate_str,
@@ -149,7 +149,7 @@ skip_whitespace(char *str, int n)
 }
 
 static int
-skip_keyword(char *str, int n)
+skip_keyword(const char *str, int n)
 {
     while (isalnum(UCH(str[n])) && str[n] != '\0')
 	n++;
@@ -539,7 +539,7 @@ dlg_parse_rc(void)
     char *value;
     char *filename;
     int result = 0;
-    FILE *rc_file = 0;
+    FILE *rc_file = NULL;
     char *params;
 
     /*

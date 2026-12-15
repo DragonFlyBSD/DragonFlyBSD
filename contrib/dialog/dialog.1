@@ -1,6 +1,6 @@
 '\" t
-.\" $Id: dialog.1,v 1.234 2022/07/28 08:13:25 tom Exp $
-.\" Copyright 2005-2021,2022  Thomas E. Dickey
+.\" $Id: dialog.1,v 1.241 2025/12/22 22:22:34 tom Exp $
+.\" Copyright 2005-2024,2025  Thomas E. Dickey
 .\"
 .\" This program is free software; you can redistribute it and/or modify
 .\" it under the terms of the GNU Lesser General Public License, version 2.1
@@ -23,6 +23,12 @@
 .ds L Dialog
 .ds D DIALOG
 .\"
+.ie n .ds CW R
+.el   \{
+.ie \n(.g .ds CW CR
+.el       .ds CW CW
+.\}
+.
 .de ES
 .ne 8
 .IP
@@ -31,7 +37,7 @@
 .RS +7
 .PP
 .nf
-.ft CW
+.ft \*(CW
 ..
 .de Ee
 .fi
@@ -43,14 +49,24 @@
 .ie n  .IP \(bu 4
 .el    .IP \(bu 2
 ..
-.ie \n(.g .ds `` \(lq
-.el       .ds `` ``
-.ie \n(.g .ds '' \(rq
-.el       .ds '' ''
+.ie \n(.g \{\
+.ds `` \(lq
+.ds '' \(rq
+.ds '  \(aq
+.\}
+.el \{\
+.ie t .ds `` ``
+.el   .ds `` ""
+.ie t .ds '' ''
+.el   .ds '' ""
+.ie t .ds '  \(aq
+.el   .ds '  '
+.\}",
 .
-.TH \*D 1 "" "$Date: 2022/07/28 08:13:25 $"
+.TH \*D "" 2025-12-22 "" "User commands"
 .SH NAME
-dialog \- display dialog boxes from shell scripts
+dialog \-
+display dialog boxes from shell scripts
 .SH SYNOPSIS
 \fB\*p \-\-clear\fP
 .br
@@ -129,7 +145,7 @@ for the benefit of those using systems with deranged locale support).
 .PP
 A \*(``\fB\-\-\fP\*('' by itself is used as an escape,
 i.e., the next token on the command-line is not treated as an option.
-This is different from \fBgetopt\fP(1), 
+This is different from \fBgetopt\fP(1),
 which uses that token to treat the remaining tokens as \fIparameters\fP
 rather than \fIoptions\fP.
 .RS
@@ -185,10 +201,10 @@ and data.
 .bP
 Otherwise, \fB\*l\fP uses the given size for the widget.
 .
-.SS \fBCommon Options\fP
+.SS "\fBCommon Options\fP"
 Most of the common options are reset before processing each widget.
 .
-.IP "\fB\-\-ascii\-lines
+.IP "\fB\-\-ascii\-lines"
 Rather than draw graphics lines around boxes,
 draw ASCII \*(``+\*('' and \*(``-\*('' in the same place.
 See also \*(``\fB\-\-no\-lines\fR\*(''.
@@ -261,6 +277,11 @@ command.
 Conversely, if you want to clear the screen and send your cursor to
 the lower left after the \fB\*p\fP program has exited, use the
 \fB\-\-erase\-on\-exit\fR\ option.
+.
+.IP "\fB\-\-color-mode \fIcode"
+Extend the \fB\-\-colors\fP option to the content of programbox, tailbox
+and textbox.
+Use code \*(``2\*('' for this feature.
 .
 .IP "\fB\-\-colors"
 Interpret embedded \*(``\eZ\*('' sequences in the dialog text
@@ -414,7 +435,6 @@ If "\fB\-\-item\-help\fR" is also given, the item-help text is written.
 Otherwise, the item's tag (the first field) is written.
 .RE
 .IP
-.IP
 You can use the \fB\-\-help\-tags\fP option and/or set the DIALOG_ITEM_HELP
 environment variable to modify these messages and exit-status.
 .IP
@@ -444,6 +464,13 @@ Display the given file using a textbox when the user presses F1.
 .
 .IP "\fB\-\-hline \fIstring"
 Display the given string centered at the bottom of the widget.
+.IP
+Scrollable windows have an indicator near the left side of the widget,
+and a corresponding space is reserved on the right side.
+This limits the amount of text which can be displayed to 9 columns less
+than the window width.
+If insufficient space is available,
+no text is shown.
 .
 .IP "\fB\-\-ignore"
 Ignore options that \fB\*p\fP does not recognize.
@@ -564,14 +591,14 @@ SIGHUP is disabled for the background process.
 .IP "\fB\-\-no-label \fIstring"
 Override the label used for \*(``No\*('' buttons.
 .
-.IP "\fB\-\-no\-lines
+.IP "\fB\-\-no\-lines"
 Rather than draw lines around boxes, draw spaces in the same place.
 See also \*(``\fB\-\-ascii\-lines\fR\*(''.
 .
-.IP "\fB\-\-no\-mouse
+.IP "\fB\-\-no\-mouse"
 Do not enable the mouse.
 .
-.IP "\fB\-\-no\-nl\-expand
+.IP "\fB\-\-no\-nl\-expand"
 Do not convert \*(``\en\*('' substrings of the message/prompt text into
 literal newlines.
 .IP
@@ -591,7 +618,7 @@ when the \fB\-\-no\-ok\fP option is used.
 That is, by default it is bound to the \fILEAVE\fP virtual key.
 .IP
 When \fB\-\-no\-ok\fP is not used,
-you can use the the \fITab\fP key to move the cursor through the
+you can use the \fITab\fP key to move the cursor through the
 fields and buttons on the widget.
 In that case, the \*(``Enter\*('' key activates the current button
 if the cursor is positioned on a button.
@@ -836,7 +863,7 @@ If you tab to the button row, abbreviations apply to the buttons.
 Override the label used for \*(``Yes\*('' buttons.
 .
 .\" ************************************************************************
-.SS Box Options
+.SS "Box Options"
 All dialog boxes have at least three parameters:
 .TP 7
 \fItext\fP
@@ -1434,7 +1461,6 @@ Beep after a user has completed a widget by pressing one of the buttons.
 .
 .\" ************************************************************************
 .SS "Whitespace Options"
-.PP
 These options can be used to transform whitespace (space, tab, newline)
 as dialog reads the script:
 .RS
@@ -1652,8 +1678,7 @@ _
 \fB\*L\fP's internal keycode names correspond to the
 \fBDLG_KEYS_ENUM\fP type in
 \fBdlg_keys.h\fP, e.g., \*(``HELP\*('' from \*(``DLGK_HELP\*(''.
-.SS Widget Names
-.PP
+.SS "Widget Names"
 Some widgets (such as the formbox) have an area where fields can be edited.
 Those are managed in a subwindow of the widget, and
 may have separate keybindings from the main widget
@@ -1706,7 +1731,7 @@ tailboxbg/tailbox
 _
 .TE
 .RE
-.SS Built-in Bindings
+.SS "Built-in Bindings"
 This manual page does not list the key bindings for each widget,
 because that detailed information can be obtained by running \fB\*p\fP.
 If you have set the \fB\-\-trace\fP option,
@@ -1756,6 +1781,52 @@ bindkey formbox   BTAB form_prev
 That type of redefinition would not be useful in other widgets,
 e.g., calendar, due to the potentially large number of fields to traverse.
 .
+.SH EXIT STATUS
+Exit status is subject to being overridden by environment variables.
+The default values and corresponding environment variables
+that can override them are:
+.TP 5
+0
+if the \fBYES\fP or \fBOK\fP button is pressed (DIALOG_OK).
+.TP 5
+1
+if the
+.BR No " or " Cancel
+button is pressed (DIALOG_CANCEL).
+.TP 5
+2
+if the
+.B Help
+button is pressed (DIALOG_HELP),
+.br
+except as noted below about DIALOG_ITEM_HELP.
+.TP 5
+3
+if the
+.B Extra
+button is pressed (DIALOG_EXTRA).
+.TP 5
+4
+if the
+.B Help
+button is pressed,
+.br
+and the \fB\-\-item\-help\fP option is set
+.br
+and the DIALOG_ITEM_HELP environment variable is set to 4.
+.IP
+While any of the exit-codes can be overridden using environment variables,
+this special case was introduced in 2004 to simplify compatibility.
+\fB\*L\fP uses DIALOG_ITEM_HELP (4) internally,
+but unless the environment variable is also set,
+it changes that to DIALOG_HELP (2) on exit.
+.TP 5
+5
+if a timeout expires and the \fBDIALOG_TIMEOUT\fP variable is set to 5.
+.TP 5
+\-1
+if errors occur inside \fB\*p\fP (DIALOG_ERROR)
+or \fB\*p\fP exits because the \fIESC\fP key (DIALOG_ESC) was pressed.
 .\" ************************************************************************
 .SH ENVIRONMENT
 .TP 15
@@ -1815,61 +1886,11 @@ Normally shell scripts cannot distinguish between \-1 and 255.
 Set this variable to \*(``1\*('' to provide compatibility with older versions
 of \fB\*p\fP which assumed that if the script redirects the standard output,
 that the \*(``\fB\-\-stdout\fP\*('' option was given.
+.\" ************************************************************************
 .SH FILES
 .TP 20
 \fI$HOME/.dialogrc\fP
 default configuration file
-.SH EXAMPLES
-The \fB\*p\fP sources contain several samples
-of how to use the different box options and how they look.
-Just take a look into the directory \fBsamples/\fP of the source.
-.SH DIAGNOSTICS
-Exit status is subject to being overridden by environment variables.
-The default values and corresponding environment variables
-that can override them are:
-.TP 5
-0
-if the \fBYES\fP or \fBOK\fP button is pressed (DIALOG_OK).
-.TP 5
-1
-if the
-.BR No " or " Cancel
-button is pressed (DIALOG_CANCEL).
-.TP 5
-2
-if the
-.B Help
-button is pressed (DIALOG_HELP),
-.br
-except as noted below about DIALOG_ITEM_HELP.
-.TP 5
-3
-if the
-.B Extra
-button is pressed (DIALOG_EXTRA).
-.TP 5
-4
-if the
-.B Help
-button is pressed,
-.br
-and the \fB\-\-item\-help\fP option is set
-.br
-and the DIALOG_ITEM_HELP environment variable is set to 4.
-.IP
-While any of the exit-codes can be overridden using environment variables,
-this special case was introduced in 2004 to simplify compatibility.
-\fB\*L\fP uses DIALOG_ITEM_HELP (4) internally,
-but unless the environment variable is also set,
-it changes that to DIALOG_HELP (2) on exit.
-.TP 5
-5
-if a timeout expires and the \fBDIALOG_TIMEOUT\fP variable is set to 5.
-.TP 5
-\-1
-if errors occur inside \fB\*p\fP (DIALOG_ERROR)
-or \fB\*p\fP exits because the \fIESC\fP key (DIALOG_ESC) was pressed.
-.
 .\" ************************************************************************
 .SH PORTABILITY
 \fB\*L\fP works with X/Open curses.
@@ -1888,7 +1909,7 @@ NetBSD 5.1 curses has incomplete support for wide-characters.
 .SH COMPATIBILITY
 You may want to write scripts which run with
 other \fB\*l\fP \*(``clones\*(''.
-.SS Original Dialog
+.SS "Original Dialog"
 First, there is the \*(``original\*('' \fB\*p\fP program to consider
 (versions 0.3 to 0.9).
 It had some misspelled (or inconsistent) options.
@@ -2044,10 +2065,15 @@ thereby getting better resolution.
 .\" ************************************************************************
 .SH BUGS
 Perhaps.
-.SH AUTHOR
-.LP
+.\" ************************************************************************
+.SH EXAMPLES
+The \fB\*p\fP sources contain several samples
+of how to use the different box options and how they look.
+Just take a look into the directory \fBsamples/\fP of the source.
+.\" ************************************************************************
+.SH AUTHORS
 Thomas E.\& Dickey (updates for 0.9b and beyond)
-.SH CONTRIBUTORS
+.LP
 Kiran Cherupally \(en the mixed form and mixed gauge widgets.
 .LP
 Tobias C.\& Rittweiler
