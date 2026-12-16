@@ -437,6 +437,8 @@ command_execute(struct i_fn_args *a, struct dfui_progress *pr,
 					report_done = 1;
 					done = 1;
 					break;
+				default:
+					abort_backend();
 				}
 			}
 
@@ -479,6 +481,8 @@ command_execute(struct i_fn_args *a, struct dfui_progress *pr,
 					report_done = 1;
 					done = 1;
 					break;
+				default:
+					abort_backend();
 				}
 			}
 

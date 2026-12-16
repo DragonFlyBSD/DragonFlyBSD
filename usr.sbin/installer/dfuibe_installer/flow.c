@@ -1517,6 +1517,8 @@ state_setup_remote_installation_server(struct i_fn_args *a)
 		break;
 	case 2:
 		break;
+	default:
+		abort_backend();
 	}
 
 	state = state_welcome;

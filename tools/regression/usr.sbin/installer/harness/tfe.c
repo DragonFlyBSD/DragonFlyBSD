@@ -133,6 +133,16 @@ tfe_run(const char *rendezvous, const struct tfe_step *steps, int nsteps,
 				error = 1;
 				break;
 			}
+			if (steps[used].action == NULL) {
+				if (trace != NULL)
+					fprintf(trace, "form %s -> abort\n",
+					    dfui_form_get_id(f));
+				used++;
+				dfui_form_free(f);
+				dfui_fe_abort(c);
+				done = 1;
+				break;
+			}
 			if (trace != NULL)
 				fprintf(trace, "form %s -> %s\n",
 				    dfui_form_get_id(f), steps[used].action);

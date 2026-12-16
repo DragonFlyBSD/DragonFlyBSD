@@ -225,7 +225,6 @@ dfui_be_present_dialog(struct dfui_connection *c, const char *title,
 
 	if (!dfui_be_present(c, f, &r)) {
 		dfui_form_free(f);
-		dfui_response_free(r);
 		return(-1);
 	}
 

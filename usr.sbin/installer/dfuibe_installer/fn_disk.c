@@ -502,8 +502,10 @@ ask_to_wipe_boot_sector(struct i_fn_args *a, struct commands *fcmds)
 				}
 				commands_free(cmds);
 				break;
-			default:
+			case 2:
 				break;
+			default:
+				abort_backend();
 			}
 		}
 	}
