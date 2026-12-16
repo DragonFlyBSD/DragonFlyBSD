@@ -212,10 +212,10 @@ aura_buffer_cat_file(struct aura_buffer *e, const char *fmt, ...)
 	vasprintf(&filename, fmt, args);
 	va_end(args);
 
-	if ((f = fopen(filename, "r")) == NULL)
-		return(0);
-
+	f = fopen(filename, "r");
 	free(filename);
+	if (f == NULL)
+		return(0);
 
 	while (fgets(line, 1023, f) != NULL) {
 		aura_buffer_cat(e, line);
@@ -240,10 +240,10 @@ aura_buffer_cat_pipe(struct aura_buffer *e, const char *fmt, ...)
 	vasprintf(&command, fmt, args);
 	va_end(args);
 
-	if ((p = popen(command, "r")) == NULL)
-		return(0);
-
+	p = popen(command, "r");
 	free(command);
+	if (p == NULL)
+		return(0);
 
 	while (fgets(line, 1023, p) != NULL) {
 		aura_buffer_cat(e, line);

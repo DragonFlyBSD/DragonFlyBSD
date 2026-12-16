@@ -233,8 +233,10 @@ survey_storage(struct i_fn_args *a)
 		snprintf(diskpath, PATH_MAX, "/dev/%s", disk);
 		if ((fd = open(diskpath, O_RDONLY)) < 0)
 			continue;
-		if (ioctl(fd, DIOCGPART, &diskpart) < 0)
+		if (ioctl(fd, DIOCGPART, &diskpart) < 0) {
+			close(fd);
 			continue;
+		}
 
 		cmd = command_add(cmds, "%s%s '@DISK' >>%ssurvey.txt",
 		    a->os_root, cmd_name(a, "ECHO"), a->tmp);

@@ -132,7 +132,9 @@ config_vars_write(const struct config_vars *cvs, int config_type,
 	vasprintf(&filename, fmt, args);
 	va_end(args);
 
-	if ((f = fopen(filename, "a")) == NULL)
+	f = fopen(filename, "a");
+	free(filename);
+	if (f == NULL)
 		return(0);
 
 	switch (config_type) {

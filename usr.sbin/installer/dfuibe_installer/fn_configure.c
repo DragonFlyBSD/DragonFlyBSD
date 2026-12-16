@@ -510,7 +510,7 @@ fn_set_kbdmap(struct i_fn_args *a)
 {
 	struct commands *cmds;
 	char *s;
-	char filename[256], keymapname[256];
+	char filename[256], *keymapname;
 
 	s = fn_select_file(_("Select Keyboard Map"),
 	    _("Select a keyboard map appropriate to your keyboard layout."),
@@ -525,8 +525,9 @@ fn_set_kbdmap(struct i_fn_args *a)
 		    s);
 		if (commands_execute(a, cmds)) {
 			snprintf(filename, 256, "/usr/share/syscons/keymaps/%s", s);
-			snprintf(keymapname, 256, "%s", filename_noext(basename(filename)));
+			keymapname = filename_noext(basename(filename));
 			config_var_set(rc_conf, "keymap", keymapname);
+			free(keymapname);
 		} else {
 			inform(a->c, _("Keyboard map not successfully set."));
 		}
@@ -541,7 +542,7 @@ fn_set_vidfont(struct i_fn_args *a)
 {
 	struct commands *cmds;
 	char *s;
-	char filename[256], variable[256], fontname[256];
+	char filename[256], variable[256], *fontname;
 	int by = 0;
 
 
@@ -566,8 +567,9 @@ fn_set_vidfont(struct i_fn_args *a)
 
 			snprintf(variable, 256, "font8x%d", by);
 			snprintf(filename, 256, "/usr/share/syscons/fonts/%s", s);
-			snprintf(fontname, 256, "%s", filename_noext(basename(filename)));
+			fontname = filename_noext(basename(filename));
 			config_var_set(rc_conf, variable, fontname);
+			free(fontname);
 
 		} else {
 			inform(a->c, _("Video font not successfully set."));
@@ -583,7 +585,7 @@ fn_set_scrnmap(struct i_fn_args *a)
 {
 	struct commands *cmds;
 	char *s;
-	char filename[256], scrnmapname[256];
+	char filename[256], *scrnmapname;
 
 	s = fn_select_file(_("Select Screen Map"),
 	    _("Select a mapping for translating characters as they appear "
@@ -599,8 +601,9 @@ fn_set_scrnmap(struct i_fn_args *a)
 		    s);
 		if (commands_execute(a, cmds)) {
 			snprintf(filename, 256, "/usr/share/syscons/scrnmaps/%s", s);
-			snprintf(scrnmapname, 256, "%s", filename_noext(basename(filename)));
+			scrnmapname = filename_noext(basename(filename));
 			config_var_set(rc_conf, "scrnmap", scrnmapname);
+			free(scrnmapname);
 		} else {
 			inform(a->c, _("Video font not successfully set."));
 		}
