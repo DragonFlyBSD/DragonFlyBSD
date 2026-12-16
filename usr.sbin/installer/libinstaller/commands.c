@@ -333,12 +333,11 @@ pipe_loop(struct i_fn_args *a, struct dfui_progress *pr,
 			fprintf(stderr, "+ cancelled = %d\n", *cancelled);
 #endif
 		} else {
-			/* Data came in */
-			fgets(cline, 255, cmdout);
+			/* Data came in, or the end of the output */
+			if (fgets(cline, sizeof(cline), cmdout) == NULL)
+				break;
 			while (strlen(cline) > 0 && cline[strlen(cline) - 1] == '\n')
 				cline[strlen(cline) - 1] = '\0';
-			if (feof(cmdout))
-				break;
 			if (!dfui_be_progress_update(a->c, pr, cancelled))
 				abort_backend();
 			if (cmd->log_mode == COMMAND_LOG_VERBOSE) {

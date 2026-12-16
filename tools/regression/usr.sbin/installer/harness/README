@@ -22,7 +22,9 @@ touched.
 		tools that change files (cp, cpdup, mkdir, rm, ...) then run
 		on paths inside the root only, the rest (fdisk, gpt, newfs*,
 		mount*, cryptsetup, pw, date, ...) just succeed.  A label
-		given to "disklabel64 -R" is copied into the log.
+		given to "disklabel64 -R" is copied into the log.  A test
+		can give a command output in .output/<name> in the root,
+		which the stub prints.
 
 The disk survey reads a recorded survey (survey.txt in the test's
 directory, through INSTALLER_SURVEY_FILE) instead of probing the

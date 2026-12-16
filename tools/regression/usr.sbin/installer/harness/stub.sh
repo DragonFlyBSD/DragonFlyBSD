@@ -13,6 +13,8 @@
 #   then run the real program, but only on paths inside the test root.
 # - Everything else (fdisk, gpt, newfs*, mount*, cryptsetup, dd, pw,
 #   date, killall, ...) only records and succeeds.
+# - A command that is not read-only first prints the file .output/<name>
+#   in the test root, if a test put one there.
 
 name=${0##*/}
 root=${INSTALLER_TEST_ROOT%/}
@@ -45,6 +47,11 @@ if [ "$name" = disklabel64 ]; then
 		[ -f "$proto" ] && sed 's/^/	| /' "$proto" >> "$INSTALLER_TEST_LOG"
 		;;
 	esac
+fi
+
+# Output a test gave this command.
+if [ -f "$root/.output/$name" ]; then
+	cat "$root/.output/$name"
 fi
 
 for f in $INSTALLER_TEST_FAIL; do

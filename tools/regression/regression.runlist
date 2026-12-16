@@ -9,6 +9,7 @@ usr.sbin/installer/flow/uefi_hammer2/uefi_hammer2	userland	timeout=300
 usr.sbin/installer/flow/wipe_slice/wipe_slice	userland	timeout=60
 usr.sbin/installer/flow/sigpipe/sigpipe		userland	timeout=60
 usr.sbin/installer/flow/dialog_abort/dialog_abort	userland	timeout=600
+usr.sbin/installer/flow/cmd_output/cmd_output	userland	timeout=120
 
 lib/libc/gen/test-wordexp			userland	defaults
 
