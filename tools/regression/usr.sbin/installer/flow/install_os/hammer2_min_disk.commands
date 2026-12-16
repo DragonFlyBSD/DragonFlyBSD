@@ -1,0 +1,25 @@
+rm -f /tmp/env.before /tmp/env.after
+dd if=/dev/zero of=/dev/da0 bs=32k count=16
+gpt destroy da0
+gpt create -f da0
+gpt add -i 0 -s 262144 -t efi da0
+gpt add -i 1 -t dragonfly da0
+newfs_msdos -F 32 -c 2 -L EFI -m 0xf8 da0s0
+mount_msdos /dev/da0s0 ROOT/mnt
+mkdir -p ROOT/mnt/EFI/BOOT
+cp ROOT//boot/boot1.efi ROOT/mnt/EFI/BOOT/BOOTX64.EFI
+umount ROOT/mnt
+swapinfo -k
+disklabel64 -W da0s1
+dd if=/dev/zero of=/dev/da0s1 bs=32k count=16
+disklabel64 -B -r -w da0s1
+disklabel64 -r da0s1
+disklabel64 -R -B -r da0s1 ROOT/tmp/install.disklabel
+	| 16 partitions:
+	| #          size     offset    fstype
+	|   a:	1024M	0	4.2BSD
+	|   b:	409M	*	swap
+	|   d:	*	*	HAMMER2
+disklabel64 da0s1
+newfs -i 65536 /dev/serno/TESTDISK0.s1a
+newfs_hammer2 /dev/serno/TESTDISK0.s1d

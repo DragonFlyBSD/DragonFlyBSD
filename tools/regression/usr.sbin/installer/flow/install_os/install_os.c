@@ -15,6 +15,18 @@
  * Nothing is really mounted in a test root, so the final "unmount
  * everything under the target", which reads the system's mount table,
  * runs no umount.
+ *
+ * A slice smaller than the file system's minimum (4096 MB, 10 GB for
+ * HAMMER) is refused, whether it is a whole disk or an existing
+ * primary partition: the default sizes would not fit in it.
+ *
+ * hammer2_small_disk   UEFI, a 1 GB disk
+ * hammer2_small_slice  legacy BIOS, a 1 GB primary partition of a
+ *                      100 GB disk ("Use Part of Disk")
+ * hammer1_small_slice  the same with HAMMER
+ * hammer2_min_disk     UEFI, a 4096 MB disk, the smallest accepted:
+ *                      checks the label written with the default
+ *                      sizes, then stops at the install form
  */
 
 #include "cases.h"
@@ -39,10 +51,82 @@ static const struct tfe_step uefi_hammer2[] = {
 	{ "welcome", "exit", NULL },
 };
 
+static const struct tfe_step hammer2_small_disk[] = {
+	{ "welcome", "install", NULL },
+	{ "begin_install", "proceed", NULL },
+	{ "dialog", "UEFI", NULL },
+	{ "select_disk", "da0", NULL },
+	{ "confirm_dangerous_action", "ok", NULL },
+	{ "inform", "ok", NULL },
+	{ "dialog", "Use_HAMMER2", NULL },
+	{ "inform", "ok", NULL },		/* too small */
+	{ "select_disk", "cancel", NULL },
+	{ "begin_install", "cancel", NULL },
+	{ "welcome", "exit", NULL },
+};
+
+static const struct tfe_step hammer2_small_slice[] = {
+	{ "welcome", "install", NULL },
+	{ "begin_install", "proceed", NULL },
+	{ "dialog", "Legacy_BIOS", NULL },
+	{ "select_disk", "da0", NULL },
+	{ "dialog", "Use_Part_of_Disk", NULL },
+	{ "select_slice", "1", NULL },
+	{ "inform", "ok", NULL },		/* "you should have ..." */
+	{ "confirm_dangerous_action", "ok", NULL },
+	{ "inform", "ok", NULL },		/* "... was formatted." */
+	{ "dialog", "Use_HAMMER2", NULL },
+	{ "inform", "ok", NULL },		/* too small */
+	{ "select_slice", "cancel", NULL },
+	{ "select_disk", "cancel", NULL },
+	{ "begin_install", "cancel", NULL },
+	{ "welcome", "exit", NULL },
+};
+
+static const struct tfe_step hammer1_small_slice[] = {
+	{ "welcome", "install", NULL },
+	{ "begin_install", "proceed", NULL },
+	{ "dialog", "Legacy_BIOS", NULL },
+	{ "select_disk", "da0", NULL },
+	{ "dialog", "Use_Part_of_Disk", NULL },
+	{ "select_slice", "1", NULL },
+	{ "inform", "ok", NULL },
+	{ "confirm_dangerous_action", "ok", NULL },
+	{ "inform", "ok", NULL },
+	{ "dialog", "Use_HAMMER1", NULL },
+	{ "inform", "ok", NULL },		/* too small */
+	{ "select_slice", "cancel", NULL },
+	{ "select_disk", "cancel", NULL },
+	{ "begin_install", "cancel", NULL },
+	{ "welcome", "exit", NULL },
+};
+
+static const struct tfe_step hammer2_min_disk[] = {
+	{ "welcome", "install", NULL },
+	{ "begin_install", "proceed", NULL },
+	{ "dialog", "UEFI", NULL },
+	{ "select_disk", "da0", NULL },
+	{ "confirm_dangerous_action", "ok", NULL },
+	{ "inform", "ok", NULL },
+	{ "dialog", "Use_HAMMER2", NULL },
+	{ "create_subpartitions", "ok", NULL },
+	{ "inform", "ok", NULL },		/* "Without a /build ..." */
+	{ "confirm_dangerous_action", "ok", NULL },
+	{ "install_os", NULL, NULL },
+};
+
 static const struct test_case cases[] = {
 	{ "smoke", STEPS(smoke) },
 	{ "uefi_hammer2", STEPS(uefi_hammer2),
 	    .files = { "mnt/etc/fstab", "mnt/boot/loader.conf" } },
+	{ "hammer2_small_disk", STEPS(hammer2_small_disk),
+	    .survey = "disk_1g.survey" },
+	{ "hammer2_small_slice", STEPS(hammer2_small_slice),
+	    .survey = "slice_1g.survey" },
+	{ "hammer1_small_slice", STEPS(hammer1_small_slice),
+	    .survey = "slice_1g.survey" },
+	{ "hammer2_min_disk", STEPS(hammer2_min_disk),
+	    .survey = "disk_4g.survey", .status = 1 },
 };
 
 int

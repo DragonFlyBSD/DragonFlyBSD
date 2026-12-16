@@ -266,16 +266,18 @@ create_subpartitions(struct i_fn_args *a)
 static long
 default_capacity(struct storage *s, const char *mtpt)
 {
-	unsigned long boot, root, swap, build;
-	unsigned long capacity;
-	unsigned long mem;
+	long boot, root, swap, build;
+	long capacity;
+	long mem;
 
 	capacity = slice_get_capacity(storage_get_selected_slice(s)); /* MB */
 	mem = storage_get_memsize(s);
 
 	/*
-	 * Slice capacity is at least 10G at this point.  Calculate basic
-	 * defaults.
+	 * Slice capacity is at least DISK_MIN at this point, so swap and
+	 * /boot fit.  The sizes are signed and /build never negative, so
+	 * a smaller slice gives no /build instead of wrapping.  Calculate
+	 * basic defaults.
 	 */
 	swap = 2 * mem;
 	if (swap > capacity / 10)	/* max 1/10 capacity */
@@ -288,6 +290,8 @@ default_capacity(struct storage *s, const char *mtpt)
 	boot = 1024;
 
 	build = (capacity - swap - boot) / 4;
+	if (build < 0)
+		build = 0;
 #if 0
 	/*
 	 * No longer cap the size of /build, the assumption didn't hold

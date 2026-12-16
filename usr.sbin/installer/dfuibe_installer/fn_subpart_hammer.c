@@ -308,16 +308,18 @@ create_subpartitions(int which, struct i_fn_args *a)
 static long
 default_capacity(struct storage *s, const char *mtpt)
 {
-	unsigned long boot, root, swap, build;
-	unsigned long capacity;
-	unsigned long mem;
+	long boot, root, swap, build;
+	long capacity;
+	long mem;
 
 	capacity = slice_get_capacity(storage_get_selected_slice(s)); /* MB */
 	mem = storage_get_memsize(s);
 
 	/*
-	 * Slice capacity is at least 10G at this point.  Calculate basic
-	 * defaults.
+	 * Slice capacity is at least DISK_MIN (HAMMER_MIN for HAMMER) at
+	 * this point, so swap and /boot fit.  The sizes are signed and
+	 * /build never negative, so a smaller slice gives no /build
+	 * instead of wrapping.  Calculate basic defaults.
 	 */
 	swap = 2 * mem;
 	if (swap > capacity / 10)	/* max 1/10 capacity */
@@ -330,6 +332,8 @@ default_capacity(struct storage *s, const char *mtpt)
 	boot = 1024;
 
 	build = (capacity - swap - boot) / 4;
+	if (build < 0)
+		build = 0;
 
 #if 0
 	/*
@@ -861,16 +865,17 @@ void
 fn_create_subpartitions_hammer(int which, struct i_fn_args *a)
 {
 	struct dfui_form *f;
-	unsigned long capacity;
+	unsigned long capacity, min;
 	int done = 0;
 
 	a->result = 0;
-	capacity = disk_get_capacity(storage_get_selected_disk(a->s));
-	if (which == FS_HAMMER && capacity < HAMMER_MIN) {
+	capacity = slice_get_capacity(storage_get_selected_slice(a->s));
+	min = which == FS_HAMMER ? HAMMER_MIN : DISK_MIN;
+	if (capacity < min) {
 		inform(a->c, _("The selected %dM disk is smaller than the "
-		    "required %dM for the HAMMER filesystem."),
-		    (int)capacity,
-		    (int)HAMMER_MIN);
+		    "required %dM for the %s filesystem."),
+		    (int)capacity, (int)min,
+		    which == FS_HAMMER ? "HAMMER" : "HAMMER2");
 		return;
 	}
 	while (!done) {
