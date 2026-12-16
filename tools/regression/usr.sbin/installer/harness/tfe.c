@@ -3,6 +3,7 @@
  * See tfe.h.
  */
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,6 +100,13 @@ tfe_run(const char *rendezvous, const struct tfe_step *steps, int nsteps,
 	void *payload;
 	char msgtype;
 	int used = 0, done = 0, error = 0;
+
+	/*
+	 * A backend that dies between two messages leaves the next request
+	 * without a reader.  Let that write fail, so the test reports the
+	 * crash, instead of being killed by SIGPIPE.
+	 */
+	signal(SIGPIPE, SIG_IGN);
 
 	c = dfui_connection_new(DFUI_TRANSPORT_NPIPE, rendezvous);
 	if (c == NULL || dfui_fe_connect(c) != DFUI_SUCCESS) {

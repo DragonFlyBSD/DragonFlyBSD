@@ -24,6 +24,9 @@ struct tfe_step {
  * bar as "progress <name>".  On a form the script did not expect, its
  * id and actions go to trace and stderr and the backend is aborted.
  *
+ * SIGPIPE is ignored from then on, so a backend that is gone shows as
+ * a protocol error.
+ *
  * Returns the number of steps used when the backend stops, or -1 on an
  * unexpected form or a protocol error.
  */

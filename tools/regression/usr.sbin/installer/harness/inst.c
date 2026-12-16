@@ -79,8 +79,10 @@ inst_start(struct inst *in, const char *fail)
 	case 0:
 		/*
 		 * The backend, as main() would start it, in the test root
-		 * (a core lands there), with its output aside.
+		 * (a core lands there), with its output aside, and with
+		 * SIGPIPE back to its default after an earlier tfe_run().
 		 */
+		signal(SIGPIPE, SIG_DFL);
 		snprintf(out, sizeof(out), "%sbackend.out", in->root);
 		if (chdir(in->root) != 0 ||
 		    freopen(out, "w", stdout) == NULL ||

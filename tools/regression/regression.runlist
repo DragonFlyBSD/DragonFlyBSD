@@ -7,6 +7,7 @@ usr.sbin/installer/libinstaller/storage1/storage1	userland	defaults
 usr.sbin/installer/flow/smoke1/smoke1		userland	timeout=60
 usr.sbin/installer/flow/uefi_hammer2/uefi_hammer2	userland	timeout=300
 usr.sbin/installer/flow/wipe_slice/wipe_slice	userland	timeout=60
+usr.sbin/installer/flow/sigpipe/sigpipe		userland	timeout=60
 
 lib/libc/gen/test-wordexp			userland	defaults
 
