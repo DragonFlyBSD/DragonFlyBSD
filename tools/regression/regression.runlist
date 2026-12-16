@@ -4,12 +4,9 @@ usr.sbin/installer/libaura/dict2/dict2		userland	defaults
 usr.sbin/installer/libaura/dict3/dict3		userland	defaults
 usr.sbin/installer/libaura/fspred1/fspred1	userland	defaults
 usr.sbin/installer/libinstaller/storage1/storage1	userland	defaults
-usr.sbin/installer/flow/smoke1/smoke1		userland	timeout=60
-usr.sbin/installer/flow/uefi_hammer2/uefi_hammer2	userland	timeout=300
-usr.sbin/installer/flow/wipe_slice/wipe_slice	userland	timeout=60
-usr.sbin/installer/flow/sigpipe/sigpipe		userland	timeout=60
-usr.sbin/installer/flow/dialog_abort/dialog_abort	userland	timeout=600
-usr.sbin/installer/flow/cmd_output/cmd_output	userland	timeout=120
+usr.sbin/installer/flow/install_os/install_os	userland	timeout=600
+usr.sbin/installer/flow/utilities/utilities	userland	timeout=600
+usr.sbin/installer/flow/abort/abort		userland	timeout=600
 
 lib/libc/gen/test-wordexp			userland	defaults
 

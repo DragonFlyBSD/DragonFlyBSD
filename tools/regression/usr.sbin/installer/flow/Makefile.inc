@@ -1,6 +1,6 @@
 # Installer flow tests: each test program holds the real backend
-# (without its main()), its libraries and the test harness.  See
-# ../harness/inst.h.
+# (without its main()), its libraries, the test harness and a table of
+# cases.  See ../harness/README.
 
 INSTSRC=	${.CURDIR}/../../../../../../usr.sbin/installer
 HARNESS=	${.CURDIR}/../../harness
@@ -15,7 +15,7 @@ SRCS+=	commands.c confed.c diskutil.c functions.c mount.c survey.c \
 SRCS+=	conn_npipe.c conn_tcp.c connection.c decode.c dump.c encode.c \
 	form.c lang.c system.c
 SRCS+=	buffer.c dict.c fspred.c mem.c popen.c
-SRCS+=	inst.c tfe.c
+SRCS+=	cases.c inst.c tfe.c
 
 CFLAGS+=	-I${INSTSRC} -I${INSTSRC}/dfuibe_installer -I${HARNESS}
 CFLAGS+=	-DINST_HARNESS_DIR=\"${HARNESS}\" \

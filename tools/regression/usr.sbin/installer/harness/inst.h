@@ -23,6 +23,9 @@ struct inst {
 /* Make the test root; survey is a recorded survey file. */
 int	inst_setup(struct inst *, const char *survey);
 
+/* Make a command's stub print text (.output/<cmd> in the root). */
+int	inst_output(const struct inst *, const char *cmd, const char *text);
+
 /*
  * Start the backend; fail is passed to the stubs as
  * INSTALLER_TEST_FAIL ("name=status ..."); with NULL, a list given in

@@ -3,9 +3,11 @@
  */
 
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 
 #include <err.h>
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,6 +60,22 @@ inst_setup(struct inst *in, const char *survey)
 	    setenv("INSTALLER_TEST_LOG", in->log, 1) != 0)
 		return (-1);
 	return (0);
+}
+
+int
+inst_output(const struct inst *in, const char *cmd, const char *text)
+{
+	char path[PATH_MAX];
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s.output", in->root);
+	if (mkdir(path, 0755) != 0 && errno != EEXIST)
+		return (-1);
+	snprintf(path, sizeof(path), "%s.output/%s", in->root, cmd);
+	if ((f = fopen(path, "w")) == NULL)
+		return (-1);
+	fputs(text, f);
+	return (fclose(f));
 }
 
 int

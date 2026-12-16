@@ -14,6 +14,9 @@ touched.
   inst.c	Makes a test root (mkroot.sh), starts the backend with it
 		as its -o root, waits, compares output with expected files
 		and cleans up.
+  cases.c	Runs a test program's table of cases, each in a new test
+		root, and checks the steps used, the exit status and the
+		expected files (cases.h).
   mkroot.sh	The test root: each command in cmdnames.conf is a stub,
 		the source tree sources.conf names is an empty skeleton.
   stub.sh	The stub.  Read-only tools (awk, echo, grep, ...) run for
@@ -25,19 +28,32 @@ touched.
 		given to "disklabel64 -R" is copied into the log.  A test
 		can give a command output in .output/<name> in the root,
 		which the stub prints.
+  survey.txt	The disks of the cases that bring no survey of their own:
+		da0, 100 GB.
 
-The disk survey reads a recorded survey (survey.txt in the test's
-directory, through INSTALLER_SURVEY_FILE) instead of probing the
-system; "@MEMORY" gives the RAM size in MB.
+The disk survey reads a recorded survey (survey.txt here, or a case's
+own file in the test's directory, through INSTALLER_SURVEY_FILE)
+instead of probing the system; "@MEMORY" gives the RAM size in MB.
+
+The flow tests are grouped by area, one program each: install_os (the
+install), utilities (the Live CD Utilities menus) and abort (the
+frontend or the backend ends early).  To test something new, add a case to its
+area: its steps and a line in the program's table of cases.  List the
+steps you know, run the program with the case's name as argument, and
+the frontend prints the next form it did not expect.  With
+INSTALLER_TEST_KEEP set, the root's commands.log and files can then be
+copied as the expected files, <case>.commands and <case>.<file name>.
+Expected files are the installer's current behaviour; a change that
+alters them on purpose updates them in the same commit.  A new area
+gets a directory like the others and a line in the runlist; its
+program is built with the backend's sources, so its name must not be
+one of theirs (diskutil.c, survey.c, ...).
 
 Environment:
-  INSTALLER_TEST_FAIL	"name=status ...": these commands fail.
-  INSTALLER_TEST_KEEP	Keep the test root (/tmp/insttest.*).
-
-To write a test, start from flow/uefi_hammer2: list the steps you know,
-run it, and the frontend prints the next form it did not expect.
-Expected files are the installer's current behaviour; a change that
-alters them on purpose updates them in the same commit.
+  INSTALLER_TEST_FAIL	"name=status ...": these commands fail, in the
+			cases without a list of their own.
+  INSTALLER_TEST_KEEP	Keep the test roots (/tmp/insttest.*).
 
 The tests need no root and run under dfregress(8) from
-tools/regression/regression.runlist.
+tools/regression/regression.runlist, one test per program; its output
+names the case that failed.
