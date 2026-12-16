@@ -33,7 +33,11 @@ touched.
 
 The disk survey reads a recorded survey (survey.txt here, or a case's
 own file in the test's directory, through INSTALLER_SURVEY_FILE)
-instead of probing the system; "@MEMORY" gives the RAM size in MB.
+instead of probing the system; "@MEMORY" gives the RAM size in MB.  A
+case with "probe" set has the backend probe the system instead.  The
+probe opens each disk named in kern.disks, so its program gives that
+sysctl names of disks no system has, as install_os does with a
+sysctlbyname() of its own.
 
 The flow tests are grouped by area, one program each: install_os (the
 install), utilities (the Live CD Utilities menus) and abort (the

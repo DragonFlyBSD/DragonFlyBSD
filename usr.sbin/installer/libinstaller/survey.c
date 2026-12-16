@@ -146,8 +146,8 @@ int
 survey_storage(struct i_fn_args *a)
 {
 	unsigned long mem = 0;
-	char disks[256], line[256];
-	char *disk, *disk_ptr;
+	char line[256];
+	char *disks = NULL, *disk, *disk_ptr;
 	struct commands *cmds;
 	struct command *cmd;
 	FILE *f = NULL;
@@ -183,8 +183,11 @@ survey_storage(struct i_fn_args *a)
 	} else {
 		storage_set_memsize(a->s, next_power_of_two(mem >> 20));
 	}
-	len = 256;
-	if (sysctlbyname("kern.disks", disks, &len, NULL, 0) < 0) {
+	/* The list is as long as the system has disks: ask its size. */
+	len = 0;
+	if (sysctlbyname("kern.disks", NULL, &len, NULL, 0) < 0 ||
+	    (disks = malloc(len)) == NULL ||
+	    sysctlbyname("kern.disks", disks, &len, NULL, 0) < 0) {
 		failure |= 1;
 	}
 	disk_ptr = disks;
@@ -206,6 +209,7 @@ survey_storage(struct i_fn_args *a)
 		aura_dict_store(di, disk, strlen(disk) + 1, "", 1);
 		ndisks++;
 	}
+	free(disks);
 
 	if (ndisks == 0)
 		failure |= 1;

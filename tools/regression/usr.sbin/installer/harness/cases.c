@@ -33,7 +33,7 @@ run_case(const struct test_case *c, const char *envfail)
 	else
 		snprintf(survey, sizeof(survey), "%s/survey.txt",
 		    INST_HARNESS_DIR);
-	if (inst_setup(&in, survey) != 0 ||
+	if (inst_setup(&in, c->probe ? NULL : survey) != 0 ||
 	    (c->output.cmd != NULL &&
 	    inst_output(&in, c->output.cmd, c->output.text) != 0) ||
 	    inst_start(&in, c->fail != NULL ? c->fail : envfail) != 0) {

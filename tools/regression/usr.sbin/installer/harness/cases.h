@@ -34,6 +34,9 @@ struct test_case {
 	const char		*survey;	/* a file in the test's
 						   directory; NULL for
 						   ../harness/survey.txt */
+	int			 probe;		/* no recorded survey: the
+						   backend probes the
+						   system */
 	const char		*fail;		/* INSTALLER_TEST_FAIL; NULL
 						   for the environment's */
 	struct {

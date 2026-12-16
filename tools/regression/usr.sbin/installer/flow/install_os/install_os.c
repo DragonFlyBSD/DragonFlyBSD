@@ -27,9 +27,25 @@
  * hammer2_min_disk     UEFI, a 4096 MB disk, the smallest accepted:
  *                      checks the label written with the default
  *                      sizes, then stops at the install form
+ *
+ * probe_many_disks  no recorded survey: the backend probes the system,
+ *                   whose kern.disks is longer than 256 bytes, as on a
+ *                   machine with many disks.  The names are of disks no
+ *                   system has (sysctlbyname() below): the installer
+ *                   finds none and says so, instead of reporting that
+ *                   probing failed.
  */
 
+#include <sys/types.h>
+#include <sys/sysctl.h>
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
 #include "cases.h"
+
+#define FAKE_DISKS	100
 
 static const struct tfe_step smoke[] = {
 	{ "welcome", "exit", NULL },
@@ -115,6 +131,14 @@ static const struct tfe_step hammer2_min_disk[] = {
 	{ "install_os", NULL, NULL },
 };
 
+static const struct tfe_step probe_many_disks[] = {
+	{ "welcome", "install", NULL },
+	{ "begin_install", "proceed", NULL },
+	{ "dialog", "UEFI", NULL },
+	{ "inform", "ok", NULL },		/* "could not find any disks" */
+	{ "welcome", "exit", NULL },
+};
+
 static const struct test_case cases[] = {
 	{ "smoke", STEPS(smoke) },
 	{ "uefi_hammer2", STEPS(uefi_hammer2),
@@ -127,7 +151,51 @@ static const struct test_case cases[] = {
 	    .survey = "slice_1g.survey" },
 	{ "hammer2_min_disk", STEPS(hammer2_min_disk),
 	    .survey = "disk_4g.survey", .status = 1 },
+	{ "probe_many_disks", STEPS(probe_many_disks), .probe = 1 },
 };
+
+/*
+ * The probe's kern.disks: "nodisk0 nodisk1 ... nodisk99", 890 bytes.
+ * Like the kernel, it gives the size when asked without a buffer and
+ * fails with ENOMEM when the buffer is too small.  Other names, the
+ * probe's hw.physmem among them, go to the kernel.
+ */
+int
+sysctlbyname(const char *name, void *oldp, size_t *oldlenp,
+    const void *newp, size_t newlen)
+{
+	static char disks[FAKE_DISKS * 10];
+	int mib[CTL_MAXNAME];
+	size_t miblen, len;
+	int i;
+
+	if (strcmp(name, "kern.disks") != 0) {
+		miblen = CTL_MAXNAME;
+		if (sysctlnametomib(name, mib, &miblen) != 0)
+			return (-1);
+		return (sysctl(mib, miblen, oldp, oldlenp, newp, newlen));
+	}
+	if (disks[0] == '\0') {
+		for (i = 0; i < FAKE_DISKS; i++) {
+			len = strlen(disks);
+			snprintf(disks + len, sizeof(disks) - len,
+			    "%snodisk%d", i > 0 ? " " : "", i);
+		}
+	}
+	len = strlen(disks) + 1;
+	if (oldp == NULL) {
+		*oldlenp = len;
+		return (0);
+	}
+	if (*oldlenp < len) {
+		memcpy(oldp, disks, *oldlenp);
+		errno = ENOMEM;
+		return (-1);
+	}
+	memcpy(oldp, disks, len);
+	*oldlenp = len;
+	return (0);
+}
 
 int
 main(int argc, char **argv)

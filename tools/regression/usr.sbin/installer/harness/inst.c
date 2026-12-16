@@ -55,7 +55,9 @@ inst_setup(struct inst *in, const char *survey)
 		warnx("mkroot.sh failed");
 		return (-1);
 	}
-	if (setenv("INSTALLER_SURVEY_FILE", survey, 1) != 0 ||
+	if ((survey != NULL ?
+	    setenv("INSTALLER_SURVEY_FILE", survey, 1) :
+	    unsetenv("INSTALLER_SURVEY_FILE")) != 0 ||
 	    setenv("INSTALLER_TEST_ROOT", in->root, 1) != 0 ||
 	    setenv("INSTALLER_TEST_LOG", in->log, 1) != 0)
 		return (-1);

@@ -4,7 +4,8 @@
  * The backend runs in a child process with a temporary directory as
  * its root (-o): every command it runs is a stub there (stub.sh) that
  * records its arguments, so nothing on the system is touched.  The disk
- * survey reads a recorded survey file (INSTALLER_SURVEY_FILE).
+ * survey reads a recorded survey file (INSTALLER_SURVEY_FILE), unless a
+ * test has it probe the system.
  */
 
 #ifndef _INSTALLER_TEST_INST_H_
@@ -20,7 +21,10 @@ struct inst {
 	pid_t	pid;			/* the backend */
 };
 
-/* Make the test root; survey is a recorded survey file. */
+/*
+ * Make the test root; survey is a recorded survey file, or NULL to have
+ * the backend probe the system.
+ */
 int	inst_setup(struct inst *, const char *survey);
 
 /* Make a command's stub print text (.output/<cmd> in the root). */
