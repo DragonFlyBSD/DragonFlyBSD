@@ -905,13 +905,13 @@ construct_lname(const char *mtpt)
 	int i;
 
 	if (strcmp(mtpt, "/") == 0) {
-		res = strdup("ROOT");
+		res = aura_strdup("ROOT");
 	} else {
 		if (strrchr(mtpt, '/'))
 			mtpt = strrchr(mtpt, '/') + 1;
 		if (*mtpt == 0)
 			mtpt = "unknown";
-		res = malloc(strlen(mtpt) + 1);
+		res = aura_malloc(strlen(mtpt) + 1, "label name");
 		for (i = 0; mtpt[i]; ++i)
 			res[i] = toupper(mtpt[i]);
 		res[i] = 0;

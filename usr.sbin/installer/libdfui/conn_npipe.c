@@ -52,6 +52,7 @@
 #include <unistd.h>
 
 #include <libaura/buffer.h>
+#include <libaura/mem.h>
 #include <libaura/fspred.h>
 
 #define	NEEDS_DFUI_STRUCTURE_DEFINITIONS
@@ -171,7 +172,7 @@ dfui_npipe_be_ll_exchange(struct dfui_connection *c, char msgtype, const char *m
 	 * Construct our message to send.
 	 */
 
-	fmsg = malloc(strlen(msg) + 2);
+	fmsg = aura_malloc(strlen(msg) + 2, "message");
 	fmsg[0] = msgtype;
 	strcpy(fmsg + 1, msg);
 
@@ -339,7 +340,7 @@ dfui_npipe_fe_ll_request(struct dfui_connection *c, char msgtype, const char *ms
 	 * Construct a message.
 	 */
 
-	fmsg = malloc(strlen(msg) + 2);
+	fmsg = aura_malloc(strlen(msg) + 2, "message");
 	fmsg[0] = msgtype;
 	strcpy(fmsg + 1, msg);
 

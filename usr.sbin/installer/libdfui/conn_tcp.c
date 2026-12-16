@@ -71,6 +71,7 @@
 #include <unistd.h>
 
 #include <libaura/buffer.h>
+#include <libaura/mem.h>
 
 #define	NEEDS_DFUI_STRUCTURE_DEFINITIONS
 #include "dfui.h"
@@ -201,7 +202,7 @@ dfui_tcp_be_ll_exchange(struct dfui_connection *c, char msgtype, const char *msg
 	 * Construct our message to send.
 	 */
 
-	fmsg = malloc(strlen(msg) + 2);
+	fmsg = aura_malloc(strlen(msg) + 2, "message");
 	fmsg[0] = msgtype;
 	strcpy(fmsg + 1, msg);
 
@@ -392,7 +393,7 @@ dfui_tcp_fe_ll_request(struct dfui_connection *c, char msgtype, const char *msg)
 	 * Construct a message.
 	 */
 
-	fmsg = malloc(strlen(msg) + 2);
+	fmsg = aura_malloc(strlen(msg) + 2, "message");
 	fmsg[0] = msgtype;
 	strcpy(fmsg + 1, msg);
 	dfui_debug("SEND<<%s>>\n", fmsg);

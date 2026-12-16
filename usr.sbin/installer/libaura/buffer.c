@@ -51,6 +51,7 @@
 #include <sysexits.h>
 
 #include "buffer.h"
+#include "mem.h"
 
 /*
  * Create a new extensible buffer with the given initial size.
@@ -60,13 +61,13 @@ aura_buffer_new(size_t size)
 {
 	struct aura_buffer *e;
 
-	e = malloc(sizeof(struct aura_buffer));
+	AURA_MALLOC(e, aura_buffer);
 
 	e->len = 0;
 	e->size = size;
 	e->pos = 0;
 
-	e->buf = malloc(size);
+	e->buf = aura_malloc(size, "buffer contents");
 	e->buf[0] = '\0';
 
 	return(e);
