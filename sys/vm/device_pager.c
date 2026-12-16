@@ -191,6 +191,10 @@ cdev_pager_allocate(void *handle, enum obj_type tp, struct cdev_pager_ops *ops,
 	object->un_pager.devp.dev = handle;
 	object->un_pager.devp.ops = NULL; /* sentinel to detect race */
 	TAILQ_INIT(&object->un_pager.devp.devp_pglist);
+	if (tp == OBJT_VIEW) {
+		lockinit(&object->un_pager.devp.access_lock, "view", 0, 0);
+		object->un_pager.devp.access_state = 0;
+	}
 	TAILQ_INSERT_TAIL(&dev_pager_object_list, object, pager_object_entry);
 	vm_object_drop(object);
 
@@ -240,7 +244,7 @@ dev_pager_alloc(void *handle, off_t size, vm_prot_t prot, off_t foff)
 void
 cdev_pager_free_page(vm_object_t object, vm_page_t m)
 {
-	if (object->type == OBJT_MGTDEVICE) {
+	if (object->type == OBJT_VIEW) {
 		KKASSERT((m->flags & PG_FICTITIOUS) != 0);
 		pmap_page_protect(m, VM_PROT_NONE);
 		vm_page_remove(m);
@@ -260,16 +264,14 @@ dev_pager_dealloc(vm_object_t object)
 	vm_page_t m;
 
 	/*
-	 * NOTE: Callback may recurse into the device pager so do not
-	 * obtain dev_pager_mtx until after it returns.
-	 *
-	 * The mutex should only be needed when manipulating the list.
+	 * Retire the lookup key before the destructor can free it.
+	 * The callback may reenter the pager, so run it unlocked.
 	 */
-        object->un_pager.devp.ops->cdev_pg_dtor(object->un_pager.devp.dev);
-
 	mtx_lock(&dev_pager_mtx);
 	TAILQ_REMOVE(&dev_pager_object_list, object, pager_object_entry);
 	mtx_unlock(&dev_pager_mtx);
+
+	object->un_pager.devp.ops->cdev_pg_dtor(object->un_pager.devp.dev);
 
 	if (object->type == OBJT_DEVICE) {
 		/*
@@ -445,4 +447,3 @@ old_dev_pager_fault(vm_object_t object, vm_ooffset_t offset,
 	}
 	return (VM_PAGER_OK);
 }
-

@@ -2168,7 +2168,7 @@ static void __i915_gem_object_release_mmap(struct drm_i915_gem_object *obj)
  *
  * vm_obj is locked on entry and expected to be locked on return.
  *
- * This is a OBJT_MGTDEVICE object, *mres will be NULL and should be set
+ * This is an OBJT_VIEW object, *mres will be NULL and should be set
  * to the desired vm_page.  The page is not indexed into the vm_obj.
  *
  * XXX Most GEM calls appear to be interruptable, but we can't hard loop

@@ -120,7 +120,7 @@ enum obj_type {
 	OBJT_SWAP,   	/* object backed by swap blocks */
 	OBJT_VNODE, 	/* object backed by file pages (vnode) */
 	OBJT_DEVICE, 	/* object backed by device pages */
-	OBJT_MGTDEVICE,
+	OBJT_VIEW,	/* view of provider-managed pages */
 	OBJT_PHYS,  	/* object backed by physical pages */
 	OBJT_DEAD,   	/* dead object */
 	OBJT_MARKER	/* marker object */
@@ -174,6 +174,8 @@ struct vm_object {
 			TAILQ_HEAD(, vm_page) devp_pglist;
 			struct cdev_pager_ops *ops;
 			struct cdev *dev;
+			struct lock access_lock;	/* shared by view faults */
+			u_int access_state;	/* closed or invalidating */
 		} devp;
 	} un_pager;
 

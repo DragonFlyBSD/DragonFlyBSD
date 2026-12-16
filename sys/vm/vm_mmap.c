@@ -135,7 +135,6 @@ kern_mmap(struct vmspace *vms, caddr_t uaddr, size_t ulen,
 	struct thread *td = curthread;
 	struct proc *p = td->td_proc;
 	struct file *fp = NULL;
-	struct vnode *vp;
 	vm_offset_t addr;
 	vm_offset_t tmpaddr;
 	vm_size_t size, pageoff;
@@ -143,7 +142,6 @@ kern_mmap(struct vmspace *vms, caddr_t uaddr, size_t ulen,
 	void *handle;
 	int flags, error;
 	off_t pos;
-	vm_object_t obj;
 
 	KKASSERT(p);
 
@@ -236,169 +234,34 @@ kern_mmap(struct vmspace *vms, caddr_t uaddr, size_t ulen,
 	}
 
 	if (flags & MAP_ANON) {
-		/*
-		 * Mapping blank space is trivial.
-		 */
 		handle = NULL;
 		maxprot = VM_PROT_ALL;
 	} else {
-		/*
-		 * Mapping file, get fp for validation. Obtain vnode and make
-		 * sure it is of appropriate type.
-		 */
 		fp = holdfp(td, fd, -1);
 		if (fp == NULL)
 			return (EBADF);
-		if (fp->f_type != DTYPE_VNODE) {
-			error = EINVAL;
-			if (fp->f_type == DTYPE_DMABUF) {
-				kprintf("dmabuf-mmap-attempt\n");
-			}
-			goto done;
-		}
-		/*
-		 * POSIX shared-memory objects are defined to have
-		 * kernel persistence, and are not defined to support
-		 * read(2)/write(2) -- or even open(2).  Thus, we can
-		 * use MAP_ASYNC to trade on-disk coherence for speed.
-		 * The shm_open(3) library routine turns on the FPOSIXSHM
-		 * flag to request this behavior.
-		 */
-		if (fp->f_flag & FPOSIXSHM)
-			flags |= MAP_NOSYNC;
-		vp = (struct vnode *) fp->f_data;
-
-		/*
-		 * Validate the vnode for the operation.
-		 */
-		switch(vp->v_type) {
-		case VREG:
-			/*
-			 * Get the proper underlying object
-			 */
-			if ((obj = vp->v_object) == NULL) {
-				error = EINVAL;
-				goto done;
-			}
-			KKASSERT((struct vnode *)obj->handle == vp);
-			break;
-		case VCHR:
-			/*
-			 * Make sure a device has not been revoked.  
-			 * Mappability is handled by the device layer.
-			 */
-			if (vp->v_rdev == NULL) {
-				error = EBADF;
-				goto done;
-			}
-			break;
-		default:
-			/*
-			 * Nothing else is mappable.
-			 */
-			error = EINVAL;
-			goto done;
-		}
-
-		/*
-		 * XXX hack to handle use of /dev/zero to map anon memory (ala
-		 * SunOS).
-		 */
-		if (vp->v_type == VCHR && iszerodev(vp->v_rdev)) {
-			handle = NULL;
-			maxprot = VM_PROT_ALL;
-			flags |= MAP_ANON;
-			pos = 0;
-		} else {
-			/*
-			 * cdevs does not provide private mappings of any kind.
-			 */
-			if (vp->v_type == VCHR &&
-			    (flags & (MAP_PRIVATE|MAP_COPY))) {
-				error = EINVAL;
-				goto done;
-			}
-			/*
-			 * Ensure that file and memory protections are
-			 * compatible.  Note that we only worry about
-			 * writability if mapping is shared; in this case,
-			 * current and max prot are dictated by the open file.
-			 * XXX use the vnode instead?  Problem is: what
-			 * credentials do we use for determination? What if
-			 * proc does a setuid?
-			 */
-			maxprot = VM_PROT_EXECUTE;
-			if (fp->f_flag & FREAD) {
-				maxprot |= VM_PROT_READ;
-			} else if (prot & PROT_READ) {
-				error = EACCES;
-				goto done;
-			}
-			/*
-			 * If we are sharing potential changes (either via
-			 * MAP_SHARED or via the implicit sharing of character
-			 * device mappings), and we are trying to get write
-			 * permission although we opened it without asking
-			 * for it, bail out.  Check for superuser, only if
-			 * we're at securelevel < 1, to allow the XIG X server
-			 * to continue to work.
-			 *
-			 * PROT_WRITE + MAP_SHARED
-			 */
-			if ((flags & MAP_SHARED) != 0 || vp->v_type == VCHR) {
-				if ((fp->f_flag & FWRITE) != 0) {
-					struct vattr va;
-					if ((error = VOP_GETATTR(vp, &va))) {
-						goto done;
-					}
-					if ((va.va_flags &
-					    (IMMUTABLE|APPEND)) == 0) {
-						maxprot |= VM_PROT_WRITE;
-
-						/*
-						 * SHARED+RW regular file mmap()
-						 * updates v_lastwrite_ts.
-						 */
-						if ((prot & PROT_WRITE) &&
-						    vp->v_type == VREG &&
-						    vn_lock(vp, LK_EXCLUSIVE | LK_RETRY) == 0) {
-							vfs_timestamp(&vp->v_lastwrite_ts);
-							vsetflags(vp, VLASTWRITETS);
-							vn_unlock(vp);
-						}
-					} else if (prot & PROT_WRITE) {
-						error = EPERM;
-						goto done;
-					}
-				} else if ((prot & PROT_WRITE) != 0) {
-					error = EACCES;
-					goto done;
-				}
-			} else {
-				maxprot |= VM_PROT_WRITE;
-			}
-			handle = (void *)vp;
-		}
+		maxprot = VM_PROT_ALL;
 	}
-
-	lwkt_gettoken(&vms->vm_map.token);
 
 	/*
-	 * Do not allow more then a certain number of vm_map_entry structures
-	 * per process.  0 to disable.
+	 * Limit map entries per process.  The mapping backend takes
+	 * the map token itself when it modifies the map.
 	 */
-	if (max_proc_mmap && vms->vm_map.nentries >= max_proc_mmap) {
-		error = ENOMEM;
-		lwkt_reltoken(&vms->vm_map.token);
+	lwkt_gettoken(&vms->vm_map.token);
+	error = (max_proc_mmap && vms->vm_map.nentries >= max_proc_mmap) ?
+	    ENOMEM : 0;
+	lwkt_reltoken(&vms->vm_map.token);
+	if (error)
 		goto done;
-	}
 
-	error = vm_mmap(&vms->vm_map, &addr, size, prot, maxprot,
-			flags, handle, pos, fp);
+	if (fp != NULL)
+		error = fo_mmap(fp, &vms->vm_map, &addr, size, prot, maxprot,
+		    flags, pos, td);
+	else
+		error = vm_mmap(&vms->vm_map, &addr, size, prot, maxprot,
+		    flags, handle, pos, fp);
 	if (error == 0)
 		*res = (void *)(addr + pageoff);
-
-	lwkt_reltoken(&vms->vm_map.token);
 done:
 	if (fp)
 		dropfp(td, fd, fp);
@@ -1223,16 +1086,13 @@ sys_munlock(struct sysmsg *sysmsg, const struct munlock_args *uap)
 }
 
 /*
- * Internal version of mmap.
- * Currently used by mmap, exec, and sys5 shared memory.
- * Handle is either a vnode pointer or NULL for MAP_ANON.
- * 
- * No requirements
+ * Both entry points use the same address selection, replacement and
+ * inheritance rules.  An existing object is borrowed from its caller.
  */
-int
-vm_mmap(vm_map_t map, vm_offset_t *addr, vm_size_t size, vm_prot_t prot,
-	vm_prot_t maxprot, int flags, void *handle, vm_ooffset_t foff,
-	struct file *fp)
+static int
+vm_mmap_common(vm_map_t map, vm_offset_t *addr, vm_size_t size,
+	vm_prot_t prot, vm_prot_t maxprot, int flags, void *handle,
+	vm_ooffset_t foff, struct file *fp, vm_object_t supplied)
 {
 	boolean_t fitit, replace;
 	vm_object_t object;
@@ -1334,7 +1194,12 @@ vm_mmap(vm_map_t map, vm_offset_t *addr, vm_size_t size, vm_prot_t prot,
 	/*
 	 * Lookup/allocate object.
 	 */
-	if (flags & MAP_ANON) {
+	if (supplied != NULL) {
+		object = supplied;
+		vm_object_reference_quick(object);
+		vp = NULL;
+		docow = COWF_PREFAULT_PARTIAL;
+	} else if (flags & MAP_ANON) {
 		/*
 		 * Unnamed anonymous regions always start at 0.
 		 */
@@ -1542,10 +1407,15 @@ vm_mmap(vm_map_t map, vm_offset_t *addr, vm_size_t size, vm_prot_t prot,
 		}
 	}
 
-
-	/* If a process has marked all future mappings for wiring, do so */
-	if ((rv == KERN_SUCCESS) && (map->flags & MAP_WIREFUTURE))
-		vm_map_user_wiring(map, *addr, *addr + size, FALSE);
+	/* Preserve legacy best-effort wiring for vnode and anonymous mmap. */
+	if (map->flags & MAP_WIREFUTURE) {
+		error = vm_map_user_wiring(map, *addr, *addr + size, FALSE);
+		if (supplied != NULL && error != KERN_SUCCESS) {
+			vm_map_remove(map, *addr, *addr + size);
+			rv = error;
+			goto out;
+		}
+	}
 
 	/*
 	 * Set the access time on the vnode
@@ -1554,18 +1424,42 @@ vm_mmap(vm_map_t map, vm_offset_t *addr, vm_size_t size, vm_prot_t prot,
 		vn_mark_atime(vp, td);
 out:
 	lwkt_reltoken(&map->token);
-	
-	switch (rv) {
-	case KERN_SUCCESS:
-		return (0);
-	case KERN_INVALID_ADDRESS:
-	case KERN_NO_SPACE:
-		return (ENOMEM);
-	case KERN_PROTECTION_FAILURE:
-		return (EACCES);
-	default:
+	return (vm_mmap_to_errno(rv));
+}
+
+/*
+ * Internal version of mmap.
+ * Currently used by mmap, exec, and sys5 shared memory.
+ * Handle is either a vnode pointer or NULL for MAP_ANON.
+ *
+ * No requirements
+ */
+int
+vm_mmap(vm_map_t map, vm_offset_t *addr, vm_size_t size, vm_prot_t prot,
+	vm_prot_t maxprot, int flags, void *handle, vm_ooffset_t foff,
+	struct file *fp)
+{
+	return (vm_mmap_common(map, addr, size, prot, maxprot, flags, handle,
+	    foff, fp, NULL));
+}
+
+/*
+ * Map an existing object at a page-aligned offset.  The caller keeps its
+ * reference and checks the range, sharing policy and prot against maxprot.
+ * Ordinary address selection and inheritance flags apply; anonymous, stack
+ * and virtual page table mappings are not supported.
+ * The mapping owns a separate reference.  Failure, including failure to
+ * wire a future mapping, leaves no additional object reference.
+ */
+int
+vm_mmap_object(vm_map_t map, vm_offset_t *addr, vm_size_t size,
+    vm_prot_t prot, vm_prot_t maxprot, int flags, vm_object_t object,
+    vm_ooffset_t foff)
+{
+	if (object == NULL || (flags & (MAP_ANON | MAP_STACK | MAP_VPAGETABLE)))
 		return (EINVAL);
-	}
+	return (vm_mmap_common(map, addr, size, prot, maxprot, flags, NULL,
+	    foff, NULL, object));
 }
 
 /*

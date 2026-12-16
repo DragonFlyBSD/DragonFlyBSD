@@ -167,7 +167,7 @@ procfs_domap(struct proc *curp, struct lwp *lp, struct pfsnode *pfs,
 				type = "device";
 				vp = NULL;
 				break;
-			case OBJT_MGTDEVICE:
+			case OBJT_VIEW:
 				type = "mgtdevice";
 				vp = NULL;
 				break;

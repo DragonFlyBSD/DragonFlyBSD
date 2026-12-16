@@ -147,13 +147,10 @@ nvmm_vcpu_free(struct nvmm_machine *mach, struct nvmm_cpu *vcpu)
 	OS_ASSERT_MTX_OWNED(&vcpu->lock);
 	vcpu->present = false;
 	if (vcpu->comm != NULL) {
+		os_comm_revoke(vcpu);
 		os_vmobj_unmap(os_kernel_map, (vaddr_t)vcpu->comm,
 		    (vaddr_t)vcpu->comm + NVMM_COMM_PAGE_SIZE, true);
-		/*
-		 * Require userland to unmap the comm page from its address
-		 * space, because os_curproc_map at this point (fd close)
-		 * is not guaranteed to be the correct address space.
-		 */
+		vcpu->comm = NULL;
 	}
 }
 
@@ -355,12 +352,7 @@ nvmm_vcpu_create(struct nvmm_owner *owner, struct nvmm_ioc_vcpu_create *args)
 
 	memset(vcpu->comm, 0, NVMM_COMM_PAGE_SIZE);
 
-	/* Map the comm page on the user side, as pageable. */
-	error = os_vmobj_map_user(os_curproc_map, (vaddr_t *)&args->comm,
-	    NVMM_COMM_PAGE_SIZE, mach->commvmobj,
-	    args->cpuid * NVMM_COMM_PAGE_SIZE, false /* !wired */,
-	    false /* !fixed */, true /* shared */, PROT_READ | PROT_WRITE,
-	    PROT_READ | PROT_WRITE);
+	error = os_comm_map(mach, vcpu, (vaddr_t *)&args->comm);
 	if (error) {
 		nvmm_vcpu_free(mach, vcpu);
 		nvmm_vcpu_put(vcpu);
