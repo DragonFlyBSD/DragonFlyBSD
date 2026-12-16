@@ -78,7 +78,7 @@
 static gid_t gid;
 static uid_t uid;
 static int dobackup, docompare, dodir, dolink, dopreserve, dostrip, dounpriv,
-    nommap, safecopy, verbose;
+    safecopy, verbose;
 static int haveopt_f, haveopt_g, haveopt_m, haveopt_o;
 static mode_t mode = S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH;
 static const char *group, *owner;
@@ -175,9 +175,6 @@ main(int argc, char *argv[])
 					errx(EXIT_FAILURE, "%c: invalid link type", *p);
 					/* NOTREACHED */
 				}
-			break;
-		case 'M':
-			nommap = 1;
 			break;
 		case 'm':
 			haveopt_m = 1;
@@ -1171,7 +1168,7 @@ trymmap(int fd)
 #ifdef MFSNAMELEN
 	struct statfs stfs;
 
-	if (nommap || fstatfs(fd, &stfs) != 0)
+	if (fstatfs(fd, &stfs) != 0)
 		return (0);
 	if (strcmp(stfs.f_fstypename, "ufs") == 0 ||
 	    strcmp(stfs.f_fstypename, "cd9660") == 0)
