@@ -49,7 +49,7 @@ exec_shell_imgact(struct image_params *imgp)
 {
 	const char *image_header = imgp->image_header;
 	const char *ihp;
-	size_t length, offset;
+	size_t fname_len, interp_len, length, offset;
 	int error;
 
 	/* a shell script? */
@@ -60,10 +60,10 @@ exec_shell_imgact(struct image_params *imgp)
 	 * Don't allow a shell script to be the shell for a shell
 	 *	script. :-)
 	 */
-	if (imgp->interpreted)
+	if (imgp->interpreted & IMGACT_SHELL)
 		return(ENOEXEC);
 
-	imgp->interpreted = 1;
+	imgp->interpreted |= IMGACT_SHELL;
 
 	/*
 	 * Figure out the number of bytes that need to be reserved in the
@@ -71,6 +71,7 @@ exec_shell_imgact(struct image_params *imgp)
 	 * line into the argument string.
 	 */
 	ihp = &image_header[2];
+	interp_len = 0;
 	offset = 0;
 	while (ihp < &image_header[PAGE_SIZE]) {
 		/* Skip any whitespace */
@@ -93,6 +94,8 @@ exec_shell_imgact(struct image_params *imgp)
 
 		/* Take into account the \0 that will terminate the token */
 		++offset;
+		if (interp_len == 0)
+			interp_len = offset;
 	}
 
 	/* If the script gives a null line as the interpreter, we bail */
@@ -103,7 +106,7 @@ exec_shell_imgact(struct image_params *imgp)
 	KKASSERT(offset <= PAGE_SIZE);
 
 	/* Check that we aren't too big */
-	if (ihp == &image_header[PAGE_SIZE])
+	if (ihp == &image_header[PAGE_SIZE] || interp_len > MAXSHELLCMDLEN)
 		return (ENAMETOOLONG);
 
 	/*
@@ -114,19 +117,13 @@ exec_shell_imgact(struct image_params *imgp)
 	 * of bytes being removed.  So 'offset' is the number of bytes being
 	 * added and 'length' is the number of bytes being removed.
 	 */
-	offset += strlen(imgp->args->fname) + 1;	/* add fname */
+	fname_len = strlen(imgp->args->fname) + 1;
+	offset += fname_len;				/* add fname */
 	length = strlen(imgp->args->begin_argv) + 1;	/* bytes to delete */
 
-	if (offset > imgp->args->space + length)
-		return (E2BIG);
-
-	bcopy(imgp->args->begin_argv + length, imgp->args->begin_argv + offset,
-		imgp->args->endp - (imgp->args->begin_argv + length));
-
-	offset -= length;		/* calculate actual adjustment */
-	imgp->args->begin_envv += offset;
-	imgp->args->endp += offset;
-	imgp->args->space -= offset;
+	error = exec_args_adjust_args(imgp->args, length, offset);
+	if (error)
+		return (error);
 	/* decr argc remove old argv[0], incr argc for fname add, net 0 */
 
 	/*
@@ -163,17 +160,12 @@ exec_shell_imgact(struct image_params *imgp)
 
 	/*
 	 * Finally, add the filename onto the end for the interpreter to
-	 * use and copy the interpreter's name to imgp->interpreter_name
-	 * for exec to use.
+	 * use and point imgp->interpreter_name to the interpreter path
+	 * at begin_argv for exec to use.
 	 */
-	error = copystr(imgp->args->fname, imgp->args->buf + offset,
-			imgp->args->space, &length);
-
-	if (error == 0) {
-		error = copystr(imgp->args->begin_argv, imgp->interpreter_name,
-				MAXSHELLCMDLEN, &length);
-	}
-	return (error);
+	bcopy(imgp->args->fname, imgp->args->begin_argv + offset, fname_len);
+	imgp->interpreter_name = imgp->args->begin_argv;
+	return (0);
 }
 
 /*
