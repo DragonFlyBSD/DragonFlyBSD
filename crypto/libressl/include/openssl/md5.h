@@ -56,9 +56,7 @@
  * [including the GNU Public Licence.]
  */
 
-#ifndef _KERNEL	/* for DFly kernel compile */
 #include <stddef.h>
-#endif
 
 #ifndef HEADER_MD5_H
 #define HEADER_MD5_H
@@ -66,9 +64,7 @@
 #define __bounded__(x, y, z)
 #endif
 
-#ifndef _KERNEL	/* for DFly kernel compile */
 #include <openssl/opensslconf.h>
-#endif
 
 #ifdef  __cplusplus
 extern "C" {
