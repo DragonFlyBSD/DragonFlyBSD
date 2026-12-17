@@ -66,7 +66,7 @@
 /* #define OPENSSL_NO_GOST */
 #define OPENSSL_NO_HEARTBEATS
 /* #define OPENSSL_NO_HW */
-#define OPENSSL_NO_HW_PADLOCK
+/* #define OPENSSL_NO_HW_PADLOCK */
 /* #define OPENSSL_NO_IDEA */
 /* #define OPENSSL_NO_INLINE_ASM */
 #define OPENSSL_NO_MD2
