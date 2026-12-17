@@ -25,7 +25,7 @@
  * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
- * 
+ *
  *
  * $FreeBSD: src/crypto/telnet/libtelnet/pk.c,v 1.2.2.4 2002/08/24 07:28:35 nsayer Exp $
  */
@@ -55,7 +55,7 @@
 #include <openssl/err.h>
 
 #include "pk.h"
- 
+
 static void adjust(char keyout[HEXKEYBYTES+1], char *keyin);
 
 /*
@@ -90,7 +90,7 @@ extractideakey(BIGNUM *ck, IdeaData *ideakey)
 
 /*
  * Choose middle 64 bits of the common key to use as our des key, possibly
- * overwriting the lower order bits by setting parity. 
+ * overwriting the lower order bits by setting parity.
  */
 static void
 extractdeskey(BIGNUM *ck, DesData *deskey)
@@ -175,7 +175,6 @@ itobn(long i)
 	if ((n = BN_new()) == NULL)
 		errx(1, "could not create BIGNUM: %s",
 		     ERR_error_string(ERR_get_error(), 0));
-	BN_init(n);
 	if (i > 0)
 		BN_add_word(n, (u_long)i);
 	else
@@ -244,7 +243,7 @@ genkeys(char *public, char *secret)
 	BN_free(sk);
 	BN_free(root);
 	BN_free(tmp);
-} 
+}
 
 /*
  * Adjust the input key so that it is 0-filled on the left
@@ -255,7 +254,7 @@ adjust(char keyout[HEXKEYBYTES+1], char *keyin)
         char *p;
         char *s;
 
-        for (p = keyin; *p; p++) 
+        for (p = keyin; *p; p++)
                 ;
         for (s = keyout + HEXKEYBYTES; p >= keyin; p--, s--) {
                 *s = *p;
