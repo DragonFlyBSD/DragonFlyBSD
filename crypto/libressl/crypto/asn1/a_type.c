@@ -1,4 +1,4 @@
-/* $OpenBSD: a_type.c,v 1.23 2021/12/25 12:19:16 jsing Exp $ */
+/* $OpenBSD: a_type.c,v 1.30 2026/09/02 07:01:54 tb Exp $ */
 /* Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com)
  * All rights reserved.
  *
@@ -59,8 +59,10 @@
 #include <string.h>
 
 #include <openssl/asn1t.h>
-#include <openssl/err.h>
 #include <openssl/objects.h>
+
+#include "asn1_local.h"
+#include "err_local.h"
 
 typedef struct {
 	ASN1_INTEGER *num;
@@ -94,22 +96,30 @@ ASN1_TYPE_new(void)
 {
 	return (ASN1_TYPE *)ASN1_item_new(&ASN1_ANY_it);
 }
+LCRYPTO_ALIAS(ASN1_TYPE_new);
 
 void
 ASN1_TYPE_free(ASN1_TYPE *a)
 {
 	ASN1_item_free((ASN1_VALUE *)a, &ASN1_ANY_it);
 }
+LCRYPTO_ALIAS(ASN1_TYPE_free);
 
 int
 ASN1_TYPE_get(const ASN1_TYPE *a)
 {
-	if ((a->value.ptr != NULL) || (a->type == V_ASN1_NULL))
-		return (a->type);
-	else
-		return (0);
-}
+	/* Special non-pointer types. */
+	if (a->type == V_ASN1_BOOLEAN || a->type == V_ASN1_NULL)
+		return a->type;
 
+	if (a->value.ptr != NULL)
+		return a->type;
+
+	return 0;
+}
+LCRYPTO_ALIAS(ASN1_TYPE_get);
+
+/* XXX - add ASN1_TYPE_set0() for internal use? */
 void
 ASN1_TYPE_set(ASN1_TYPE *a, int type, void *value)
 {
@@ -123,6 +133,7 @@ ASN1_TYPE_set(ASN1_TYPE *a, int type, void *value)
 	else
 		a->value.ptr = value;
 }
+LCRYPTO_ALIAS(ASN1_TYPE_set);
 
 int
 ASN1_TYPE_set1(ASN1_TYPE *a, int type, const void *value)
@@ -145,6 +156,7 @@ ASN1_TYPE_set1(ASN1_TYPE *a, int type, const void *value)
 	}
 	return 1;
 }
+LCRYPTO_ALIAS(ASN1_TYPE_set1);
 
 /* Returns 0 if they are equal, != 0 otherwise. */
 int
@@ -194,6 +206,7 @@ ASN1_TYPE_cmp(const ASN1_TYPE *a, const ASN1_TYPE *b)
 
 	return result;
 }
+LCRYPTO_ALIAS(ASN1_TYPE_cmp);
 
 int
 ASN1_TYPE_set_octetstring(ASN1_TYPE *a, const unsigned char *data, int len)
@@ -209,19 +222,20 @@ ASN1_TYPE_set_octetstring(ASN1_TYPE *a, const unsigned char *data, int len)
 	ASN1_TYPE_set(a, V_ASN1_OCTET_STRING, os);
 	return (1);
 }
+LCRYPTO_ALIAS(ASN1_TYPE_set_octetstring);
 
 int
 ASN1_TYPE_get_octetstring(const ASN1_TYPE *a, unsigned char *data, int max_len)
 {
 	int ret, num;
-	unsigned char *p;
+	const unsigned char *p;
 
 	if ((a->type != V_ASN1_OCTET_STRING) ||
 	    (a->value.octet_string == NULL)) {
 		ASN1error(ASN1_R_DATA_IS_WRONG);
 		return (-1);
 	}
-	p = ASN1_STRING_data(a->value.octet_string);
+	p = ASN1_STRING_get0_data(a->value.octet_string);
 	ret = ASN1_STRING_length(a->value.octet_string);
 	if (ret < max_len)
 		num = ret;
@@ -230,6 +244,7 @@ ASN1_TYPE_get_octetstring(const ASN1_TYPE *a, unsigned char *data, int max_len)
 	memcpy(data, p, num);
 	return (ret);
 }
+LCRYPTO_ALIAS(ASN1_TYPE_get_octetstring);
 
 int
 ASN1_TYPE_set_int_octetstring(ASN1_TYPE *at, long num, const unsigned char *data,
@@ -261,6 +276,7 @@ ASN1_TYPE_set_int_octetstring(ASN1_TYPE *at, long num, const unsigned char *data
 
 	return ret;
 }
+LCRYPTO_ALIAS(ASN1_TYPE_set_int_octetstring);
 
 int
 ASN1_TYPE_get_int_octetstring(const ASN1_TYPE *at, long *num, unsigned char *data,
@@ -283,7 +299,7 @@ ASN1_TYPE_get_int_octetstring(const ASN1_TYPE *at, long *num, unsigned char *dat
 		len = ASN1_STRING_length(ios->value);
 		if (len > max_len)
 			len = max_len;
-		memcpy(data, ASN1_STRING_data(ios->value), len);
+		memcpy(data, ASN1_STRING_get0_data(ios->value), len);
 	}
 
 	ret = ASN1_STRING_length(ios->value);
@@ -296,6 +312,7 @@ ASN1_TYPE_get_int_octetstring(const ASN1_TYPE *at, long *num, unsigned char *dat
 
 	return ret;
 }
+LCRYPTO_ALIAS(ASN1_TYPE_get_int_octetstring);
 
 ASN1_TYPE *
 ASN1_TYPE_pack_sequence(const ASN1_ITEM *it, void *s, ASN1_TYPE **t)
@@ -333,6 +350,7 @@ i2d_ASN1_TYPE(ASN1_TYPE *a, unsigned char **out)
 {
 	return ASN1_item_i2d((ASN1_VALUE *)a, out, &ASN1_ANY_it);
 }
+LCRYPTO_ALIAS(i2d_ASN1_TYPE);
 
 ASN1_TYPE *
 d2i_ASN1_TYPE(ASN1_TYPE **a, const unsigned char **in, long len)
@@ -340,3 +358,4 @@ d2i_ASN1_TYPE(ASN1_TYPE **a, const unsigned char **in, long len)
 	return (ASN1_TYPE *)ASN1_item_d2i((ASN1_VALUE **)a, in, len,
 	    &ASN1_ANY_it);
 }
+LCRYPTO_ALIAS(d2i_ASN1_TYPE);

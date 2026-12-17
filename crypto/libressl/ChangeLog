@@ -1,32 +1,1054 @@
 Because this project is maintained both in the OpenBSD tree using CVS and in
 Git, it can be confusing following all of the changes.
 
-Most of the libssl and libcrypto source code is is here in OpenBSD CVS:
+Most of the libssl and libcrypto source code is here in OpenBSD CVS:
 
-	http://cvsweb.openbsd.org/cgi-bin/cvsweb/src/lib/libssl/
+	https://cvsweb.openbsd.org/cgi-bin/cvsweb/src/lib/libssl/
 
 Some of the libcrypto and OS-compatibility files for entropy and random number
 generation are here:
 
-	http://cvsweb.openbsd.org/cgi-bin/cvsweb/src/lib/libcrypto/
+	https://cvsweb.openbsd.org/cgi-bin/cvsweb/src/lib/libcrypto/
 
 A simplified TLS wrapper library is here:
 
-	http://cvsweb.openbsd.org/cgi-bin/cvsweb/src/lib/libtls/
+	https://cvsweb.openbsd.org/cgi-bin/cvsweb/src/lib/libtls/
 
 The LibreSSL Portable project copies these portions of the OpenBSD tree, along
 with relevant portions of the C library, to a Git repository. This makes it
 easier to follow all of the relevant changes to the upstream project in a
 single place:
 
-	https://github.com/libressl-portable/openbsd
+	https://github.com/libressl/openbsd
 
 The portable bits of the project are largely maintained out-of-tree, and their
 history is also available from Git.
 
-	https://github.com/libressl-portable/portable
+	https://github.com/libressl/portable
 
 LibreSSL Portable Release Notes:
+
+4.4.1 - Security and reliability fixes
+
+	* Security fixes
+	  - Fix an out of bounds read that may happen during renegotiation in TLSv1.2.
+	* Reliability fixes
+	  - Fix TLS interoperability with peers sending more than 32 signature algorithms.
+
+4.4.0 - Stable release
+
+	* Security fix: Removed eMudhra emSign ECC Root CA - G3 from cert.pem
+	  because of weak keys of some subordinate CAs. For purposes of
+	  interoperability, uncompromised intermediates were added.
+
+	  Upgrade note: Reinstalls no longer overwrite cert.pem, so this may
+	  need a manual merge if your package manager does not take care of
+	  this. 'CN=emSign ECC Root CA - G3' should not appear in cert.pem.
+
+	* The versioning scheme has changed slightly
+	  - See https://github.com/libressl/portable#versioning for details
+	  - The actual release of 4.4.0 will be in the second half of October.
+	    API and ABI won't change.
+	* Portable changes
+	  - Fixed nc(1) network functionality on macOS.
+	  - Enabled control flow protection for assembly with CMake.
+	  - Fixed building on AIX, which lacks vsyslog().
+	  - Fixed incorrect SHA-3 and SHAKE output on AIX with compilers
+	    that do not define __BYTE_ORDER__.
+	  - Fixed building with newer llvm-mingw, which now ships endian.h.
+	  - Added support for building on macOS Golden Gate, 27.0
+	  - Fixed incorrect code generation by the MSVC ARM64 optimizer in
+	    constant-time bignum code.
+	  - Enabled assembly on MSVC x64 with CMake generators that were not
+	    detected as 64-bit, such as "NMake Makefiles".
+	  - Enabled SHA assembly on ELF AArch64 with CMake.
+	  - Enabled bignum assembly on RISC-V with autotools.
+	  - MIPS32 and MIPS64 assembly can be explicitly enabled.
+	  - The CMake build now applies the same exploit-mitigation compiler
+	    and linker flags as the autotools build.
+	  - Autotools hardening flag detection now honors user-supplied
+	    CFLAGS/LDFLAGS.
+	  - Fixed default OPENSSLDIR on MinGW autotools builds to use a valid
+	    absolute path.
+	  - Fixed CMake setting TLS_DEFAULT_CA_FILE to a relative path, and
+	    allow overriding TLS_DEFAULT_CA_FILE in CMake builds.
+	  - Reinstalling no longer overwrites an existing cert.pem,
+	    openssl.cnf and x509v3.cnf.
+	  - CMake builds now use the builtin arc4random on older macOS,
+	    FreeBSD and NetBSD releases with weakly seeded arc4random.
+	  - Fixed openssl(1), nc(1) and ocspcheck(1) silently running without
+	    pledge and unveil on hosts that provide them.
+	  - nc(1) now reports an error when -m minttl is not supported,
+	    rather than silently ignoring it.
+	  - readpassphrase() now sets close-on-exec on the tty descriptor.
+	  - Fixed buffer overflows in the getdelim() compatibility function.
+	  - Windows compatibility layer fixes:
+	    - Changed struct timeval on MSVC to match winsock, fixing memory
+	      corruption in DTLSv1_get_timeout() and the datagram BIO
+	      timeout controls.
+	    - poll() now waits for the requested timeout instead of
+	      returning early, reports failed connects as POLLERR and
+	      returns errors instead of timeouts. This fixes openssl(1)
+	      s_client, s_server and ocsp spinning or missing errors.
+	    - connect() reports EINPROGRESS for non-blocking connections.
+	    - accept4() honors SOCK_NONBLOCK.
+	    - read() and write() no longer truncate lengths of 2 GiB or more.
+	    - pread() and pwrite() restore the file offset on error.
+	    - ftruncate() and fdopen() work on descriptors from open(),
+	      fixing tls_load_file() with a password.
+	    - socketpair() emulation now verifies its peer, and sets
+	      close-on-exec on the right handle.
+	    - Socket errors without an explicit mapping now set errno.
+	    - Fixed a double free in pthread_mutex_destroy().
+	    - Fixed a resource leak in openssl(1) speed.
+	    - snprintf() is always NUL-terminated on pre-2015 MSVC.
+	    - Fixed an out-of-bounds write in opendir() and error handling
+	      in getprogname().
+	* Internal improvements
+	  - Minor code cleanup for PKCS#7.
+	  - Clear unused bits for the maximum of RFC 3779 IP address ranges.
+	  - Cleanup passes over the DTLS code, avoiding many contortions.
+	  - Zero out the failure_key in ML-KEM code.
+	  - Improve portability in preprocessor based SHA assembly.
+	  - Removed a few vestigial #ifdefs from public and internal headers.
+	  - Introduce and use dtls12_handshake_msg framework.
+	  - Rename union from _ to u in the ui code. Avoids Windows CE #ifdef.
+	  - Clean up and simplify signature algorithm handling after removal
+	    of TLSv1.0 and TLSv1.1.
+	  - Add a point at infinity check to ecdh_compute_key().
+	  - Fix incorrect purpose check in unreachable non-legacy path of the
+	    modern X.509 verifier.
+	  - Improve TLSv1.3 server handling of no shared groups.
+	  - Correct secondary key share handling for HelloRetryRequests.
+	  - Fix EXFLAG_CRITICAL mishandling in the crl_cb().
+	  - Among CRLs with the same score prefer the one with the most recent
+	    thisUpdate to match BoringSSL and OpenSSL behavior.
+	  - Clean up sequence number and message header handling in DTLS.
+	  - Remove redundant BIO_write() length assertions in b64_write().
+	  - Report invalid base64 BIO state as an internal error rather than
+	    asserting.
+	  - Improve SHA-3 performance by using an unrolled and interleaved
+	    algorithm.
+	  - Allocate TLSv1.3 receive buffers lazily.
+	  - Simplify handling of remaining record content on switch to the
+	    legacy stack.
+	  - Avoid harmless narrowing of the return value in dtls1_ctrl().
+	  - Remove NID_md5_sha1 support from tls1_PRF().
+	  - Remove DTLS unprocessed records queue.
+	  - Remove DTLS application data queue.
+	  - Remove SSL3_FLAGS_NO_RENEGOTIATE_CIPHERS which was never set.
+	* Compatibility changes
+	  - The misnamed tls_peer_cert_chain_pem() has been deprecated and may
+	    be removed in a future release. tls_peer_cert_chain_verified_pem()
+	    and tls_peer_cert_bundle_unverified_pem() should be used instead.
+	  - Use X25519MLKEM768 as the preferred group for TLSv1.3 connections
+	    in libtls.
+	  - Ensure libtls keeps working with future OpenSSL releases that will
+	    stop NUL-terminating ASN.1 strings. This is an old bug in libtls
+	    that will bite, probably starting with OpenSSL 4.2.
+	  - CRYPTO_cleanup_all_ex_data() is now a no-op. It was not thread
+	    safe and the actual cleanup is now done by OPENSSL_cleanup().
+	  - Align X509_check_ca() with modern OpenSSL. While it has long been
+	    documented that it only works after calling X509_check_purpose(),
+	    it still makes sense to "fail closed", i.e., indicate a non-CA.
+	  - Added OIDs for CCR, ErikIndex, ErikPartition, ErikSegmentIndex,
+	    and communityDefinition.
+	* Bug fixes
+	  - Fix PKCS7_set_{un,}signed_attributes() to allow caller to free
+	    on failure rather than risking a double free.
+	  - Initialize decode_error and invalid_key variables in TLS key share
+	    code to avoid branching on uninitialized memory.
+	  - Record extension length between type and data in the ClientHello
+	    hash to ensure identical framing in first and second CH.
+	  - Fix out of bound writes in the s_client XMSS mode.
+	  - Ensure EC_GROUP_check and X509_CRL_verify failures result in "app"
+	    failures in openssl ecparam and openssl crl.
+	  - Do not fail accept on reverse DNS lookup failures in s_socket.
+	  - Ensure X509V3_EXT_print() only returns 0 and 1.
+	  - Avoid calling memcmp() on NULL in IPAddressFamily_cmp().
+	  - In libtls disallow wildcard matching of a TLD specified as a FQDN.
+	  - Unbreak some aspects of TLSv1.2 with custom curve lists.
+	  - Ensure a peer-provided EC public key uses uncompressed encoding.
+	  - Send decode_error alert on failure to decode an EC peer pubkey.
+	  - Avoid NULL dereference and out-of-bounds read in password-based
+	    CMS decryption.
+	  - Add some missing bounds check to ASN1_mbstrinc_copy().
+	  - Avoid freeing a caller-owned buffer in PKCS7_verify().
+	  - Remove SSL_OP_LEGACY_SERVER_CONNECT from default options.
+	  - Send illegal parameter alerts for various HelloRetryRequest
+	    violations.
+	  - Check that the server selected ciphersuite is valid for use with
+	    TLSv1.2.
+	  - Unlock CRYPTO_LOCK_UI on ui_open_session() failure to avoid
+	    a deadlock.
+	  - Check HMAC() return value to avoid later use of uninitialized
+	    in openssl(1).
+	  - Use correct alert for key_share without supported_groups.
+	  - Don't drop X509_V_ERR_HOSTNAME_MISMATCH when verify callback
+	    returns 1. It has long been documented that this is ill advised
+	    but some applications still do it.
+	  - Ensure the server selects an ALPN protocol that we advertised or
+	    abort the handshake with illegal_parameter.
+	  - Fix streaming of PKCS#7 objects with omitted content.
+	  - Avoid OOB access due to type confusion in PKCS7_stream()
+	  - Plug leak and various other bugs in asn1_multi(), a helper to
+	    handle sequences and sets in config parsing.
+	  - Fix RFC 3779 inheritance checks for leaves as far as possible
+	    without breaking the RPKI. Still allow the immediate issuer to
+	    omit one of the extensions because otherwise about one third of
+	    RFC 9286 Manifests would become invalid.
+	  - Correct a botched size check in dtls1_process_fragment()
+	  - Avoid confusing delta CRLs as full CRLs.
+	  - When copying an RSA-PSS EVP_PKEY_CTX, ensure saltlen and minimal
+	    saltlen restrictions are copied rather than using the defaults.
+	  - Allow DTLS clients to receive unexpected Finished messages.
+	  - Cache the leaf's extensions before adding it to a validated
+	    chain to make name constraints check work more reliably.
+	  - Ensure the whole subject is searched for email addresses and
+	    common names.
+	  - Check for embedded NULs in emails and subjectAltname in the
+	    essentially unused legacy NAME_CONSTRAINTS_*() API.
+	  - Remove support for nameRelativeToCRLIssuer in the CRL Distribution
+	    Point extension. Per RFC 5280 it SHOULD not be used by conforming
+	    CAs and it was eating memory for breakfast pre-signature.
+	* Security and reliability fixes
+	  - Fix parsing issues in X.509 name constraints URI host parsing.
+	    Handle IPv6 literals correctly and don't allow specially crafted
+	    userinfo to bypass host checks.
+	  - Limit size of buffered DTLS handshake messages to avoid overly
+	    large memory consumption on small handshake message fragments.
+	  - Fix an OCSP responder authorization bypass for clients using
+	    tls_config_ocsp_require_stapling(), of which only OpenBSD nc(1)
+	    and ftp(1) are known when they're used with the "muststaple" key
+	    word.
+	* Testing and proactive security
+	  - Improved test coverage for DTLS and TLS renegotiation.
+	  - Add X.509 CRL regress from pre-Apache2-licensed BoringSSL.
+	  - Rework the testing framework to be memory based rather than
+	    file based. Match Go's output format more closely.
+
+4.3.1 - Development Release
+
+	* Portable Changes
+	  - Add missing <limits.h> to fix build on some OS.
+
+4.3.0 - Development Release
+
+	* Internal improvements
+	  - Remove the unused sequence number from X509_REVOKED.
+	  - Replace a call to atoi() with strtonum() in nc(1) and replace a
+	    misleading use of ntohs() with htons().
+	  - openssl(1) speed now uses HMAC-SHA256 for its hmac benchmark.
+	  - Reimplemented only use of ASN1_PRINTABLE_type() in openssl(1) ca.
+	    The API will be removed in an upcoming release.
+	  - Add curve NID to EC_POINT objects so the library has a clue on which
+	    curve a given EC_POINT is supposed to live.
+	  - Use curve NID to check for compatibility between group and points
+	    in various EC API. This isn't 100% failsafe but good enough for sane
+	    uses.
+	  - Require SSE in order to use gcm_{gmult,ghash}_4bit_mmx().
+	    On rare i386 machines suporting MMX but not SSE this could result
+	    in an illegal instruction.
+	  - Cleaned up asn1t.h to make it somewhat readable and more robust by
+	    using C99 initializers in particular.
+	  - Further assembly macro improvements for -portable.
+	  - Add fast path for well-known DH primes in DH_check() (including
+	    those from RFC 7919). Some projects still fiddle with this in 2025.
+	  - Rewrite ec_point_cmp() for readability and robustness.
+	  - Improve EVP_{Open,Seal}Init() internals. This is legacy API that
+	    cannot be removed since one scripting language still exposes it.
+	  - ASN1_BIT_STRING_set_bit() now trims trailing zero bits itself rather
+	    than relying on i2c_ASN1_BIT_STRING() to do that when encoding.
+	  - Fix and add workarounds to libtls to improve const correctness and
+	    to avoid warnings when compiling with OpenSSL 4.
+	  - Prefix EC_KEY methods with ec_key_ to avoid problems in some static
+	    links.
+	  - Remove mac_packet, a leftover from accepting SSLv2 ClientHellos.
+	  - Remove ssl_server_legacy_first_packet().
+	  - In addition to what was done in LibreSSL 4.0 for the version
+	    handling, disable TLSv1.1 and lower also on the method level.
+	  - Remove workaround for SSL 3.0/TLS 1.0 CBC vulnerability.
+	  - Refactor ocsp_find_signer_sk() to avoid neglecting the ASN.1's
+	    semantics by direct reaching into deeply nested OCSP structures.
+	* Compatibility changes
+	  - Expose X509_VERIFY_PARAM_set_hostflags() as a public symbol.
+	  - Provide SSL_SESSION_dup().
+	  - BIGNUMs now use the C99 types uint64_t/uint32_t for the word width.
+	    Fixes long-standing issues with 32-bit longs on 64-bit Windows.
+	  - Many unused BN_* macros with incomprehensible names were removed:
+	    BN_LONG, BN_BITS{,4}, BN_MASK2{,l,h,h1}, BN_TBIT, BN_DEC_CONV,
+	    BN_{DEC,HEX}_FMT{1,2}, ...
+	  - openssl(1) cms no longer accepts the unsupported -compress and
+	    -uncompress switches.
+	  - Added PKCS7_NO_DUAL_CONTENT flag/behavior. This is incorrect legacy
+	    behavior but some language bindings decided to rely on it in 2025.
+	  - Remove STABLE_FLAGS_MALLOC but keep STABLE_NO_MASK because there is
+	    still one user...
+	  - Fix ASN1_ADB_END macro to have compatible signature with OpenSSL.
+	    The adb_cb() argument is currently ignored.
+	  - Unexport ASN1_LONG_UNDEF.
+	* New features
+	  - Support for MLKEM768_X25519 keyshare in TLS.
+	    https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/
+	  - Added ML-KEM benchmarks to openssl(1) speed.
+	  - Added support for starttls protocol sieve.
+	  - Add support for RSASSA-PSS with pubkey OID RSASSA-PSS to libssl.
+	* Bug fixes
+	  - Ensure the group selected by a TLSv1.3 server for a
+	    HelloRetryRequest is not one for which the client has
+	    already sent a key share.
+	  - Plug memory leak in CMS_EncryptedData_encrypt().
+	  - Plug possible memory leak and double free in nref_nos().
+	  - Removed always zero test results for some no longer available
+	    legacy primitives in openssl(1) speed.
+	  - List SHA-3 digests in openssl(1) help output.
+	  - Fix encoding of bit strings with trailing zeroes on which
+	    ASN1_STRING_FLAG_BITS_LEFT is not set.
+	  - Add missing NULL pointer check to PKCS12_item_decrypt_d2i().
+	  - Avoid type confusion leading to 1-byte read at address 0x00-0xff
+	    in PKCS#12 parsing.
+	  - Fix type confusion in timestamp response parsing for v2 signing
+	    certs.
+	  - Fix EVP_SealInit() to return 0 on error, not -1.
+	  - Replace incorrect strncmp() with strcmp() in CRL distribution point
+	    config parsing.
+	  - openssl x509 -text writes its output to the file specified by -out
+	    like all other openssl(1) subcommands.
+	  - Stop Delta CRL processing in the verifier if the cRLNumber is
+	    missing. This is flagged on deserialization, but nothing checks
+	    that flag. This can lead to a NULL dereference if the verification
+	    has enabled Delta CRL checking by setting X509_V_FLAG_USE_DELTAS.
+	  - Fix NULL dereference that can be triggered with malformed OAEP
+	    parameter encoding for CMS decryption.
+	  - Add missing length checks before BIO_new_mem_buf() in libtls.
+	  - Improve libtls error reporting consistency, avoid reporting
+	    unrelated errnos.
+	  - Fix SAN dNSName constraints: instead of substring matching,
+	    match exactly and allow zero or more components in front of
+	    the candidate.
+	* Reliability fix
+	  - Fix off-by-one error in the X.509 verifier depth checking. This can
+	    lead to a 4-byte overwrite on heap allocated memory for clients
+	    talking to a malicious server or for servers that have client
+	    certificate verification enabled. In addition, the maximum depth
+	    must be set to the maximum allowed value of 32.
+	    Thanks to Calif.io in collaboration with Claude and Anthropic
+	    Research, for reporting the issue.
+	* Testing and proactive security
+	  - Port Wycheproof tests to testvectors_v1 and improve coverage
+	    and correctness. Add tests for ML-KEM in particular.
+
+4.2.0 - Stable release
+
+	* Portable changes
+	  - Added explicit OpenBSD/ISC license to build system / scripts.
+	  - Fixed compilation on more CPU targets by removing architecture-specific
+	    definitions from header files.
+	  - Fixed builds in deep paths by using relative paths for linking.
+	  - Fixed Windows builds with Clang and CMake.
+	  - Fixed Windows error handling accepting connections with nc.
+	  - Fixed 32-bit ARM builds on Darwin.
+	* Internal improvements
+	  - Cleaned up code implementing block cipher modes of operation.
+	    Includes untangling a horrible #ifdef mess and removing a few
+	    instances of undefined behavior.
+	  - Removed assembly implementations of AES using bit slicing (BS-AES)
+	    and vector permutation (VP-AES).
+	  - Removed OPENSSL_SMALL_FOOTPRINT and OPENSSL_FIPSAPI.
+	  - Implemented constant time EC field element operations to allow
+	    elliptic curve operations without bignum arithmetic.
+	  - Implemented an EC method using homogeneous projective coordinates.
+	    This will allow exception-free elliptic curve arithmetic in
+	    constant time in future releases.
+	  - Started cleaning up the openssl speed implementation.
+	  - The last SIGILL-based CPU capability detection was removed.
+	    Instead, capabilities are now detected using a constructor on
+	    library load, which improves the incomplete coverage by calls
+	    to OPENSSL_init_crypto() on various entry points.
+	  - Rework and simplify AES handling in EVP. In particular, AES-NI
+	    is now handled in the AES internal code and no longer requires
+	    the use of EVP.
+	  - Added a public API for ML-KEM. This is not yet documented in a
+	    manpage and may not be in its final form. This will be used to
+	    support X25519MLKEM768 in libssl.
+	* Compatibility changes
+	  - Removed the -msie_hack option from the openssl(1) ca subcommand.
+	  - Removed parameters of the 239-bit prime curves from X9.62, H.5.2:
+	    prime239v1, prime239v2, prime239v3.
+	  - Increased default MAC salt length used by PKCS12_set_mac(3) to 16
+	    per recommendation of NIST SP 800-132.
+	  - Encrypted PKCS#8 key files now use a default password-based key
+	    derivation function that is acceptable in the present millenium.
+	  - const corrected EVP_PKEY_get{0,1}_{DH,DSA,EC_KEY,RSA}().
+	  - X509_CRL_verify() now checks that the AlgorithmIdentifiers in the
+	    signature and the tbsCertList are identical.
+	  - Of the old *err() only PEMerr(), RSAerr(), and SSLerr() remain.
+	  - Removed BIO_s_log(), X509_PKEY_{new,free}(), PEM_X509_INFO_read()
+	    and PEM_X509_INFO_write_bio().
+	  - Re-expose the ASN.1 Boolean template items.
+	  - opensslconf.h is now machine-independent.
+	* New features
+	  - Allow specifying ALPN in nc(1) via -Talpn="http/1.1,http:/1.0".
+	* Bug fixes
+	  - Avoid pointer arithmetic on NULL for memory BIOs.
+	  - Fix leaks and use-after-frees in PKCS7 attribute handling.
+	  - Ensure p and q in RSA private key have a minimum distance of
+	    2^(bits/2 - 100) as specified in NIST SP 800-56B Revision 2.
+	* Security fixes
+	  - Fix out-of-bounds read and write, memory leaks and incorrect
+	    error check for CMS enveloped data.
+	* Documentation
+	  - Rewrote most of the EC documentation from scratch to be at least
+	    somewhat accurate and intelligible.
+	  - Updated documentation for SMIME_{read,write}* to match reality.
+	* Testing and proactive security
+	  - Added a testing framework that will help deduplicating lots of
+	    ad-hoc code in the regression tests.
+	  - Converted the Wycheproof testing framework to use testvectors_v1.
+	    This in combination with a few new tests significantly increases
+	    regress coverage.
+
+4.1.0 - Stable release
+
+	* Portable changes
+	  - Added initial experimental support for loongarch64.
+	  - Fixed compilation for mips32 and reenable CI.
+	  - Fixed CMake builds on FreeBSD.
+	  - Fixed the --prefix option for cmake --install.
+	  - Fixed tests for MinGW due to missing sh(1).
+	* Internal improvements
+	  - Cleaned up the error implementation.
+	  - Many bug fixes and simplifications in the EC ASN.1 code.
+	  - Corrected DER encoding for EC keys and parameters.
+	  - Polished EC_POINT_{oct2point,point2oct}() internals.
+	  - Rewrote the wNAF code for fast ECDSA verification.
+	  - Improved the code setting compressed coordinates for EC points.
+	  - Reworked CPU capabilities detection for amd64 and aarch64.
+	  - New SHA-1, SHA-256 and SHA-512 assembly implementations for amd64.
+	    These make use of the SHA-NI instruction if it is available and
+	    replace the perl-generated assembly optimized for museum pieces.
+	    These are not yet enabled in libressl-portable.
+	  - New SHA-256 and SHA-512 assembly implementations for aarch64
+	    making use of the ARM Cryptographic Extension (CE). Not yet
+	    enabled in libressl-portable.
+	  - New simplified, readable MD5 implementation for amd64.
+	  - Rewrote BN_bn2binpad() and its lebin siblings.
+	  - The BIGNUMs in EC_GROUP and EC_POINT are now heap allocated.
+	  - Rewrote TS_ASN1_INTEGER_print_bio().
+	  - Improved bit counter handling in MD5.
+	  - Simplified and cleaned up the BN_RECP_CTX internals.
+	  - Improved SM4 to match other symmetric ciphers more closely.
+	  - Rewrote X509_NAME_oneline() and X509_NAME_print() using CBS/CBB.
+	  - CRLs are now cached in the issuer cache like certificates.
+	  - Replaced combinations of BN_MONT_CTX_new/set with an internal
+	    BN_MONT_CTX_create().
+	  - Replaced BN_bn2hex() reimplementation in openssl(1) ca with
+	    a proper API call.
+	  - Fixed integer overflows due to signed shift in obj_dat.c.
+	  - Improved some X509_VERIFY_PARAM internals and avoid an out of
+	    bounds read from public API.
+	  - Imported ML-KEM 768 and 1024 from BoringSSL (not yet public API).
+	* Compatibility changes
+	  - Added an OPENSSL_INIT_NO_ATEXIT flag for OPENSSL_init_crypto().
+	    It has no effect since LibreSSL doesn't call atexit().
+	  - Elliptic curve parameters are only accepted if they encode a
+	    built-in curve.
+	  - EC_METHOD is no longer public and the API exposing it has been
+	    removed. This includes EC_GROUP_new(), EC_GFp_mont_method(),
+	    EC_GROUP_method_of() and EC_METHOD_get_field_type().
+	  - The precomputation stubs for EC_GROUP were removed.
+	  - The API setting Jacobian projective coordinates for a point was
+	    removed as were EC_POINTs_{mul,make_affine}().
+	  - All elliptic curves over fields with less than 224 bits and a
+	    few more were removed from the built-in curves. This includes
+	    all WTLS curves and P-192.
+	  - It is no longer necessary to set RSA_FLAG_SIGN_VER to use the
+	    sign and verify handlers set with RSA_meth_set_{sign,verify}.
+	  - Removed the -C option to generate "C code" from the openssl(1)
+	    dh, dhparam, dsaparam, ecparam, and x509 subcommands.
+	  - Removed #error in headers when OPENSSL_NO_* is defined.
+	  - CRYPTO_set_mem_functions() now matches OpenSSL 1.1 and
+	    CRYPTO_set_mem_ex_functions() was removed.
+	  - The tls_session_secret_cb_fn type now matches OpenSSL 1.1.
+	  - Unexport X509_NAME_print() and X509_OBJECT_up_ref_count().
+	  - const corrected UI_OpenSSL() and BN_MONT_CTX_copy().
+	  - Support OPENSSL_NO_FILENAMES.
+	  - Support SSL_OP_NO_RENEGOTIATION and SSL_OP_ALLOW_CLIENT_RENEGOTIATION.
+	  - Export PKCS12_key_gen_uni() again.
+	* New features
+	  - libtls has a new tls_peer_cert_common_name() API call to retrieve
+	    the peer's common name without having to inspect the PEM.
+	* Bug fixes
+	  - Plugged a leak in eckey_compute_pubkey().
+	  - Again allow the magic values -1, -2 and -3 for the salt length
+	    of an RSA-PSS key in the EVP_PKEY_CTX_ctrl_str() interface.
+	  - Fixed a few memory leaks in legacy code.
+	* Documentation
+	  - The remaining undocumented public EVP API is now documented.
+	  - Reorganization of existing documentation for clarity and accuracy.
+	* Testing and proactive security
+	  - Improved regress coverage of the EC code.
+
+4.0.0 - Stable release
+
+	* Portable changes
+	  - Added initial Emscripten support in CMake builds.
+	  - Removed timegm() compatibility layer since all uses were replaced
+	    with OPENSSL_timegm(). Cleaned up the corresponding test harness.
+	  - The mips32 platform is no longer actively supported.
+	  - Fixed Windows support for dates beyond 2038.
+	* Internal improvements
+	  - Cleaned up parts of the conf directory. Simplified some logic,
+	    fixed memory leaks.
+	  - Simplified X509_check_trust() internals to be somewhat readable.
+	  - Removed last internal uses of gmtime() and timegm() and replaced
+	    them with BoringSSL's posix time conversion API.
+	  - Removed unnecessary stat calls in by_dir.
+	  - Split parsing and processing of TLS extensions to ensure that
+	    extension callbacks are called in a predefined order.
+	  - Cleaned up the MD4 and MD5 implementations.
+	  - Assembly functions are no longer exposed in the public API, they
+	    are all wrapped by C functions.
+	  - Removed assembly implementations of legacy ciphers on legacy
+	    architectures.
+	  - Merged most multi-file implementations of ciphers into one or two
+	    C files.
+	  - Removed the cache of certificate validity. This was added for
+	    performance reasons which no longer apply since BoringSSL's time
+	    conversion API isn't slow. Also, a recently added error check led
+	    to obscure, undesirable validation failures.
+	  - Stopped calling OPENSSL_cpuid_setup() from the .init section on
+	    amd64 and i386.
+	  - Rewrote various BN conversion functions.
+	  - Improved certification request internals.
+	  - Removed unused DSA methods.
+	  - Improved X.509v3 extension internals. Fixed various bugs and leaks
+	    in X509V3_add1_i2d() and X509V3_get_d2i(). Their implementations
+	    now vaguely resemble code.
+	  - Rewrote BN_bn2mpi() using CBB.
+	  - Made most error string tables const.
+	  - Removed handling for SSLv2 client hello messages.
+	  - Improvements in the openssl(1) speed app's signal handler.
+	  - Cleaned up various X509v3_* extension API.
+	  - Unified the X.509v3 extension methods.
+	  - Cleaned up cipher handling in SSL_SESSION.
+	  - Removed get_cipher from SSL_METHOD.
+	  - Rewrote CRYPTO_EX_DATA from scratch. The only intentional change of
+	    behavior is that there is now a hard limit on the number of indexes
+	    that can be allocated.
+	  - Removed bogus connect() call from netcat.
+	  - Uses of atoi() and strtol() in libcrypto were replaced with
+	    strtonum().
+	  - Introduced crypto_arch.h which will contain the architecture
+	    dependent code and defines rather than the public opensslconf.h.
+	  - OPENSSL_cpu_caps() is now architecture independent.
+	  - Reorganized the DES implementation to use fewer files and removed
+	    optimizations for ancient processors and compilers.
+	* New features
+	  - Added CRLfile option to the cms command of openssl(1) to specify
+	    additional CRLs for use during verification.
+	* Documentation improvements
+	  - Removed documentation of no longer existing API.
+	  - Unified the description of the obsolete ENGINE parameter that
+	    needs to remain in many functions and should always be NULL.
+	* Testing and proactive security
+	  - Switched the remaining tests to new certs.
+	* Compatibility changes
+	  - Protocol parsing in libtls was changed. The unsupported TLSv1.1
+	    and TLSv1.0 protocols are ignored and no longer enable or disable
+	    TLSv1.2 in surprising ways.
+	  - The dangerous EVP_PKEY*_check(3) family of functions was removed.
+	    The openssl(1) pkey and pkeyparam commands no longer support the
+	    -check and -pubcheck flags.
+	  - The one-step hashing functions, MD4(), MD5(), RIPEMD160(), SHA1(),
+	    all SHA-2, and HMAC() no longer support returning a static buffer.
+	    Callers must pass in a correctly sized buffer.
+	  - Support for Whirlpool was removed. Applications still using this
+	    should honor OPENSSL_NO_WHIRLPOOL.
+	  - Removed workaround for F5 middle boxes.
+	  - Removed the useless pem2.h, a public header that was added since
+	    it was too hard to add a single prototype to one file.
+	  - Removed conf_api.h and the public API therein.
+	  - Removed ssl2.h, ssl23.h and ui_compat.h.
+	  - Numerous conf and attribute functions were removed. Some unused
+	    types were removed, others were made opaque.
+	  - Removed the deprecated HMAC_Init() function.
+	  - Removed OPENSSL_load_builtin_modules().
+	  - Removed X509_REQ_{get,set}_extension_nids().
+	  - X509_check_trust() and was removed, X509_VAL was made opaque.
+	  - Only specified versions can be set on certs, CRLs and CSRs.
+	  - Removed unused PEM_USER and PEM_CTX types from pem.h.
+	  - Removed typdefs for COMP_CTX, COMP_METHOD, X509_CRL_METHOD, STORE,
+	    STORE_METHOD, and SSL_AEAD_CTX.
+	  - i2d_ASN1_OBJECT() now returns -1 on error like most other i2d_*.
+	  - SPKAC support was removed from openssl(1).
+	  - Added TLS1-PRF support to the EVP interface.
+	  - Support for attributes in EVP_PKEYs was removed.
+	  - The X509at_* API is no longer public.
+	  - SSL_CTX_set1_cert_store() and SSL_CIPHER_get_handshake_digest()
+	    were added to libssl.
+	  - The completely broken UI_UTIL password API was removed.
+	  - The OpenSSL pkcs12 command and PKCS12_create() no longer support
+	    setting the Microsoft-specific Local Key Set and Cryptographic
+	    Service Provider attributes.
+	* Bug fixes
+	  - Made ASN1_TIME_set_string() and ASN1_TIME_set_string_X509() match
+	    their documentation. They always set an RFC 5280 conformant time.
+	  - Improved standards compliance for supported groups and key shares
+	    extensions:
+		- Duplicate key shares are disallowed.
+		- Duplicate supported groups are disallowed.
+		- Key shares must be sent in the order of supported groups.
+		- Key shares will only be selected if they match the most
+		  preferred supported group by client preference order.
+	  - Fixed signed integer overflow in bnrand().
+	  - Prevent negative zero from being created via BN_clear_bit() and
+	    BN_mask_bits(). Avoids a one byte overread in BN_bn2mpi().
+	  - Add guard to avoid contracting the number linear hash buckets
+	    to zero, which could lead to a crash due to accessing a zero
+	    sized allocation.
+	  - Fixed i2d_ASN1_OBJECT() with an output buffer pointing to NULL.
+	  - Implemented RSA key exchange in constant time. This is done by
+	    decrypting with RSA_NO_PADDING and checking the padding in libssl
+	    in constant time. This is possible because the pre-master secret
+	    is of known length based on the size of the RSA key.
+	  - Rewrote SSL_select_next_proto() using CBS, also fixing a buffer
+	    overread that wasn't reachable when used as intended from an
+	    ALPN callback.
+	  - Avoid pushing a spurious error onto the error stack in
+	    ssl_sigalg_select().
+	  - Made fatal alerts fatal in QUIC.
+
+3.9.2 - Stable release
+
+	* Bugfixes
+	  - OpenBSD 7.5 errata 003. A missing bounds check could lead to a crash
+	    due to dereferencing a zero-sized allocation.
+
+3.9.1 - Stable release
+
+	* Portable changes
+	  - Updated tests with expiring certificates
+	  - CET-related build fixes for Windows and macOS targets
+	  - update libtls linker script to include libssl and libcrypto again
+
+3.9.0 - Development release
+
+	* Portable changes
+	  - libcrypto no longer exports compat symbols in cmake builds.
+	  - Most compatibility symbols are prefixed with libressl_ to avoid
+	    symbol clashes in static links.
+	  - Fixed various warnings on Windows.
+	  - Removed assert pop-ups with Windows debug builds.
+	  - Fixed crashes and hangs in Windows ARM64 builds.
+	  - Improved control-flow enforcement (CET) support.
+	* Internal improvements
+	  - Converted uses of OBJ_bsearch_() to standard bsearch().
+	  - Greatly simplified by_file_ctrl().
+	  - Simplified and cleaned up the OBJ_ API.
+	  - Cleaned up the EVP_Cipher{Init,Update,Final}() implementations.
+	  - Removed unused function pointers from X.509 stores and contexts.
+	  - A lot of cleanup and reorganization in EVP.
+	  - Removed all remaining ENGINE tentacles.
+	  - Simplified internals of X509_TRUST handling.
+	  - Made deletion from a lhash doall callback safe.
+	  - Rewrote BIO_dump*(3) internals to be less bad.
+	* Documentation improvements
+	  - ENGINE documentation was updated to reflect reality.
+	  - Made EVP API documentation more accurate and less incoherent.
+	  - Call out some shortcomings of the EC_KEY_set_* API explicitly.
+	* Testing and proactive security
+	  - Bug fixes and simplifications in the Wycheproof tests.
+	* Compatibility changes
+	  - Added ChaCha20 and chacha20 aliases for ChaCha.
+	  - SSL_library_init() now has the same effect as OPENSSL_init_ssl().
+	  - EVP_add_{cipher,digest}() were removed. From the OBJ_NAME API,
+	    only OBJ_NAME_do_all*() remain. In particular, it is no longer
+	    possible to add aliases for ciphers and digests.
+	  - The thread unsafe global tables are no longer supported. It is no
+	    longer possible to add aliases for ciphers and digests, custom ASN.1
+	    strings table entries, ASN.1 methods, PKEY methods, digest methods,
+	    CRL methods, purpose and trust identifiers, or X.509 extensions.
+	  - Removed the _cb() and _fp() versions of BIO_dump{,_indent}().
+	  - BIO_set() was removed.
+	  - BIO_{sn,v,vsn}printf() were removed.
+	  - Turn the long dysfunctional openssl(1) s_client -pause into a noop.
+	  - openssl(1) x509 now supports -new -force_pubkey, -multivalue-rdn,
+	    -set_issuer, -set_subject, and -utf8.
+	  - Support ECDSA with SHA-3 signature algorithms.
+	  - Support HMAC with truncated SHA-2 and SHA-3 as PBE PRF.
+	  - GOST and STREEBOG support was removed.
+	  - CRYPTO_THREADID, _LHASH, _STACK, X509_PURPOSE are now opaque,
+	    X509_CERT_AUX and X509_TRUST were removed from the public API.
+	  - ASN1_STRING_TABLE_get() and X509_PURPOSE_get0*() now return const
+	    pointers.
+	  - EVP_{CIPHER,MD}_CTX_init()'s signatures and semantics now match
+	    OpenSSL's behavior.
+	  - sk_find_ex() and OBJ_bsearch_() were removed.
+	  - CRYPTO_malloc() was fixed to use size_t argument.  CRYPTO_malloc()
+	    and CRYPTO_free() now accept file and line arguments.
+	  - A lot of decrepit CRYPTO memory API was removed.
+	* Bug fixes
+	  - Fixed aliasing issues in BN_mod_exp_simple() and BN_mod_exp_recp().
+	  - Fixed numerous misuses of X509_ALGOR_set0() resulting in leaks and
+	    potentially incorrect encodings.
+	  - Fixed potential double free in X509v3_asid_add_id_or_range().
+	  - Stopped using ASN1_time_parse() outside of libcrypto.
+	  - Prepared OPENSSL_gmtime() and OPENSSL_timegm() as public API
+	    wrappers of internal functions compatible with BoringSSL API.
+	  - Removed print_bin() to avoid overwriting the stack with 5 bytes
+	    of ' ' when ECPK parameters are printed with large indentation.
+	  - Avoid a NULL dereference after memory allocation failure during TLS
+	    version downgrade.
+	  - Fixed various bugs in CMAC internals.
+	  - Fixed 4-byte overreads in GHASH assembly on amd64 and i386.
+	  - Fixed various NULL dereferences in PKCS #12 code due to mishandling
+	    of OPTIONAL content in PKCS #7 ContentInfo.
+	  - Aligned SSL_shutdown() behavior in TLSv1.3 with the legacy stack.
+	  - Fixed the new X.509 verifier to find trust anchors in the trusted
+	    stack.
+	  - Made in-place decryption work for EVP_chacha20_poly1305().
+
+3.8.4 - Stable release
+
+	* Portable changes
+	  - Updated tests with expiring certificates
+	  - CET-related build fixes for Windows and macOS targets
+	  - update libtls linker script to include libssl and libcrypto again
+
+3.8.3 - Stable release
+
+	* Portable changes
+	  - Removed assert pop-ups with Windows debug builds.
+	  - Fixed crashes and hangs in Windows ARM64 builds.
+	  - Improved control-flow enforcement (CET) support.
+
+3.8.2 - Stable release
+
+	* Portable changes
+	  - Fixed processor detection for CMake targets.
+	     Thanks to @jiegec from github.
+	  - Enabled building oscpcheck with MSVC.
+	     Thanks to @FtZPetruska from github.
+	  - Improve CMake package detection and installation.
+	     Thanks to @mark-groundctl from github.
+	  - Fixed assembly optimizations on x64 Windows targets.
+	  - Allow disabling warnings about WINCRYPT overrides.
+	  - Use system arc4random on FreeBSD 12 and newer.
+	* Documentation improvements
+	  - Documented the RFC 3779 API.
+	* Compatibility changes
+	  - Restrict the RFC 3779 code to IPv4 and IPv6. It was not written
+	    to be able to deal with anything else.
+	  - Fixed EVP_CIPHER_CTX_iv_length() to return what was set with
+	    EVP_CTRL_AEAD_SET_IVLEN or one of its aliases.
+	* Bug fixes
+	  - Fixed EVP_PKEY_get{0,1}_RSA for RSA-PSS.
+	  - Plug a potential memory leak in ASN1_TIME_normalize().
+	  - Avoid memory leak in EVP_CipherInit().
+	  - Redirect EVP_PKEY_get1_* through their get0 siblings.
+	  - Fixed a use of uninitialized in i2r_IPAddrBlocks().
+	  - Rewrote CMS_SignerInfo_{sign,verify}().
+	  - Further cleanup and refactoring in the EC code.
+	  - Allow IP addresses to be specified in a URI.
+	  - Fixed a copy-paste error in ASN1_TIME_compare() that could lead
+	    to two UTCTimes or two GeneralizedTimes incorrectly being compared
+	    as equal.
+
+3.8.1 - Development release
+
+	* Portable changes
+	  - Applications bundled as part of the LibreSSL package internally,
+	    nc(1) and openssl(1), now are linked statically if static libraries
+	    are built.
+	  - Internal compatibility function symbols are no longer exported from
+	    libcrypto. Instead, the libcompat library is linked to libcrypto,
+	    libssl, and libtls separately. This increases size a little, but
+	    ensures that the libraries are not exporting symbols to programs
+	    unintentionally.
+	  - Selective removal of CET implementation on platforms where it is
+	    not supported (macOS).
+	  - Integrated four more tests.
+	  - Added Windows ARM64 architecture to tested platforms.
+	  - Removed Solaris 10 support, fixed Solaris 11.
+	  - libtls no longer links statically to libcrypto / libssl unless
+	    '--enable-libtls-only' is specified at configure time.
+	  - Improved Windows compatibility library, namely handling of files vs
+	    sockets, correcting an exception when operating on a closed socket.
+	  - CMake builds no longer hardcode '-O2' into the compiler flags, instead
+	    using flags from the CMake build type instead.
+	  - Set the CMake default build type to 'Release'. This can be overridden
+	    during configuration.
+	  - Fixed broken ASM support with MinGW builds.
+	* Internal improvements
+	  - Fixed alignment handling in SHA-512.
+	  - Moved the verified_chain to the correct internal struct.
+	  - Improved checks for commonName in libtls.
+	  - Fixed error check for X509_get_ext_d2i() failure in libtls.
+	  - Improved BIGNUM internals and performance.
+	  - Significantly improved Montgomery multiplication performance.
+	  - Initial cleanup passes for SHA-256 internals.
+	  - Converted more libcrypto internals API using CBB and CBS.
+	  - Removed code guarded by #ifdef ZLIB.
+	  - Changed ASN1_item_sign_ctx() and ASN1_item_verify() to work with
+	    Ed25519 and fixed a few bugs in there.
+	  - Fixed various issues with EVP_PKEY_CTX_{new,dup}().
+	  - Improved X.509 certificate version checks.
+	  - Cleaned up handling of elliptic curve cofactors.
+	  - Made BN_num_bits() independent of bn->top.
+	  - Rewrote and simplified bn_sqr().
+	  - Removed EC_GROUP precomp machinery.
+	  - Ensure no X.509v3 extensions appear more than once in certificates.
+	  - Cleaned up various ECDH, ECDSA and EC internals.
+	  - Replaced ASN1_bn_print with a cleaner internal implementation.
+	  - Simplified ASN1_item_sign_ctx().
+	  - Rewrote OBJ_find_sigid_algs() and OBJ_find_sigid_by_algs().
+	  - Various improvements in the 'simple' EC code.
+	  - Fix OPENSSL_cpuid_setup() invocations on arm/aarch64.
+	  - Reduced the dependency of hash implementations on many layers of
+	    macros. This results in significant speedups since modern compilers
+	    are now less confused.
+	  - Significantly simplified the BN_BLINDING internals used in RSA.
+	* New features
+	* Compatibility changes
+	  - X509_NAME_get_text_by_{NID,OBJ}() now only succeed if they contain
+	    valid UTF-8 without embedded NUL.
+	  - Moved libtls from ECDSA_METHOD to EC_KEY_METHOD.
+	  - Removed support for ECDH_METHOD and ECDSA_METHOD.
+	  - BN_is_prime{,_fasttest}_ex() refuse to check numbers larger than
+	    32 kbits for primality. This mitigates various DoS vectors.
+	  - Comp was removed.
+	  - Dynamic loading of conf modules is no longer supported.
+	  - DSO was removed and OPENSSL_NO_DSO is defined.
+	  - ENGINE support was removed and OPENSSL_NO_ENGINE is set. In spite
+	    of this, some stub functions are provided to avoid patching some
+	    applications that do not honor OPENSSL_NO_ENGINE.
+	  - It is no longer possible to make the library use your own error
+	    stack or ex_data implementation.
+	* Bug fixes
+	  - Fixed aliasing issue in BN_mod_inverse().
+	  - Made CRYPTO_get_ex_new_index() not return 0 to allow applications
+	    to use *_{get,set}_app_data() and *_{get,set}_ex_data() alongside
+	    each other.
+	  - Made EVP_PKEY_set1_hkdf_key() fail on a NULL key.
+	  - Plugged leaks in BIO_chain_dup().
+	  - Fixed numerous leaks and other minor bugs in RSA, DH, DSA and EC
+	    ASN.1 methods. Unified the coding style.
+	  - On socket errors in the poll loop, netcat could issue system calls
+	    on invalidated file descriptors.
+	* Documentation improvements
+	  - Made it very explicit that the verify callback should not be used.
+	  - Called out that the CRL lastUpdate is standardized as thisUpdate.
+	* Testing and Proactive Security
+	  - As always, new test coverage is added as bugs are fixed and subsystems
+	    are cleaned up.
+	* Security fixes
+	  - Disabled TLSv1.0 and TLSv1.1 in libssl so that they may no longer
+	    be selected for use.
+
+3.8.0 - Development release
+
+	* Portable changes
+	  - Extended the endian.h compat header with hto* and *toh macros.
+	  - Adapted more tests to the portable framework.
+	  - Internal tools are now statically linked.
+	* Internal improvements
+	  - Improved sieve of Eratosthenes script used for generating a table
+	    of small primes.
+	  - Started cleaning up and rewriting SHA internals.
+	  - Replace internal use of BN_copy() with bn_copy() for consistency.
+	  - Rewrote and improved BN_exp() and BN_copy().
+	  - Add branch target information (BTI) support to arm64 assembly.
+	  - Replaced BN_mod_sqrt() with a new implementation.
+	  - Removed incomplete and dangerous BN_RECURSION code.
+	  - Added endbr64 instructions to amd64 assembly.
+	  - Imported RFC 5280 policy checking code from BoringSSL and used it
+	    to replace the old exponential time code.
+	  - Converted more of libcrypto to use CBB/CBS.
+	  - Cleaned up and simplified the code dealing with builtin curves.
+	* New features
+	  - Added support for truncated SHA-2 and for SHA-3.
+	  - The BPSW primality test performs additional Miller-Rabin rounds
+	    with random bases to reduce the likelihood of composites passing.
+	  - Allow testing of ciphers and digests using badly aligned buffers
+	    in openssl speed.
+	  - Added a workaround for a poorly thought-out change in OpenSSL 3 that
+	    broke privilege separation support in libtls.
+	* Compatibility changes
+	  - Support for GF2m was removed: BIGNUM no longer supports binary extension
+	    field arithmetic and all binary elliptic builtin curves were removed.
+	  - Removed dangerous, "fast" NIST prime and elliptic curve implementations.
+	    In particular, EC_GFp_nist_method() is no longer available.
+	  - Removed most public symbols that were deprecated in OpenSSL 0.9.8.
+	  - Removed the public X9.31 API (RSA_X931_PADDING is still available).
+	  - Removed Cipher Text Stealing mode.
+	  - Removed SXNET and NETSCAPE_CERT_SEQUENCE support including the
+	    openssl(1) nseq command.
+	  - Dropped proxy certificate (RFC 3820) support.
+	  - The POLICY_TREE and its related structures and API were removed.
+	  - The explicitText user notice uses UTF8String instead of VisibleString
+	    to reduce the risk of emitting certificates with invalid DER-encoding.
+	  - Initial fixes for RSA-PSS support to make the TLSv1.3 stack more
+	    compliant with RFC 8446.
+	* Bug fixes
+	  - Correctly handle negative input to various BIGNUM functions.
+	  - Ensure ERR_load_ERR_strings() does not set errno unexpectedly.
+	  - Fix error checking of i2d_ECDSA_SIG() in ossl_ecdsa_sign().
+	  - Fixed detection of extended operations (XOP) on AMD hardware.
+	  - Ensure Montgomery exponentiation is used for the initial RSA blinding.
+	  - Policy is always checked in X509 validation. Critical policy extensions
+	    are no longer silently ignored.
+	  - Fixed error handling in tls_check_common_name().
+	  - Add missing pointer invalidation in SSL_free().
+	  - Fixed X509err() and X509V3err() and their internal versions.
+	  - Ensure that OBJ_obj2txt() always returns a C string again.
+	  - In X509_VERIFY_PARAM_inherit() copy hostflags independently of the
+	    host list.
+	* Documentation improvements
+	  - Improved documentation of BIO_ctrl(3), BIO_set_info_callback(3),
+	    BIO_get_info_callback(3), BIO_method_type(3), and BIO_method_name(3).
+	  - Marked BIO_CB_return(), BIO_cb_pre(), and BIO_cb_post() as intentionally
+	    undocumented.
+	* Testing and Proactive Security
+	  - Significantly improved test coverage of BN_mod_sqrt() and GCD.
+	  - As always, new test coverage is added as bugs are fixed and subsystems
+	    are cleaned up.
+
+3.7.3 - Bug and reliability fixes
+
+	* Bug fix
+	  - Hostflags in the verify parameters would not propagate from an
+	    SSL_CTX to newly created SSL.
+	* Reliability fix
+	  - A double free or use after free could occur after SSL_clear(3).
+
+3.7.2 - Stable release
+
+	* Portable changes
+	  - Moved official Github project to https://github.com/libressl/.
+	  - Build support for Apple Silicon.
+	  - Installed opensslconf.h is now architecture-specific.
+	  - Removed internal defines from opensslconf.h.
+	  - Support reproducible builds on tagged commits in main branch.
+
+3.7.1 - Development release
+
+	* Internal improvements
+	  - Initial overhaul of the BIGNUM code:
+	    - Added a new framework that allows architecture-dependent
+	      replacement implementations for bignum primitives.
+	    - Imported various s2n-bignum's constant time assembly primitives
+	      and switched amd64 to them.
+	    - Lots of cleanup, simplification and bug fixes.
+	  - Changed Perl assembly generators to move constants into .rodata,
+	    allowing code to run with execute-only permissions.
+	  - Capped the number of iterations in DSA and ECDSA signing (avoiding
+	    infinite loops), added additional sanity checks to DSA.
+	  - ASN.1 parsing improvements.
+	  - Made UI_destroy_method() NULL safe.
+	  - Various improvements to nc(1).
+	  - Always clear EC groups and points on free.
+	  - Cleanup and improvements in EC code.
+	  - Various openssl(1) improvements.
+	* Bug fixes
+	  - Fixed a memory leak, a double free and various other issues in
+	    BIO_new_NDEF().
+	  - Fixed various crashes in the openssl(1) testing utility.
+	  - Do not check policies by default in the new X.509 verifier.
+	  - Added missing error checking in PKCS7.
+	  - Call CRYPTO_cleanup_all_ex_data() from OPENSSL_cleanup().
+	* New features
+	  - Added UI_null()
+	  - Added X509_STORE_*check_issued()
+	  - Added X509_CRL_get0_tbs_sigalg() and X509_get0_uids() accessors.
+	  - Added EVP_CIPHER_meth_*() setter API.
+	* Documentation improvements
+	  - Marked BIO_s_log(3) BIO_nread0(3), BIO_nread(3), BIO_nwrite0(3), BIO_nwrite(3),
+	    BIO_dump_cb(3) and BIO_dump_indent_cb(3) as intentionally undocumented.
+	  - Document BIO_number_read(3), BIO_number_written(3),
+		BIO_set_retry_read(3), BIO_set_retry_write(3),
+		BIO_set_retry_special(3), BIO_clear_retry_flags(3),
+		BIO_get_retry_flags(3), BIO_dup_chain(3), BIO_set_flags(3),
+		BIO_clear_flags(3), BIO_test_flags(3), BIO_get_flags(3).
+		BIO_callback_fn_ex(3), BIO_set_callback_ex(3), BIO_get_callback_ex(3),
+		BIO_callback_fn(3), and the BIO_FLAGS_* constants
+	  - Correct the prototypes of BIO_get_conn_ip(3) and BIO_get_conn_int_port(3).
+	  - Document ED25519_keypair(3), ED25519_sign(3), and ED25519_verify(3).
+	  - Document EVP_PKEY_new_raw_private_key(3),
+		EVP_PKEY_new_raw_public_key(3), EVP_PKEY_get_raw_private_key(3), and
+		EVP_PKEY_get_raw_public_key(3).
+	  - Document ASN1_buf_print(3).
+	  - Document DH_get0_*, DSA_get0_*, ECDSA_SIG_get0_{r,s}() and RSA_get0_*.
+	  - Merged documentation of UI_null() from OpenSSL 1.1
+	  - Various spelling and other documentation improvements.
+	* Testing and Proactive Security
+	  - As always, new test coverage is added as bugs are fixed and subsystems
+	    are cleaned up.
+	  - New Wycheproof tests added.
+	  - OpenSSL 3.0 Interop tests added.
+	  - Many old tests rewritten, cleaned up and extended.
+	* Security fixes
+	  - A malicious certificate revocation list or timestamp response token
+	    would allow an attacker to read arbitrary memory.
+
+3.7.0 - Development release
+
+	* Internal improvements
+	  - Remove dependency on system timegm() and gmtime() by replacing
+	    traditional Julian date conversion with POSIX epoch-seconds date
+	    conversion from BoringSSL.
+	  - Clean old and unused BN code dealing with primes.
+	  - Start rewriting name constraints code using CBS.
+	  - Remove support for the HMAC PRIVATE KEY.
+	  - Rework DSA signing and verifying internals.
+	  - First few passes on cleaning up the BN code.
+	  - Internal headers coming from OpenSSL are all called *_local.h now.
+	  - Rewrite TLSv1.2 key exporter.
+	  - Cleaned up and refactored various aspects of the legacy TLS stack.
+	* Compatibility changes
+	  - BIO_read() and BIO_write() now behave more closely to OpenSSL 3 in
+	    various corner cases. More work is needed here.
+	* Bug fixes
+	  - Add EVP_chacha20_poly1305() to the list of all ciphers.
+	  - Fix potential leaks of EVP_PKEY in various printing functions
+	  - Fix potential leak in OBJ_NAME_add().
+	  - Avoid signed overflow in i2c_ASN1_BIT_STRING().
+	  - Clean up EVP_PKEY_ASN1_METHOD related tables and code.
+	  - Fix long standing bugs BN_GF2m_poly2arr() and BN_GF2m_mod().
+	  - Fix segfaults in BN_{dec,hex}2bn().
+	  - Fix NULL dereference in x509_constraints_uri_host() reachable only
+	    in the process of generating certificates.
+	  - Fixed a variety of memory corruption issues in BIO chains coming
+	    from poor old and new API: BIO_push(), BIO_pop(), BIO_set_next().
+	  - Avoid potential divide by zero in BIO_dump_indent_cb()
+	* Documentation improvements
+	  - Numerous improvements and additions for ASN.1, BIO, BN, and X.509.
+	  - The BN documentation is now considered to be complete.
+	* Testing and Proactive Security
+	  - As always, new test coverage is added as bugs are fixed and
+	    subsystems are cleaned up.
+	  - Many old tests rewritten, cleaned up and extended.
+	* New features
+	  - Added Ed25519 support both as a primitive and via OpenSSL's EVP
+	    interfaces.
+	  - X25519 is now also supported via EVP.
+	  - The OpenSSL 1.1 raw public and private key API is available with
+	    support for EVP_PKEY_ED25519, EVP_PKEY_HMAC and EVP_PKEY_X25519.
+	    Poly1305 is not currently supported via this interface.
+
+3.6.3 - Bug and reliability fixes
+
+	* Bug fix
+	  - Hostflags in the verify parameters would not propagate from an
+	    SSL_CTX to newly created SSL.
+	* Reliability fix
+	  - A double free or use after free could occur after SSL_clear(3).
+
+3.6.2 - Security release
+
+	* Security fix
+	  - A malicious certificate revocation list or timestamp response token
+	    would allow an attacker to read arbitrary memory.
 
 3.6.1 - Stable release
 
@@ -1336,7 +2358,7 @@ LibreSSL Portable Release Notes:
 
 	* Fixed a padding oracle in PKCS7_dataDecode and CMS_decrypt_set1_pkey.
 	  (Note that the CMS code is currently disabled)
-	  Port of Edlinger's Fix for CVE-2019-1563 from OpenSSL 1.1.1 (old license) 
+	  Port of Edlinger's Fix for CVE-2019-1563 from OpenSSL 1.1.1 (old license)
 
 	* Avoid a path traversal bug in s_server on Windows when run with the -WWW
 	  or -HTTP options, due to incomplete path check logic.
@@ -2557,7 +3579,7 @@ LibreSSL Portable Release Notes:
 	* Address POODLE attack by disabling SSLv3 by default
 
 	* Fix Eliptical Curve cipher selection bug
-	  (https://github.com/libressl-portable/portable/issues/35)
+	  (https://github.com/libressl/portable/issues/35)
 
 2.1.0 - First release from the OpenBSD 5.7 tree
 	* Added support for automatic ephemeral EC keys

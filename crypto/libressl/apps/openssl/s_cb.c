@@ -1,4 +1,4 @@
-/* $OpenBSD: s_cb.c,v 1.20 2022/08/31 07:12:30 tb Exp $ */
+/* $OpenBSD: s_cb.c,v 1.23 2026/08/10 20:27:51 kenjiro Exp $ */
 /* Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com)
  * All rights reserved.
  *
@@ -124,8 +124,6 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 
-#include "s_apps.h"
-
 #define	COOKIE_SECRET_LENGTH	16
 
 int verify_depth = 0;
@@ -189,11 +187,8 @@ verify_callback(int ok, X509_STORE_CTX * ctx)
 		BIO_printf(bio_err, "\n");
 		break;
 	case X509_V_ERR_NO_EXPLICIT_POLICY:
-		policies_print(bio_err, ctx);
 		break;
 	}
-	if (err == X509_V_OK && ok == 2)
-		policies_print(bio_err, ctx);
 
 	BIO_printf(bio_err, "verify return:%d\n", ok);
 	return (ok);
@@ -852,8 +847,12 @@ generate_cookie_callback(SSL * ssl, unsigned char *cookie,
 	}
 
 	/* Calculate HMAC of buffer using the secret */
-	HMAC(EVP_sha1(), cookie_secret, COOKIE_SECRET_LENGTH,
-	    buffer, length, result, &resultlength);
+	if (HMAC(EVP_sha1(), cookie_secret, COOKIE_SECRET_LENGTH,
+	    buffer, length, result, &resultlength) == NULL) {
+		free(buffer);
+		return 0;
+	}
+
 	free(buffer);
 
 	memcpy(cookie, result, resultlength);

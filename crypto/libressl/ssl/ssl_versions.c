@@ -1,4 +1,4 @@
-/* $OpenBSD: ssl_versions.c,v 1.24 2022/09/11 18:13:30 jsing Exp $ */
+/* $OpenBSD: ssl_versions.c,v 1.28 2026/06/04 12:05:57 tb Exp $ */
 /*
  * Copyright (c) 2016, 2017 Joel Sing <jsing@openbsd.org>
  *
@@ -15,7 +15,7 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#include "ssl_locl.h"
+#include "ssl_local.h"
 
 static uint16_t
 ssl_dtls_to_tls_version(uint16_t dtls_ver)
@@ -125,7 +125,7 @@ ssl_version_set_max(const SSL_METHOD *meth, uint16_t proto_ver,
 }
 
 int
-ssl_enabled_tls_version_range(SSL *s, uint16_t *min_ver, uint16_t *max_ver)
+ssl_enabled_tls_version_range(const SSL *s, uint16_t *min_ver, uint16_t *max_ver)
 {
 	uint16_t min_version, max_version;
 	unsigned long options;
@@ -140,21 +140,17 @@ ssl_enabled_tls_version_range(SSL *s, uint16_t *min_ver, uint16_t *max_ver)
 
 	min_version = 0;
 	max_version = TLS1_3_VERSION;
-	options = s->internal->options;
+	options = s->options;
 
 	if (SSL_is_dtls(s)) {
 		options = 0;
-		if (s->internal->options & SSL_OP_NO_DTLSv1)
+		if (s->options & SSL_OP_NO_DTLSv1)
 			options |= SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_1;
-		if (s->internal->options & SSL_OP_NO_DTLSv1_2)
+		if (s->options & SSL_OP_NO_DTLSv1_2)
 			options |= SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_2;
 	}
 
-	if ((options & SSL_OP_NO_TLSv1) == 0)
-		min_version = TLS1_VERSION;
-	else if ((options & SSL_OP_NO_TLSv1_1) == 0)
-		min_version = TLS1_1_VERSION;
-	else if ((options & SSL_OP_NO_TLSv1_2) == 0)
+	if ((options & SSL_OP_NO_TLSv1_2) == 0)
 		min_version = TLS1_2_VERSION;
 	else if ((options & SSL_OP_NO_TLSv1_3) == 0)
 		min_version = TLS1_3_VERSION;
@@ -162,10 +158,6 @@ ssl_enabled_tls_version_range(SSL *s, uint16_t *min_ver, uint16_t *max_ver)
 	if ((options & SSL_OP_NO_TLSv1_3) && min_version < TLS1_3_VERSION)
 		max_version = TLS1_2_VERSION;
 	if ((options & SSL_OP_NO_TLSv1_2) && min_version < TLS1_2_VERSION)
-		max_version = TLS1_1_VERSION;
-	if ((options & SSL_OP_NO_TLSv1_1) && min_version < TLS1_1_VERSION)
-		max_version = TLS1_VERSION;
-	if ((options & SSL_OP_NO_TLSv1) && min_version < TLS1_VERSION)
 		max_version = 0;
 
 	/* Everything has been disabled... */
@@ -174,7 +166,7 @@ ssl_enabled_tls_version_range(SSL *s, uint16_t *min_ver, uint16_t *max_ver)
 
 	/* Limit to configured version range. */
 	if (!ssl_clamp_tls_version_range(&min_version, &max_version,
-	    s->internal->min_tls_version, s->internal->max_tls_version))
+	    s->min_tls_version, s->max_tls_version))
 		return 0;
 
 	/* QUIC requires a minimum of TLSv1.3. */
@@ -194,7 +186,8 @@ ssl_enabled_tls_version_range(SSL *s, uint16_t *min_ver, uint16_t *max_ver)
 }
 
 int
-ssl_supported_tls_version_range(SSL *s, uint16_t *min_ver, uint16_t *max_ver)
+ssl_supported_tls_version_range(const SSL *s, uint16_t *min_ver,
+    uint16_t *max_ver)
 {
 	uint16_t min_version, max_version;
 
@@ -230,7 +223,7 @@ ssl_tls_version(uint16_t version)
 }
 
 uint16_t
-ssl_effective_tls_version(SSL *s)
+ssl_effective_tls_version(const SSL *s)
 {
 	if (s->s3->hs.negotiated_tls_version > 0)
 		return s->s3->hs.negotiated_tls_version;
@@ -239,7 +232,7 @@ ssl_effective_tls_version(SSL *s)
 }
 
 int
-ssl_max_supported_version(SSL *s, uint16_t *max_ver)
+ssl_max_supported_version(const SSL *s, uint16_t *max_ver)
 {
 	uint16_t max_version;
 
@@ -259,7 +252,7 @@ ssl_max_supported_version(SSL *s, uint16_t *max_ver)
 }
 
 int
-ssl_max_legacy_version(SSL *s, uint16_t *max_ver)
+ssl_max_legacy_version(const SSL *s, uint16_t *max_ver)
 {
 	uint16_t max_version;
 
@@ -277,7 +270,7 @@ ssl_max_legacy_version(SSL *s, uint16_t *max_ver)
 }
 
 int
-ssl_max_shared_version(SSL *s, uint16_t peer_ver, uint16_t *max_ver)
+ssl_max_shared_version(const SSL *s, uint16_t peer_ver, uint16_t *max_ver)
 {
 	uint16_t min_version, max_version, peer_tls_version, shared_version;
 
@@ -346,7 +339,7 @@ ssl_max_shared_version(SSL *s, uint16_t peer_ver, uint16_t *max_ver)
 }
 
 int
-ssl_check_version_from_server(SSL *s, uint16_t server_version)
+ssl_check_version_from_server(const SSL *s, uint16_t server_version)
 {
 	uint16_t min_tls_version, max_tls_version, server_tls_version;
 
@@ -371,7 +364,7 @@ ssl_check_version_from_server(SSL *s, uint16_t server_version)
 }
 
 int
-ssl_legacy_stack_version(SSL *s, uint16_t version)
+ssl_legacy_stack_version(const SSL *s, uint16_t version)
 {
 	if (SSL_is_dtls(s))
 		return version == DTLS1_VERSION || version == DTLS1_2_VERSION;
