@@ -271,9 +271,10 @@
  * 600522 - tun(4) /dev/tunN access governed by file permissions
  * 600523 - add MNTK_NOMMAP to <sys/mount.h>
  * 600524 - add KERN_TRY_AGAIN_USER to <vm/vm_param.h>
+ * 600600 - 6.6 release
  */
 #undef __DragonFly_version
-#define __DragonFly_version 600524	/* propagated to newvers */
+#define __DragonFly_version 600600	/* propagated to newvers */
 
 #include <sys/_null.h>
 

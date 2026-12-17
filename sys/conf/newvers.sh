@@ -36,7 +36,7 @@ OSTYPE="DragonFly"
 
 # Set the branch.
 # Examples: "DEVELOPMENT_6_5", "RELEASE_6_4"
-BRANCH="DEVELOPMENT_6_5"
+BRANCH="RELEASE_6_6"
 
 # The directory where the source resides
 SRCDIR=$1
