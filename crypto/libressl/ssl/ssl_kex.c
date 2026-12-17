@@ -1,4 +1,4 @@
-/* $OpenBSD: ssl_kex.c,v 1.10 2022/01/14 09:11:22 tb Exp $ */
+/* $OpenBSD: ssl_kex.c,v 1.15 2026/06/08 11:52:43 tb Exp $ */
 /*
  * Copyright (c) 2020, 2021 Joel Sing <jsing@openbsd.org>
  *
@@ -20,11 +20,11 @@
 #include <openssl/bn.h>
 #include <openssl/dh.h>
 #include <openssl/ec.h>
-#include <openssl/ecdh.h>
 #include <openssl/evp.h>
 #include <openssl/objects.h>
 
 #include "bytestring.h"
+#include "ssl_local.h"
 
 #define DHE_MINIMUM_BITS	1024
 
@@ -63,17 +63,17 @@ ssl_kex_generate_dhe_params_auto(DH *dh, size_t key_bits)
 	int ret = 0;
 
 	if (key_bits >= 8192)
-		p = get_rfc3526_prime_8192(NULL);
+		p = BN_get_rfc3526_prime_8192(NULL);
 	else if (key_bits >= 4096)
-		p = get_rfc3526_prime_4096(NULL);
+		p = BN_get_rfc3526_prime_4096(NULL);
 	else if (key_bits >= 3072)
-		p = get_rfc3526_prime_3072(NULL);
+		p = BN_get_rfc3526_prime_3072(NULL);
 	else if (key_bits >= 2048)
-		p = get_rfc3526_prime_2048(NULL);
+		p = BN_get_rfc3526_prime_2048(NULL);
 	else if (key_bits >= 1536)
-		p = get_rfc3526_prime_1536(NULL);
+		p = BN_get_rfc3526_prime_1536(NULL);
 	else
-		p = get_rfc2409_prime_1024(NULL);
+		p = BN_get_rfc2409_prime_1024(NULL);
 
 	if (p == NULL)
 		goto err;
@@ -355,12 +355,31 @@ ssl_kex_public_ecdhe_ecp(EC_KEY *ecdh, CBB *cbb)
 	return ret;
 }
 
+#define EC_POINT_UNCOMPRESSED		0x04
+#define EC_POINT_CONVERSION_MASK	0x06
+
 int
-ssl_kex_peer_public_ecdhe_ecp(EC_KEY *ecdh, int nid, CBS *cbs)
+ssl_kex_peer_public_ecdhe_ecp(EC_KEY *ecdh, int nid, CBS *cbs,
+    int *decode_error)
 {
 	EC_GROUP *group = NULL;
 	EC_POINT *point = NULL;
+	uint8_t form;
 	int ret = 0;
+
+	/*
+	 * Check that the peer's public key uses uncompressed encoding.
+	 * This ensures that the public key is not the point at infinity
+	 * and enforces correct point encoding via EC_POINT_oct2point().
+	 */
+	if (!CBS_peek_u8(cbs, &form)) {
+		*decode_error = 1;
+		goto err;
+	}
+	if ((form & EC_POINT_CONVERSION_MASK) != EC_POINT_UNCOMPRESSED) {
+		*decode_error = 1;
+		goto err;
+	}
 
 	if ((group = EC_GROUP_new_by_curve_name(nid)) == NULL)
 		goto err;
@@ -371,8 +390,10 @@ ssl_kex_peer_public_ecdhe_ecp(EC_KEY *ecdh, int nid, CBS *cbs)
 	if ((point = EC_POINT_new(group)) == NULL)
 		goto err;
 	if (EC_POINT_oct2point(group, point, CBS_data(cbs), CBS_len(cbs),
-	    NULL) == 0)
+	    NULL) == 0) {
+		*decode_error = 1;
 		goto err;
+	}
 	if (!EC_KEY_set_public_key(ecdh, point))
 		goto err;
 

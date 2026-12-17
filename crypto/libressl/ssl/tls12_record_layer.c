@@ -1,4 +1,4 @@
-/* $OpenBSD: tls12_record_layer.c,v 1.36 2022/01/14 09:12:15 tb Exp $ */
+/* $OpenBSD: tls12_record_layer.c,v 1.46 2026/09/22 19:00:31 jsing Exp $ */
 /*
  * Copyright (c) 2020 Joel Sing <jsing@openbsd.org>
  *
@@ -20,7 +20,7 @@
 
 #include <openssl/evp.h>
 
-#include "ssl_locl.h"
+#include "ssl_local.h"
 
 #define TLS12_RECORD_SEQ_NUM_LEN	8
 #define TLS12_AEAD_FIXED_NONCE_MAX_LEN	12
@@ -179,6 +179,9 @@ struct tls12_record_layer {
 	struct tls12_record_protection *read_current;
 	struct tls12_record_protection *write_current;
 	struct tls12_record_protection *write_previous;
+
+	/* Content from opened records. */
+	struct tls_content *rcontent;
 };
 
 struct tls12_record_layer *
@@ -188,6 +191,7 @@ tls12_record_layer_new(void)
 
 	if ((rl = calloc(1, sizeof(struct tls12_record_layer))) == NULL)
 		goto err;
+
 	if ((rl->read_current = tls12_record_protection_new()) == NULL)
 		goto err;
 	if ((rl->write_current = tls12_record_protection_new()) == NULL)
@@ -195,6 +199,9 @@ tls12_record_layer_new(void)
 
 	rl->read = rl->read_current;
 	rl->write = rl->write_current;
+
+	if ((rl->rcontent = tls_content_new()) == NULL)
+		goto err;
 
 	return rl;
 
@@ -213,6 +220,8 @@ tls12_record_layer_free(struct tls12_record_layer *rl)
 	tls12_record_protection_free(rl->read_current);
 	tls12_record_protection_free(rl->write_current);
 	tls12_record_protection_free(rl->write_previous);
+
+	tls_content_free(rl->rcontent);
 
 	freezero(rl, sizeof(struct tls12_record_layer));
 }
@@ -290,6 +299,12 @@ tls12_record_layer_set_initial_epoch(struct tls12_record_layer *rl,
     uint16_t epoch)
 {
 	rl->initial_epoch = epoch;
+}
+
+struct tls_content *
+tls12_record_layer_rcontent(struct tls12_record_layer *rl)
+{
+	return rl->rcontent;
 }
 
 uint16_t
@@ -468,7 +483,6 @@ tls12_record_layer_ccs_cipher(struct tls12_record_layer *rl,
     CBS *iv)
 {
 	EVP_PKEY *mac_pkey = NULL;
-	int gost_param_nid;
 	int mac_type;
 	int ret = 0;
 
@@ -484,20 +498,10 @@ tls12_record_layer_ccs_cipher(struct tls12_record_layer *rl,
 		goto err;
 	if (EVP_CIPHER_key_length(rl->cipher) != CBS_len(key))
 		goto err;
-
-	/* Special handling for GOST... */
-	if (EVP_MD_type(rl->mac_hash) == NID_id_Gost28147_89_MAC) {
-		if (CBS_len(mac_key) != 32)
-			goto err;
-		mac_type = EVP_PKEY_GOSTIMIT;
-		rp->stream_mac = 1;
-	} else {
-		if (CBS_len(mac_key) > INT_MAX)
-			goto err;
-		if (EVP_MD_size(rl->mac_hash) != CBS_len(mac_key))
-			goto err;
-	}
-
+	if (CBS_len(mac_key) > INT_MAX)
+		goto err;
+	if (EVP_MD_size(rl->mac_hash) != CBS_len(mac_key))
+		goto err;
 	if ((rp->cipher_ctx = EVP_CIPHER_CTX_new()) == NULL)
 		goto err;
 	if ((rp->hash_ctx = EVP_MD_CTX_new()) == NULL)
@@ -518,23 +522,6 @@ tls12_record_layer_ccs_cipher(struct tls12_record_layer *rl,
 	if (EVP_DigestSignInit(rp->hash_ctx, NULL, rl->mac_hash, NULL,
 	    mac_pkey) <= 0)
 		goto err;
-
-	/* More special handling for GOST... */
-	if (EVP_CIPHER_type(rl->cipher) == NID_gost89_cnt) {
-		gost_param_nid = NID_id_tc26_gost_28147_param_Z;
-		if (EVP_MD_type(rl->handshake_hash) == NID_id_GostR3411_94)
-			gost_param_nid = NID_id_Gost28147_89_CryptoPro_A_ParamSet;
-
-		if (EVP_CIPHER_CTX_ctrl(rp->cipher_ctx, EVP_CTRL_GOST_SET_SBOX,
-		    gost_param_nid, 0) <= 0)
-			goto err;
-
-		if (EVP_MD_type(rl->mac_hash) == NID_id_Gost28147_89_MAC) {
-			if (EVP_MD_CTX_ctrl(rp->hash_ctx, EVP_MD_CTRL_GOST_SET_SBOX,
-			    gost_param_nid, 0) <= 0)
-				goto err;
-		}
-	}
 
 	ret = 1;
 
@@ -864,28 +851,25 @@ tls12_record_layer_aead_xored_nonce(struct tls12_record_layer *rl,
 
 static int
 tls12_record_layer_open_record_plaintext(struct tls12_record_layer *rl,
-    uint8_t content_type, CBS *fragment, uint8_t **out, size_t *out_len)
+    uint8_t content_type, CBS *fragment)
 {
 	if (tls12_record_protection_engaged(rl->read))
 		return 0;
 
-	/* XXX - decrypt/process in place for now. */
-	*out = (uint8_t *)CBS_data(fragment);
-	*out_len = CBS_len(fragment);
-
-	return 1;
+	return tls_content_dup_data(rl->rcontent, content_type,
+	    CBS_data(fragment), CBS_len(fragment));
 }
 
 static int
 tls12_record_layer_open_record_protected_aead(struct tls12_record_layer *rl,
-    uint8_t content_type, CBS *seq_num, CBS *fragment, uint8_t **out,
-    size_t *out_len)
+    uint8_t content_type, CBS *seq_num, CBS *fragment)
 {
 	struct tls12_record_protection *rp = rl->read;
 	uint8_t *header = NULL;
 	size_t header_len = 0;
-	uint8_t *plain;
-	size_t plain_len;
+	uint8_t *content = NULL;
+	size_t content_len = 0;
+	size_t out_len = 0;
 	CBS var_nonce;
 	int ret = 0;
 
@@ -913,43 +897,47 @@ tls12_record_layer_open_record_protected_aead(struct tls12_record_layer *rl,
 		goto err;
 	}
 
-	/* XXX - decrypt/process in place for now. */
-	plain = (uint8_t *)CBS_data(fragment);
-	plain_len = CBS_len(fragment) - rp->aead_tag_len;
+	content_len = CBS_len(fragment) - rp->aead_tag_len;
+	if ((content = calloc(1, CBS_len(fragment))) == NULL) {
+		content_len = 0;
+		goto err;
+	}
 
-	if (!tls12_record_layer_pseudo_header(rl, content_type, plain_len,
+	if (!tls12_record_layer_pseudo_header(rl, content_type, content_len,
 	    seq_num, &header, &header_len))
 		goto err;
 
-	if (!EVP_AEAD_CTX_open(rp->aead_ctx, plain, out_len, plain_len,
+	if (!EVP_AEAD_CTX_open(rp->aead_ctx, content, &out_len, content_len,
 	    rp->aead_nonce, rp->aead_nonce_len, CBS_data(fragment),
 	    CBS_len(fragment), header, header_len)) {
 		rl->alert_desc = SSL_AD_BAD_RECORD_MAC;
 		goto err;
 	}
 
-	if (*out_len > SSL3_RT_MAX_PLAIN_LENGTH) {
+	if (out_len > SSL3_RT_MAX_PLAIN_LENGTH) {
 		rl->alert_desc = SSL_AD_RECORD_OVERFLOW;
 		goto err;
 	}
 
-	if (*out_len != plain_len)
+	if (out_len != content_len)
 		goto err;
 
-	*out = plain;
+	tls_content_set_data(rl->rcontent, content_type, content, content_len);
+	content = NULL;
+	content_len = 0;
 
 	ret = 1;
 
  err:
 	freezero(header, header_len);
+	freezero(content, content_len);
 
 	return ret;
 }
 
 static int
 tls12_record_layer_open_record_protected_cipher(struct tls12_record_layer *rl,
-    uint8_t content_type, CBS *seq_num, CBS *fragment, uint8_t **out,
-    size_t *out_len)
+    uint8_t content_type, CBS *seq_num, CBS *fragment)
 {
 	EVP_CIPHER_CTX *enc = rl->read->cipher_ctx;
 	SSL3_RECORD_INTERNAL rrec;
@@ -958,8 +946,8 @@ tls12_record_layer_open_record_protected_cipher(struct tls12_record_layer *rl,
 	size_t mac_len = 0;
 	uint8_t *out_mac = NULL;
 	size_t out_mac_len = 0;
-	uint8_t *plain;
-	size_t plain_len;
+	uint8_t *content = NULL;
+	size_t content_len = 0;
 	size_t min_len;
 	CBB cbb_mac;
 	int ret = 0;
@@ -1001,16 +989,16 @@ tls12_record_layer_open_record_protected_cipher(struct tls12_record_layer *rl,
 		goto err;
 	}
 
-	/* XXX - decrypt/process in place for now. */
-	plain = (uint8_t *)CBS_data(fragment);
-	plain_len = CBS_len(fragment);
+	if ((content = calloc(1, CBS_len(fragment))) == NULL)
+		goto err;
+	content_len = CBS_len(fragment);
 
-	if (!EVP_Cipher(enc, plain, CBS_data(fragment), plain_len))
+	if (!EVP_Cipher(enc, content, CBS_data(fragment), CBS_len(fragment)))
 		goto err;
 
-	rrec.data = plain;
-	rrec.input = plain;
-	rrec.length = plain_len;
+	rrec.data = content;
+	rrec.input = content;
+	rrec.length = content_len;
 
 	/*
 	 * We now have to remove padding, extract MAC, calculate MAC
@@ -1058,8 +1046,13 @@ tls12_record_layer_open_record_protected_cipher(struct tls12_record_layer *rl,
 		goto err;
 	}
 
-	*out = rrec.data;
-	*out_len = rrec.length;
+	tls_content_set_data(rl->rcontent, content_type, content, content_len);
+	content = NULL;
+	content_len = 0;
+
+	/* Actual content is after EIV, minus padding and MAC. */
+	if (!tls_content_set_bounds(rl->rcontent, eiv_len, rrec.length))
+		goto err;
 
 	ret = 1;
 
@@ -1067,24 +1060,23 @@ tls12_record_layer_open_record_protected_cipher(struct tls12_record_layer *rl,
 	CBB_cleanup(&cbb_mac);
 	freezero(mac, mac_len);
 	freezero(out_mac, out_mac_len);
+	freezero(content, content_len);
 
 	return ret;
 }
 
 int
-tls12_record_layer_open_record(struct tls12_record_layer *rl, uint8_t *buf,
-    size_t buf_len, uint8_t **out, size_t *out_len)
+tls12_record_layer_open_record(struct tls12_record_layer *rl, CBS *cbs)
 {
-	CBS cbs, fragment, seq_num;
+	CBS fragment, seq_num;
 	uint16_t version;
 	uint8_t content_type;
 
-	CBS_init(&cbs, buf, buf_len);
 	CBS_init(&seq_num, rl->read->seq_num, sizeof(rl->read->seq_num));
 
-	if (!CBS_get_u8(&cbs, &content_type))
+	if (!CBS_get_u8(cbs, &content_type))
 		return 0;
-	if (!CBS_get_u16(&cbs, &version))
+	if (!CBS_get_u16(cbs, &version))
 		return 0;
 	if (rl->dtls) {
 		/*
@@ -1094,26 +1086,26 @@ tls12_record_layer_open_record(struct tls12_record_layer *rl, uint8_t *buf,
 		 * number. DTLS also uses explicit read sequence numbers, which
 		 * we need to extract from the DTLS record header.
 		 */
-		if (!CBS_get_bytes(&cbs, &seq_num, SSL3_SEQUENCE_SIZE))
+		if (!CBS_get_bytes(cbs, &seq_num, SSL3_SEQUENCE_SIZE))
 			return 0;
 		if (!CBS_write_bytes(&seq_num, rl->read->seq_num,
 		    sizeof(rl->read->seq_num), NULL))
 			return 0;
 	}
-	if (!CBS_get_u16_length_prefixed(&cbs, &fragment))
+	if (!CBS_get_u16_length_prefixed(cbs, &fragment))
 		return 0;
 
 	if (rl->read->aead_ctx != NULL) {
 		if (!tls12_record_layer_open_record_protected_aead(rl,
-		    content_type, &seq_num, &fragment, out, out_len))
+		    content_type, &seq_num, &fragment))
 			return 0;
 	} else if (rl->read->cipher_ctx != NULL) {
 		if (!tls12_record_layer_open_record_protected_cipher(rl,
-		    content_type, &seq_num, &fragment, out, out_len))
+		    content_type, &seq_num, &fragment))
 			return 0;
 	} else {
 		if (!tls12_record_layer_open_record_plaintext(rl,
-		    content_type, &fragment, out, out_len))
+		    content_type, &fragment))
 			return 0;
 	}
 
@@ -1327,4 +1319,23 @@ tls12_record_layer_seal_record(struct tls12_record_layer *rl,
 	free(seq_num_data);
 
 	return ret;
+}
+
+ssize_t
+tls12_read_handshake_data(struct tls12_record_layer *rl, uint8_t *buf, size_t n)
+{
+	return TLS12_IO_FAILURE;
+}
+
+ssize_t
+tls12_write_handshake_data(struct tls12_record_layer *rl, const uint8_t *buf,
+    size_t n)
+{
+	return TLS12_IO_FAILURE;
+}
+
+ssize_t
+tls12_send_alert(struct tls12_record_layer *rl, uint8_t alert_desc)
+{
+	return TLS12_IO_FAILURE;
 }

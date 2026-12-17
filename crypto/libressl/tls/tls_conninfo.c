@@ -1,4 +1,4 @@
-/* $OpenBSD: tls_conninfo.c,v 1.22 2021/01/05 15:57:38 tb Exp $ */
+/* $OpenBSD: tls_conninfo.c,v 1.33 2026/09/20 17:26:14 beck Exp $ */
 /*
  * Copyright (c) 2015 Joel Sing <jsing@openbsd.org>
  * Copyright (c) 2015 Bob Beck <beck@openbsd.org>
@@ -16,14 +16,39 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
 
+#include <openssl/asn1.h>
+#include <openssl/bio.h>
+#include <openssl/buffer.h>
+#include <openssl/pem.h>
+#include <openssl/posix_time.h>
+#include <openssl/safestack.h>
+#include <openssl/ssl.h>
 #include <openssl/x509.h>
 
 #include <tls.h>
+
 #include "tls_internal.h"
 
-int ASN1_time_tm_clamp_notafter(struct tm *tm);
+static int
+tls_convert_notafter(struct tm *tm, time_t *out_time)
+{
+	int64_t posix_time;
+
+	/* OPENSSL_timegm() fails if tm is not representable in a time_t */
+	if (OPENSSL_timegm(tm, out_time))
+		return 1;
+	if (!OPENSSL_tm_to_posix(tm, &posix_time))
+		return 0;
+	if (posix_time < INT32_MIN)
+		return 0;
+	*out_time = (posix_time > INT32_MAX) ? INT32_MAX : posix_time;
+	return 1;
+}
 
 int
 tls_hex_string(const unsigned char *in, size_t inlen, char **out,
@@ -63,7 +88,7 @@ tls_get_peer_cert_hash(struct tls *ctx, char **hash)
 		return (0);
 
 	if (tls_cert_hash(ctx->ssl_peer_cert, hash) == -1) {
-		tls_set_errorx(ctx, "unable to compute peer certificate hash - out of memory");
+		tls_set_errorx(ctx, TLS_ERROR_OUT_OF_MEMORY, "out of memory");
 		*hash = NULL;
 		return -1;
 	}
@@ -73,7 +98,7 @@ tls_get_peer_cert_hash(struct tls *ctx, char **hash)
 static int
 tls_get_peer_cert_issuer(struct tls *ctx,  char **issuer)
 {
-	X509_NAME *name = NULL;
+	const X509_NAME *name = NULL;
 
 	*issuer = NULL;
 	if (ctx->ssl_peer_cert == NULL)
@@ -89,7 +114,7 @@ tls_get_peer_cert_issuer(struct tls *ctx,  char **issuer)
 static int
 tls_get_peer_cert_subject(struct tls *ctx, char **subject)
 {
-	X509_NAME *name = NULL;
+	const X509_NAME *name = NULL;
 
 	*subject = NULL;
 	if (ctx->ssl_peer_cert == NULL)
@@ -100,6 +125,14 @@ tls_get_peer_cert_subject(struct tls *ctx, char **subject)
 	if (*subject == NULL)
 		return (-1);
 	return (0);
+}
+
+static int
+tls_get_peer_cert_common_name(struct tls *ctx, char **common_name)
+{
+	if (ctx->ssl_peer_cert == NULL)
+		return (-1);
+	return tls_get_common_name(ctx, ctx->ssl_peer_cert, NULL, common_name);
 }
 
 static int
@@ -116,17 +149,14 @@ tls_get_peer_cert_times(struct tls *ctx, time_t *notbefore,
 		goto err;
 	if ((after = X509_get_notAfter(ctx->ssl_peer_cert)) == NULL)
 		goto err;
-	if (ASN1_time_parse(before->data, before->length, &before_tm, 0) == -1)
+	if (!ASN1_TIME_to_tm(before, &before_tm))
 		goto err;
-	if (ASN1_time_parse(after->data, after->length, &after_tm, 0) == -1)
+	if (!ASN1_TIME_to_tm(after, &after_tm))
 		goto err;
-	if (!ASN1_time_tm_clamp_notafter(&after_tm))
+	if (!tls_convert_notafter(&after_tm, notafter))
 		goto err;
-	if ((*notbefore = timegm(&before_tm)) == -1)
+	if (!OPENSSL_timegm(&before_tm, notbefore))
 		goto err;
-	if ((*notafter = timegm(&after_tm)) == -1)
-		goto err;
-
 	return (0);
 
  err:
@@ -144,6 +174,9 @@ tls_get_peer_cert_info(struct tls *ctx)
 	if (tls_get_peer_cert_subject(ctx, &ctx->conninfo->subject) == -1)
 		goto err;
 	if (tls_get_peer_cert_issuer(ctx, &ctx->conninfo->issuer) == -1)
+		goto err;
+	if (tls_get_peer_cert_common_name(ctx,
+	    &ctx->conninfo->common_name) == -1)
 		goto err;
 	if (tls_get_peer_cert_times(ctx, &ctx->conninfo->notbefore,
 	    &ctx->conninfo->notafter) == -1)
@@ -176,42 +209,37 @@ tls_conninfo_alpn_proto(struct tls *ctx)
 }
 
 static int
-tls_conninfo_cert_pem(struct tls *ctx)
+tls_conninfo_certs_pem(STACK_OF(X509) *certs, uint8_t **out_pem,
+    size_t *out_pem_len)
 {
-	int i, rv = -1;
 	BIO *membio = NULL;
 	BUF_MEM *bptr = NULL;
+	int i, rv = -1;
 
-	if (ctx->ssl_peer_cert == NULL)
+	free(*out_pem);
+	*out_pem = NULL;
+	*out_pem_len = 0;
+
+	if (certs == NULL || sk_X509_num(certs) <= 0)
 		return 0;
-	if ((membio = BIO_new(BIO_s_mem()))== NULL)
+
+	if ((membio = BIO_new(BIO_s_mem())) == NULL)
 		goto err;
 
-	/*
-	 * We have to write the peer cert out separately, because
-	 * the certificate chain may or may not contain it.
-	 */
-	if (!PEM_write_bio_X509(membio, ctx->ssl_peer_cert))
-		goto err;
-	for (i = 0; i < sk_X509_num(ctx->ssl_peer_chain); i++) {
-		X509 *chaincert = sk_X509_value(ctx->ssl_peer_chain, i);
-		if (chaincert != ctx->ssl_peer_cert &&
-		    !PEM_write_bio_X509(membio, chaincert))
+	for (i = 0; i < sk_X509_num(certs); i++) {
+		if (!PEM_write_bio_X509(membio, sk_X509_value(certs, i)))
 			goto err;
 	}
 
 	BIO_get_mem_ptr(membio, &bptr);
-	free(ctx->conninfo->peer_cert);
-	ctx->conninfo->peer_cert_len = 0;
-	if ((ctx->conninfo->peer_cert = malloc(bptr->length)) == NULL)
+	if ((*out_pem = malloc(bptr->length)) == NULL)
 		goto err;
-	ctx->conninfo->peer_cert_len = bptr->length;
-	memcpy(ctx->conninfo->peer_cert, bptr->data,
-	    ctx->conninfo->peer_cert_len);
+	memcpy(*out_pem, bptr->data, bptr->length);
+	*out_pem_len = bptr->length;
 
-	/* BIO_free() will kill BUF_MEM - because we have not set BIO_NOCLOSE */
 	rv = 0;
  err:
+	/* BIO_free() will kill BUF_MEM - because we have not set BIO_NOCLOSE */
 	BIO_free(membio);
 	return rv;
 }
@@ -232,7 +260,7 @@ tls_conninfo_populate(struct tls *ctx)
 	tls_conninfo_free(ctx->conninfo);
 
 	if ((ctx->conninfo = calloc(1, sizeof(struct tls_conninfo))) == NULL) {
-		tls_set_errorx(ctx, "out of memory");
+		tls_set_errorx(ctx, TLS_ERROR_OUT_OF_MEMORY, "out of memory");
 		goto err;
 	}
 
@@ -259,7 +287,13 @@ tls_conninfo_populate(struct tls *ctx)
 	if (tls_get_peer_cert_info(ctx) == -1)
 		goto err;
 
-	if (tls_conninfo_cert_pem(ctx) == -1)
+	if (tls_conninfo_certs_pem(ctx->ssl_peer_unverified_bundle,
+	    &ctx->conninfo->peer_unverified_bundle,
+	    &ctx->conninfo->peer_unverified_bundle_len) == -1)
+		goto err;
+	if (tls_conninfo_certs_pem(ctx->ssl_peer_verified_chain,
+	    &ctx->conninfo->peer_verified_chain,
+	    &ctx->conninfo->peer_verified_chain_len) == -1)
 		goto err;
 
 	if (tls_conninfo_session(ctx) == -1)
@@ -285,11 +319,13 @@ tls_conninfo_free(struct tls_conninfo *conninfo)
 	free(conninfo->servername);
 	free(conninfo->version);
 
+	free(conninfo->common_name);
 	free(conninfo->hash);
 	free(conninfo->issuer);
 	free(conninfo->subject);
 
-	free(conninfo->peer_cert);
+	free(conninfo->peer_unverified_bundle);
+	free(conninfo->peer_verified_chain);
 
 	free(conninfo);
 }

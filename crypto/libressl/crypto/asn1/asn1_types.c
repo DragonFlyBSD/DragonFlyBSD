@@ -1,4 +1,4 @@
-/* $OpenBSD: asn1_types.c,v 1.2 2022/09/03 18:52:18 jsing Exp $ */
+/* $OpenBSD: asn1_types.c,v 1.4 2026/07/31 00:50:52 kenjiro Exp $ */
 /*
  * Copyright (c) 2021 Joel Sing <jsing@openbsd.org>
  *
@@ -18,6 +18,8 @@
 #include <stddef.h>
 
 #include <openssl/asn1.h>
+
+#include "asn1_local.h"
 
 #define ASN1_ENCODING_CONSTRUCTED_ONLY	1
 #define ASN1_ENCODING_PRIMITIVE_ONLY	2
@@ -287,6 +289,7 @@ ASN1_tag2bit(int tag)
 
 	return 0;
 }
+LCRYPTO_ALIAS(ASN1_tag2bit);
 
 const char *
 ASN1_tag2str(int tag)
@@ -301,3 +304,4 @@ ASN1_tag2str(int tag)
 
 	return "(unknown)";
 }
+LCRYPTO_ALIAS(ASN1_tag2str);
