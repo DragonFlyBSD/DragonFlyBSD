@@ -1,103 +1,98 @@
+/*
+ * DragonFly base build notes for LibreSSL 4.4.1.
+ *
+ * This file documents the library Makefiles; it is not a config header.
+ * DragonFly assumes x86_64. The private library majors follow upstream:
+ * libprivate_crypto.so.57 and libprivate_ssl.so.60.
+ */
+
+/*
+ * Defaults supplied by the source or system headers:
+ *
+ * - include/openssl/opensslfeatures.h defines OPENSSL_NO_ENGINE.
+ *   OPENSSL_NO_HW_PADLOCK is not defined there and is not used by the
+ *   4.4.1 library code. Neither needs a Makefile definition.
+ * - crypto/crypto_local.h defaults OPENSSLDIR to "/etc/ssl".
+ * - <sys/cdefs.h> supplies __BEGIN_HIDDEN_DECLS and __END_HIDDEN_DECLS.
+ *
+ * Do not copy portable configure's PACKAGE*, VERSION, LT_OBJDIR,
+ * SIZEOF_TIME_T, or general HAVE_* probes into the base library flags.
+ * The assembly and compatibility flags are scoped as below.
+ * Do not put include/compat on the global include path: its time.h
+ * wrapper can redeclare interfaces already supplied by DragonFly libc.
+ *
+ * For compilation, put crypto/hidden (libcrypto) or ssl/hidden (libssl)
+ * before the public include directory. The upstream wrapper headers
+ * supply LCRYPTO_ALIAS and LSSL_ALIAS. This is separate from installation.
+ */
 
 #if 0
-/* added to openssl/opensslfeatures.h */
-#define OPENSSL_NO_ENGINE
-#define OPENSSL_NO_HW_PADLOCK
-#endif
-
-#if 0
-/* use as default */
-#define OPENSSLDIR "/etc/ssl"
-#endif
-
-#if 0
-/* unused */
-#define PACKAGE_NAME "libressl"
-#define PACKAGE_TARNAME "libressl"
-#define PACKAGE_VERSION "3.1.3"
-#define PACKAGE_STRING "libressl 3.1.3"
-#define PACKAGE_BUGREPORT ""
-#define PACKAGE_URL ""
-#define PACKAGE "libressl"
-#define VERSION "3.1.3"
-#define LT_OBJDIR ".libs/"
-#endif
-
-#if 0
-/* only if using/compiling compat/ sources */
-#define STDC_HEADERS 1
-#define HAVE_SYS_TYPES_H 1
-#define HAVE_SYS_STAT_H 1
-#define HAVE_STDLIB_H 1
-#define HAVE_STRING_H 1
-#define HAVE_MEMORY_H 1
-#define HAVE_STRINGS_H 1
-#define HAVE_INTTYPES_H 1
-#define HAVE_STDINT_H 1
-#define HAVE_UNISTD_H 1
-#define HAVE_SYMLINK 1
-#define HAVE_ERR_H 1
-#define HAVE_READPASSPHRASE_H 1
-#define HAVE_ASPRINTF 1
-#define HAVE_FREEZERO 1
-#define HAVE_MEMMEM 1
-#define HAVE_READPASSPHRASE 1
-#define HAVE_REALLOCARRAY 1
-#define HAVE_RECALLOCARRAY 1
-#define HAVE_STRLCAT 1
-#define HAVE_STRLCPY 1
-#define HAVE_STRNDUP 1
-#define HAVE_STRNLEN 1
-#define HAVE_STRSEP 1
-#define HAVE_STRTONUM 1
-#define HAVE_TIMEGM 1
-#define HAVE_GETPROGNAME 1
-#define HAVE_SYSLOG 1
-#define HAVE_ACCEPT4 1
-#define HAVE_PIPE2 1
-#define HAVE_POLL 1
-#define HAVE_SOCKETPAIR 1
-#define HAVE_ARC4RANDOM 1
-#define HAVE_ARC4RANDOM_BUF 1
-#define HAVE_ARC4RANDOM_UNIFORM 1
-#define HAVE_EXPLICIT_BZERO 1
-#define HAVE_TIMINGSAFE_BCMP 1
-#define HAVE_TIMINGSAFE_MEMCMP 1
-#define HAVE_DL_ITERATE_PHDR 1
-#define HAVE_CLOCK_GETTIME 1
-#define HAVE_VA_COPY 1
-#define HAVE___VA_COPY 1
-#define HAS_GNU_WARNING_LONG 1
-#define SIZEOF_TIME_T 8
-#endif
-
-#if 0
-/* global for libressl */
+/* Both private libraries. */
 #define LIBRESSL_INTERNAL
-#define __BEGIN_HIDDEN_DECLS
-#define __END_HIDDEN_DECLS
-#endif
 
-#if 0
-/* only for crypto/ * / *.c */
+/* libprivate_crypto only. */
+#define LIBRESSL_CRYPTO_INTERNAL
 #define __STRICT_ALIGNMENT
 #endif
+
 #if 0
-/* only for crypto/ * / *.S */
+/* Assembly-enabled libcrypto source group. */
+#define LIBRESSL_USE_AES_ASSEMBLY
+#define LIBRESSL_USE_BN_ASSEMBLY
+#define LIBRESSL_USE_GCM_ASSEMBLY
+#define LIBRESSL_USE_RC4_ASSEMBLY
+#define LIBRESSL_USE_SHA_ASSEMBLY
+#define OPENSSL_BN_ASM_MONT
+#define OPENSSL_BN_ASM_MONT5
+
+/* Libcrypto .S files only. */
 #define HAVE_GNU_STACK
 #endif
 
 #if 0
-/* only for crypto/chacha/chacha-merged.c */
+/* Libcrypto direct sources in the -flto build; no assembly inputs. */
+#define OPENSSL_NO_ASM
+#endif
+
+#if 0
+/*
+ * Force-include compat/syslog.h and set these defines only for
+ * crypto/crypto_legacy.c and crypto/compat/syslog_r.c. The former uses
+ * vsyslog_r() for fatal diagnostics; the shim forwards to libc's vsyslog().
+ * Retain the shim source and header in the import; do not install the
+ * header. Libssl does not build the shim.
+ */
+#define HAVE_SYSLOG 1
+#define HAVE_VSYSLOG 1
+#endif
+
+#if 0
+/*
+ * crypto/chacha/chacha.c only. It includes chacha-merged.c, whose OpenBSD
+ * __bounded__ annotations are unsupported by DragonFly's GCC.
+ */
 #define __bounded__(x, y, z)
 #endif
+
+/*
+ * Install private OpenSSL headers in ${INCLUDEDIR}/priv/openssl.
+ * libcrypto installs cms.h; libssl installs dtls1.h. Keep ssl/bytestring.h
+ * for building libssl, but do not install it.
+ */
+
+/*
+ * Historical notes from the 3.1.3 import, retained for reference.
+ * These are not library Makefile flags and have not been revalidated
+ * for the 4.4.1 source or application builds.
+ */
 #if 0
-/* only for apps/ */
+/* Applications only. */
 #define pledge(request, paths) 0
 #define unveil(path, permissions) 0
 #endif
+
 #if 0
-/* only for apps/openssl/apps_posix.c */
+/* apps/openssl/apps_posix.c only. */
 #define timespecsub(tsp, usp, vsp)                                      \
         do {                                                            \
                 (vsp)->tv_sec = (tsp)->tv_sec - (usp)->tv_sec;          \

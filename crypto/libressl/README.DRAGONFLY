@@ -4,10 +4,10 @@ LIBRESSL
 Original source can be downloaded from:
 https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/
 
-file = libressl-3.6.1.tar.gz
-date = 25 October 2022
-size = 4240343
-sha1 = 60ac9dc4abe32d139b4ca461f3c80e1b4d0ed938
+file   = libressl-4.4.1.tar.gz
+date   = 11 NOV 2026
+size   = 9443539
+sha256 = 290cdf1b53c086255dc302f118b98602a444e9ae6d11e9bfdd8c9b1b60aa3a22
 
 The file README.DELETED contains a list of deleted files and directories.
 
