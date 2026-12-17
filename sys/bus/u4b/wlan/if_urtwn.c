@@ -836,6 +836,13 @@ urtwn_vap_delete(struct ieee80211vap *vap)
 	struct ieee80211com *ic = vap->iv_ic;
 	struct urtwn_softc *sc = ic->ic_softc;
 	struct urtwn_vap *uvp = URTWN_VAP(vap);
+	unsigned int i;
+
+	ieee80211_stop(vap);
+	ieee80211_draintask(ic, &ic->ic_parent_task);
+	urtwn_stop(sc);
+	for (i = 0; i != URTWN_N_TRANSFER; i++)
+		usbd_transfer_drain(sc->sc_xfer[i]);
 
 	if (uvp->bcn_mbuf != NULL)
 		m_freem(uvp->bcn_mbuf);
