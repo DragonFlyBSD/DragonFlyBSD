@@ -1,4 +1,4 @@
-/* $OpenBSD: ssl_pkt.c,v 1.60 2022/09/11 13:51:25 jsing Exp $ */
+/* $OpenBSD: ssl_pkt.c,v 1.80.2.1 2026/11/10 21:32:51 bluhm Exp $ */
 /* Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com)
  * All rights reserved.
  *
@@ -110,18 +110,20 @@
  */
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 
 #include <openssl/buffer.h>
 #include <openssl/evp.h>
 
 #include "bytestring.h"
-#include "dtls_locl.h"
-#include "ssl_locl.h"
+#include "dtls_local.h"
+#include "ssl_local.h"
+#include "tls_content.h"
+#include "tls12_record.h"
 
 static int do_ssl3_write(SSL *s, int type, const unsigned char *buf,
     unsigned int len);
-static int ssl3_get_record(SSL *s);
 
 /*
  * Force a WANT_READ return for certain error conditions where
@@ -136,16 +138,16 @@ ssl_force_want_read(SSL *s)
 	BIO_clear_retry_flags(bio);
 	BIO_set_retry_read(bio);
 
-	s->internal->rwstate = SSL_READING;
+	s->rwstate = SSL_READING;
 }
 
 /*
  * If extend == 0, obtain new n-byte packet; if extend == 1, increase
  * packet by another n bytes.
  * The packet will be in the sub-array of s->s3->rbuf.buf specified
- * by s->internal->packet and s->internal->packet_length.
- * (If s->internal->read_ahead is set, 'max' bytes may be stored in rbuf
- * [plus s->internal->packet_length bytes if extend == 1].)
+ * by s->packet and s->packet_length.
+ * (If s->read_ahead is set, 'max' bytes may be stored in rbuf
+ * [plus s->packet_length bytes if extend == 1].)
  */
 static int
 ssl3_read_n(SSL *s, int n, int max, int extend)
@@ -158,9 +160,12 @@ ssl3_read_n(SSL *s, int n, int max, int extend)
 	if (n <= 0)
 		return n;
 
-	if (rb->buf == NULL)
+	if (rb->buf == NULL) {
 		if (!ssl3_setup_read_buffer(s))
 			return -1;
+	}
+	if (rb->buf == NULL)
+		return -1;
 
 	left = rb->left;
 	align = (size_t)rb->buf + SSL3_RT_HEADER_LENGTH;
@@ -187,8 +192,8 @@ ssl3_read_n(SSL *s, int n, int max, int extend)
 				rb->offset = align;
 			}
 		}
-		s->internal->packet = rb->buf + rb->offset;
-		s->internal->packet_length = 0;
+		s->packet = rb->buf + rb->offset;
+		s->packet_length = 0;
 		/* ... now we can act as if 'extend' was set */
 	}
 
@@ -202,7 +207,7 @@ ssl3_read_n(SSL *s, int n, int max, int extend)
 
 	/* if there is enough in the buffer from a previous read, take some */
 	if (left >= n) {
-		s->internal->packet_length += n;
+		s->packet_length += n;
 		rb->left = left - n;
 		rb->offset += n;
 		return (n);
@@ -210,15 +215,15 @@ ssl3_read_n(SSL *s, int n, int max, int extend)
 
 	/* else we need to read more data */
 
-	len = s->internal->packet_length;
+	len = s->packet_length;
 	pkt = rb->buf + align;
 	/* Move any available bytes to front of buffer:
 	 * 'len' bytes already pointed to by 'packet',
 	 * 'left' extra ones at the end */
-	if (s->internal->packet != pkt)  {
+	if (s->packet != pkt)  {
 		/* len > 0 */
-		memmove(pkt, s->internal->packet, len + left);
-		s->internal->packet = pkt;
+		memmove(pkt, s->packet, len + left);
+		s->packet = pkt;
 		rb->offset = len + align;
 	}
 
@@ -228,7 +233,7 @@ ssl3_read_n(SSL *s, int n, int max, int extend)
 		return -1;
 	}
 
-	if (s->internal->read_ahead || SSL_is_dtls(s)) {
+	if (s->read_ahead || SSL_is_dtls(s)) {
 		if (max < n)
 			max = n;
 		if (max > (int)(rb->len - rb->offset))
@@ -245,7 +250,7 @@ ssl3_read_n(SSL *s, int n, int max, int extend)
 
 		errno = 0;
 		if (s->rbio != NULL) {
-			s->internal->rwstate = SSL_READING;
+			s->rwstate = SSL_READING;
 			i = BIO_read(s->rbio, pkt + len + left, max - left);
 		} else {
 			SSLerror(s, SSL_R_READ_BIO_NOT_SET);
@@ -254,7 +259,7 @@ ssl3_read_n(SSL *s, int n, int max, int extend)
 
 		if (i <= 0) {
 			rb->left = left;
-			if (s->internal->mode & SSL_MODE_RELEASE_BUFFERS &&
+			if (s->mode & SSL_MODE_RELEASE_BUFFERS &&
 			    !SSL_is_dtls(s)) {
 				if (len + left == 0)
 					ssl3_release_read_buffer(s);
@@ -277,8 +282,8 @@ ssl3_read_n(SSL *s, int n, int max, int extend)
 	/* done reading, now the book-keeping */
 	rb->offset += n;
 	rb->left = left - n;
-	s->internal->packet_length += n;
-	s->internal->rwstate = SSL_NOTHING;
+	s->packet_length += n;
+	s->rwstate = SSL_NOTHING;
 
 	return (n);
 }
@@ -291,8 +296,8 @@ ssl3_packet_read(SSL *s, int plen)
 	n = ssl3_read_n(s, plen, s->s3->rbuf.len, 0);
 	if (n <= 0)
 		return n;
-	if (s->internal->packet_length < plen)
-		return s->internal->packet_length;
+	if (s->packet_length < plen)
+		return s->packet_length;
 
 	return plen;
 }
@@ -302,114 +307,64 @@ ssl3_packet_extend(SSL *s, int plen)
 {
 	int rlen, n;
 
-	if (s->internal->packet_length >= plen)
+	if (s->packet_length >= plen)
 		return plen;
-	rlen = plen - s->internal->packet_length;
+	rlen = plen - s->packet_length;
 
 	n = ssl3_read_n(s, rlen, rlen, 1);
 	if (n <= 0)
 		return n;
-	if (s->internal->packet_length < plen)
-		return s->internal->packet_length;
+	if (s->packet_length < plen)
+		return s->packet_length;
 
 	return plen;
 }
 
-/* Call this to get a new input record.
- * It will return <= 0 if more data is needed, normally due to an error
- * or non-blocking IO.
- * When it finishes, one packet has been decoded and can be found in
- * ssl->s3->internal->rrec.type    - is the type of record
- * ssl->s3->internal->rrec.data, 	 - data
- * ssl->s3->internal->rrec.length, - number of bytes
- */
-/* used only by ssl3_read_bytes */
 static int
 ssl3_get_record(SSL *s)
 {
-	SSL3_BUFFER_INTERNAL *rb = &(s->s3->rbuf);
-	SSL3_RECORD_INTERNAL *rr = &(s->s3->rrec);
+	struct tls_content *rcontent;
 	uint8_t alert_desc;
-	uint8_t *out;
-	size_t out_len;
-	int al, n;
-	int ret = -1;
+	int al, ret;
+	CBS cbs;
 
  again:
-	/* check if we have the header */
-	if ((s->internal->rstate != SSL_ST_READ_BODY) ||
-	    (s->internal->packet_length < SSL3_RT_HEADER_LENGTH)) {
-		CBS header;
-		uint16_t len, ssl_version;
-		uint8_t type;
+	if (s->s3->tls_rrec == NULL)
+		s->s3->tls_rrec = tls12_record_new();
+	if (s->s3->tls_rrec == NULL)
+		goto err;
 
-		n = ssl3_packet_read(s, SSL3_RT_HEADER_LENGTH);
-		if (n <= 0)
-			return (n);
-
-		s->internal->mac_packet = 1;
-		s->internal->rstate = SSL_ST_READ_BODY;
-
-		if (s->server && s->internal->first_packet) {
-			if ((ret = ssl_server_legacy_first_packet(s)) != 1)
-				return (ret);
-			ret = -1;
-		}
-
-		CBS_init(&header, s->internal->packet, SSL3_RT_HEADER_LENGTH);
-
-		/* Pull apart the header into the SSL3_RECORD_INTERNAL */
-		if (!CBS_get_u8(&header, &type) ||
-		    !CBS_get_u16(&header, &ssl_version) ||
-		    !CBS_get_u16(&header, &len)) {
-			SSLerror(s, SSL_R_BAD_PACKET_LENGTH);
-			goto err;
-		}
-
-		rr->type = type;
-		rr->length = len;
-
-		/* Lets check version */
-		if (!s->internal->first_packet && ssl_version != s->version) {
-			if ((s->version & 0xFF00) == (ssl_version & 0xFF00) &&
-			    !tls12_record_layer_write_protected(s->internal->rl)) {
-				/* Send back error using their minor version number :-) */
-				s->version = ssl_version;
-			}
+	if ((ret = tls12_record_recv(s->s3->tls_rrec, tls12_legacy_wire_read_cb, s)) <= 0) {
+		switch (ret) {
+		case TLS12_IO_EOF:
+			return 0;
+		case TLS12_IO_RECORD_VERSION:
 			SSLerror(s, SSL_R_WRONG_VERSION_NUMBER);
 			al = SSL_AD_PROTOCOL_VERSION;
 			goto fatal_err;
-		}
-
-		if ((ssl_version >> 8) != SSL3_VERSION_MAJOR) {
-			SSLerror(s, SSL_R_WRONG_VERSION_NUMBER);
-			goto err;
-		}
-
-		if (rr->length > rb->len - SSL3_RT_HEADER_LENGTH) {
+		case TLS12_IO_RECORD_OVERFLOW:
 			al = SSL_AD_RECORD_OVERFLOW;
 			SSLerror(s, SSL_R_PACKET_LENGTH_TOO_LONG);
 			goto fatal_err;
 		}
+		return -1;
 	}
 
-	n = ssl3_packet_extend(s, SSL3_RT_HEADER_LENGTH + rr->length);
-	if (n <= 0)
-		return (n);
-	if (n != SSL3_RT_HEADER_LENGTH + rr->length)
-		return (n);
-
-	s->internal->rstate = SSL_ST_READ_HEADER; /* set state for later operations */
+	if (!s->first_packet && tls12_record_version(s->s3->tls_rrec) != s->version) {
+		SSLerror(s, SSL_R_WRONG_VERSION_NUMBER);
+		al = SSL_AD_PROTOCOL_VERSION;
+		goto fatal_err;
+	}
 
 	/*
 	 * A full record has now been read from the wire, which now needs
 	 * to be processed.
 	 */
-	tls12_record_layer_set_version(s->internal->rl, s->version);
+	tls12_record_layer_set_version(s->rl, s->version);
+	tls12_record_data(s->s3->tls_rrec, &cbs);
 
-	if (!tls12_record_layer_open_record(s->internal->rl, s->internal->packet,
-	    s->internal->packet_length, &out, &out_len)) {
-		tls12_record_layer_alert(s->internal->rl, &alert_desc);
+	if (!tls12_record_layer_open_record(s->rl, &cbs)) {
+		tls12_record_layer_alert(s->rl, &alert_desc);
 
 		if (alert_desc == 0)
 			goto err;
@@ -423,48 +378,48 @@ ssl3_get_record(SSL *s)
 		goto fatal_err;
 	}
 
-	rr->data = out;
-	rr->length = out_len;
-	rr->off = 0;
+	tls12_record_free(s->s3->tls_rrec);
+	s->s3->tls_rrec = NULL;
 
-	/* we have pulled in a full packet so zero things */
-	s->internal->packet_length = 0;
+	rcontent = tls12_record_layer_rcontent(s->rl);
 
-	if (rr->length == 0) {
+	if (tls_content_remaining(rcontent) == 0) {
 		/*
 		 * Zero-length fragments are only permitted for application
 		 * data, as per RFC 5246 section 6.2.1.
 		 */
-		if (rr->type != SSL3_RT_APPLICATION_DATA) {
+		if (tls_content_type(rcontent) != SSL3_RT_APPLICATION_DATA) {
 			SSLerror(s, SSL_R_BAD_LENGTH);
 			al = SSL_AD_UNEXPECTED_MESSAGE;
 			goto fatal_err;
 		}
+
+		tls_content_clear(rcontent);
 
 		/*
 		 * CBC countermeasures for known IV weaknesses can legitimately
 		 * insert a single empty record, so we allow ourselves to read
 		 * once past a single empty record without forcing want_read.
 		 */
-		if (s->internal->empty_record_count++ > SSL_MAX_EMPTY_RECORDS) {
+		if (s->empty_record_count++ > SSL_MAX_EMPTY_RECORDS) {
 			SSLerror(s, SSL_R_PEER_BEHAVING_BADLY);
 			return -1;
 		}
-		if (s->internal->empty_record_count > 1) {
+		if (s->empty_record_count > 1) {
 			ssl_force_want_read(s);
 			return -1;
 		}
 		goto again;
 	}
 
-	s->internal->empty_record_count = 0;
+	s->empty_record_count = 0;
 
-	return (1);
+	return 1;
 
  fatal_err:
 	ssl3_send_alert(s, SSL3_AL_FATAL, al);
  err:
-	return (ret);
+	return -1;
 }
 
 /* Call this to write data in records of type 'type'
@@ -482,12 +437,12 @@ ssl3_write_bytes(SSL *s, int type, const void *buf_, int len)
 		return -1;
 	}
 
-	s->internal->rwstate = SSL_NOTHING;
+	s->rwstate = SSL_NOTHING;
 	tot = s->s3->wnum;
 	s->s3->wnum = 0;
 
-	if (SSL_in_init(s) && !s->internal->in_handshake) {
-		i = s->internal->handshake_func(s);
+	if (SSL_in_init(s) && !s->in_handshake) {
+		i = s->handshake_func(s);
 		if (i < 0)
 			return (i);
 		if (i == 0) {
@@ -512,16 +467,8 @@ ssl3_write_bytes(SSL *s, int type, const void *buf_, int len)
 		}
 
 		if ((i == (int)n) || (type == SSL3_RT_APPLICATION_DATA &&
-		    (s->internal->mode & SSL_MODE_ENABLE_PARTIAL_WRITE))) {
-			/*
-			 * Next chunk of data should get another prepended
-			 * empty fragment in ciphersuites with known-IV
-			 * weakness.
-			 */
-			s->s3->empty_fragment_done = 0;
-
+		    (s->mode & SSL_MODE_ENABLE_PARTIAL_WRITE)))
 			return tot + i;
-		}
 
 		n -= i;
 		tot += i;
@@ -531,108 +478,86 @@ ssl3_write_bytes(SSL *s, int type, const void *buf_, int len)
 static int
 do_ssl3_write(SSL *s, int type, const unsigned char *buf, unsigned int len)
 {
-	SSL3_BUFFER_INTERNAL *wb = &(s->s3->wbuf);
-	SSL_SESSION *sess = s->session;
-	int need_empty_fragment = 0;
-	size_t align, out_len;
-	uint16_t version;
+	struct tls12_record *wrec = NULL;
+	uint8_t *data = NULL;
+	size_t data_len = 0;
 	CBB cbb;
 	int ret;
 
 	memset(&cbb, 0, sizeof(cbb));
 
-	if (wb->buf == NULL)
-		if (!ssl3_setup_write_buffer(s))
-			return -1;
-
 	/*
-	 * First check if there is a SSL3_BUFFER_INTERNAL still being written
-	 * out.  This will happen with non blocking IO.
+	 * Send any existing record content. This must be a retry of the
+	 * write that produced the pending record, otherwise we would report
+	 * the length of the pending record as having been written from the
+	 * caller's buffer.
 	 */
-	if (wb->left != 0)
-		return (ssl3_write_pending(s, type, buf, len));
+	if (s->s3->tls_wrec != NULL) {
+		if (s->s3->wpend_tot > (int)len ||
+		    (s->s3->wpend_buf != buf &&
+		    !(s->mode & SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER)) ||
+		    s->s3->wpend_type != type) {
+			SSLerror(s, SSL_R_BAD_WRITE_RETRY);
+			return -1;
+		}
+		if ((ret = tls12_record_send(s->s3->tls_wrec,
+		    tls12_legacy_wire_write_cb, s)) <= 0)
+			return -1;
+		tls12_record_free(s->s3->tls_wrec);
+		s->s3->tls_wrec = NULL;
+
+		return s->s3->wpend_ret;
+	}
 
 	/* If we have an alert to send, let's send it. */
 	if (s->s3->alert_dispatch) {
 		if ((ret = ssl3_dispatch_alert(s)) <= 0)
-			return (ret);
-		/* If it went, fall through and send more stuff. */
-
-		/* We may have released our buffer, if so get it again. */
-		if (wb->buf == NULL)
-			if (!ssl3_setup_write_buffer(s))
-				return -1;
+			return ret;
 	}
 
 	if (len == 0)
 		return 0;
 
-	/*
-	 * Some servers hang if initial client hello is larger than 256
-	 * bytes and record version number > TLS 1.0.
-	 */
-	version = s->version;
-	if (s->s3->hs.state == SSL3_ST_CW_CLNT_HELLO_B &&
-	    !s->internal->renegotiate &&
-	    s->s3->hs.our_max_tls_version > TLS1_VERSION)
-		version = TLS1_VERSION;
-
-	/*
-	 * Countermeasure against known-IV weakness in CBC ciphersuites
-	 * (see http://www.openssl.org/~bodo/tls-cbc.txt). Note that this
-	 * is unnecessary for AEAD.
-	 */
-	if (sess != NULL && tls12_record_layer_write_protected(s->internal->rl)) {
-		if (s->s3->need_empty_fragments &&
-		    !s->s3->empty_fragment_done &&
-		    type == SSL3_RT_APPLICATION_DATA)
-			need_empty_fragment = 1;
-	}
-
-	/*
-	 * An extra fragment would be a couple of cipher blocks, which would
-	 * be a multiple of SSL3_ALIGN_PAYLOAD, so if we want to align the real
-	 * payload, then we can just simply pretend we have two headers.
-	 */
-	align = (size_t)wb->buf + SSL3_RT_HEADER_LENGTH;
-	if (need_empty_fragment)
-		align += SSL3_RT_HEADER_LENGTH;
-	align = (-align) & (SSL3_ALIGN_PAYLOAD - 1);
-	wb->offset = align;
-
-	if (!CBB_init_fixed(&cbb, wb->buf + align, wb->len - align))
+	if (!CBB_init(&cbb, TLS12_RECORD_MAX_CIPHER_OVERHEAD + len))
 		goto err;
 
-	tls12_record_layer_set_version(s->internal->rl, version);
+	tls12_record_layer_set_version(s->rl, s->version);
 
-	if (need_empty_fragment) {
-		if (!tls12_record_layer_seal_record(s->internal->rl, type,
-		    buf, 0, &cbb))
-			goto err;
-		s->s3->empty_fragment_done = 1;
-	}
-
-	if (!tls12_record_layer_seal_record(s->internal->rl, type, buf, len, &cbb))
+	if (!tls12_record_layer_seal_record(s->rl, type, buf, len, &cbb))
 		goto err;
 
-	if (!CBB_finish(&cbb, NULL, &out_len))
+	if (!CBB_finish(&cbb, &data, &data_len))
 		goto err;
 
-	wb->left = out_len;
+	if ((wrec = tls12_record_new()) == NULL)
+		goto err;
+	if (!tls12_record_set_data(wrec, data, data_len))
+		goto err;
 
-	/*
-	 * Memorize arguments so that ssl3_write_pending can detect
-	 * bad write retries later.
-	 */
+	data = NULL;
+	data_len = 0;
+
+	s->s3->tls_wrec = wrec;
+	wrec = NULL;
+
+	/* Memorize arguments so that bad write retries can be detected. */
 	s->s3->wpend_tot = len;
 	s->s3->wpend_buf = buf;
 	s->s3->wpend_type = type;
 	s->s3->wpend_ret = len;
 
-	/* We now just need to write the buffer. */
-	return ssl3_write_pending(s, type, buf, len);
+	if ((ret = tls12_record_send(s->s3->tls_wrec,
+	    tls12_legacy_wire_write_cb, s)) <= 0)
+		return -1;
+
+	tls12_record_free(s->s3->tls_wrec);
+	s->s3->tls_wrec = NULL;
+
+	return s->s3->wpend_ret;
 
  err:
+	tls12_record_free(wrec);
+	freezero(data, data_len);
 	CBB_cleanup(&cbb);
 
 	return -1;
@@ -647,7 +572,7 @@ ssl3_write_pending(SSL *s, int type, const unsigned char *buf, unsigned int len)
 
 	/* XXXX */
 	if ((s->s3->wpend_tot > (int)len) || ((s->s3->wpend_buf != buf) &&
-	    !(s->internal->mode & SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER)) ||
+	    !(s->mode & SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER)) ||
 	    (s->s3->wpend_type != type)) {
 		SSLerror(s, SSL_R_BAD_WRITE_RETRY);
 		return (-1);
@@ -656,7 +581,7 @@ ssl3_write_pending(SSL *s, int type, const unsigned char *buf, unsigned int len)
 	for (;;) {
 		errno = 0;
 		if (s->wbio != NULL) {
-			s->internal->rwstate = SSL_WRITING;
+			s->rwstate = SSL_WRITING;
 			i = BIO_write(s->wbio, (char *)&(wb->buf[wb->offset]),
 			    (unsigned int)wb->left);
 		} else {
@@ -666,10 +591,10 @@ ssl3_write_pending(SSL *s, int type, const unsigned char *buf, unsigned int len)
 		if (i == wb->left) {
 			wb->left = 0;
 			wb->offset += i;
-			if (s->internal->mode & SSL_MODE_RELEASE_BUFFERS &&
+			if (s->mode & SSL_MODE_RELEASE_BUFFERS &&
 			    !SSL_is_dtls(s))
 				ssl3_release_write_buffer(s);
-			s->internal->rwstate = SSL_NOTHING;
+			s->rwstate = SSL_NOTHING;
 			return (s->s3->wpend_ret);
 		} else if (i <= 0) {
 			/*
@@ -685,11 +610,21 @@ ssl3_write_pending(SSL *s, int type, const unsigned char *buf, unsigned int len)
 	}
 }
 
+static ssize_t
+ssl3_read_cb(void *buf, size_t n, void *cb_arg)
+{
+	SSL *s = cb_arg;
+
+	return tls_content_read(tls12_record_layer_rcontent(s->rl), buf, n);
+}
+
+#define SSL3_ALERT_LENGTH	2
+
 int
 ssl3_read_alert(SSL *s)
 {
-	SSL3_RECORD_INTERNAL *rr = &s->s3->rrec;
 	uint8_t alert_level, alert_descr;
+	ssize_t ret;
 	CBS cbs;
 
 	/*
@@ -699,13 +634,17 @@ ssl3_read_alert(SSL *s)
 	 * fragmented across multiple records, hence a full alert must be
 	 * available in the record.
 	 */
-	while (rr->length > 0 &&
-	    s->s3->alert_fragment_len < sizeof(s->s3->alert_fragment)) {
-		s->s3->alert_fragment[s->s3->alert_fragment_len++] =
-		    rr->data[rr->off++];
-		rr->length--;
+	if (s->s3->alert_fragment == NULL) {
+		if ((s->s3->alert_fragment = tls_buffer_new(0)) == NULL)
+			return -1;
+		tls_buffer_set_capacity_limit(s->s3->alert_fragment,
+		    SSL3_ALERT_LENGTH);
 	}
-	if (s->s3->alert_fragment_len < sizeof(s->s3->alert_fragment)) {
+	ret = tls_buffer_extend(s->s3->alert_fragment, SSL3_ALERT_LENGTH,
+	    ssl3_read_cb, s);
+	if (ret <= 0 && ret != TLS_IO_WANT_POLLIN)
+		return -1;
+	if (ret != SSL3_ALERT_LENGTH) {
 		if (SSL_is_dtls(s)) {
 			SSLerror(s, SSL_R_BAD_LENGTH);
 			ssl3_send_alert(s, SSL3_AL_FATAL, SSL_AD_DECODE_ERROR);
@@ -714,7 +653,8 @@ ssl3_read_alert(SSL *s)
 		return 1;
 	}
 
-	CBS_init(&cbs, s->s3->alert_fragment, sizeof(s->s3->alert_fragment));
+	if (!tls_buffer_data(s->s3->alert_fragment, &cbs))
+		return -1;
 
 	ssl_msg_callback_cbs(s, 0, SSL3_RT_ALERT, &cbs);
 
@@ -723,7 +663,8 @@ ssl3_read_alert(SSL *s)
 	if (!CBS_get_u8(&cbs, &alert_descr))
 		return -1;
 
-	s->s3->alert_fragment_len = 0;
+	tls_buffer_free(s->s3->alert_fragment);
+	s->s3->alert_fragment = NULL;
 
 	ssl_info_callback(s, SSL_CB_READ_ALERT,
 	    (alert_level << 8) | alert_descr);
@@ -731,7 +672,7 @@ ssl3_read_alert(SSL *s)
 	if (alert_level == SSL3_AL_WARNING) {
 		s->s3->warn_alert = alert_descr;
 		if (alert_descr == SSL_AD_CLOSE_NOTIFY) {
-			s->internal->shutdown |= SSL_RECEIVED_SHUTDOWN;
+			s->shutdown |= SSL_RECEIVED_SHUTDOWN;
 			return 0;
 		}
 		/* We requested renegotiation and the peer rejected it. */
@@ -742,11 +683,11 @@ ssl3_read_alert(SSL *s)
 			return -1;
 		}
 	} else if (alert_level == SSL3_AL_FATAL) {
-		s->internal->rwstate = SSL_NOTHING;
+		s->rwstate = SSL_NOTHING;
 		s->s3->fatal_alert = alert_descr;
 		SSLerror(s, SSL_AD_REASON_OFFSET + alert_descr);
 		ERR_asprintf_error_data("SSL alert number %d", alert_descr);
-		s->internal->shutdown |= SSL_RECEIVED_SHUTDOWN;
+		s->shutdown |= SSL_RECEIVED_SHUTDOWN;
 		SSL_CTX_remove_session(s->ctx, s->session);
 		return 0;
 	} else {
@@ -761,21 +702,21 @@ ssl3_read_alert(SSL *s)
 int
 ssl3_read_change_cipher_spec(SSL *s)
 {
-	SSL3_RECORD_INTERNAL *rr = &s->s3->rrec;
-	const uint8_t ccs[] = { SSL3_MT_CCS };
-	CBS cbs;
+	const uint8_t ccs[1] = { SSL3_MT_CCS };
+	struct tls_content *rcontent;
+
+	rcontent = tls12_record_layer_rcontent(s->rl);
 
 	/*
-	 * 'Change Cipher Spec' is just a single byte, so we know exactly what
+	 * ChangeCipherSpec is just a single byte, so we know exactly what
 	 * the record payload has to look like.
 	 */
-	CBS_init(&cbs, rr->data, rr->length);
-	if (rr->off != 0 || CBS_len(&cbs) != sizeof(ccs)) {
+	if (tls_content_remaining(rcontent) != sizeof(ccs)) {
 		SSLerror(s, SSL_R_BAD_CHANGE_CIPHER_SPEC);
 		ssl3_send_alert(s, SSL3_AL_FATAL, SSL_AD_DECODE_ERROR);
 		return -1;
 	}
-	if (!CBS_mem_equal(&cbs, ccs, sizeof(ccs))) {
+	if (!tls_content_equal(rcontent, ccs, sizeof(ccs))) {
 		SSLerror(s, SSL_R_BAD_CHANGE_CIPHER_SPEC);
 		ssl3_send_alert(s, SSL3_AL_FATAL, SSL_AD_ILLEGAL_PARAMETER);
 		return -1;
@@ -783,7 +724,8 @@ ssl3_read_change_cipher_spec(SSL *s)
 
 	/* XDTLS: check that epoch is consistent */
 
-	ssl_msg_callback_cbs(s, 0, SSL3_RT_CHANGE_CIPHER_SPEC, &cbs);
+	ssl_msg_callback_cbs(s, 0, SSL3_RT_CHANGE_CIPHER_SPEC,
+	    tls_content_cbs(rcontent));
 
 	/* Check that we have a cipher to change to. */
 	if (s->s3->hs.cipher == NULL) {
@@ -792,29 +734,26 @@ ssl3_read_change_cipher_spec(SSL *s)
 		return -1;
 	}
 
-	/* Check that we should be receiving a Change Cipher Spec. */
-	if (SSL_is_dtls(s)) {
-		if (!s->d1->change_cipher_spec_ok) {
+	/* Check that we should be receiving ChangeCipherSpec. */
+	if ((s->s3->flags & SSL3_FLAGS_CCS_OK) == 0) {
+		if (SSL_is_dtls(s)) {
 			/*
-			 * We can't process a CCS now, because previous
-			 * handshake messages are still missing, so just
-			 * drop it.
+			 * A CCS cannot be processed currently - either we're
+			 * missing earlier handshake messages or it's an
+			 * unexpected message. In both cases just drop it.
 			 */
-			rr->length = 0;
+			tls_content_clear(rcontent);
 			return 1;
-		}
-		s->d1->change_cipher_spec_ok = 0;
-	} else {
-		if ((s->s3->flags & SSL3_FLAGS_CCS_OK) == 0) {
+		} else {
 			SSLerror(s, SSL_R_CCS_RECEIVED_EARLY);
 			ssl3_send_alert(s, SSL3_AL_FATAL,
 			    SSL_AD_UNEXPECTED_MESSAGE);
 			return -1;
 		}
-		s->s3->flags &= ~SSL3_FLAGS_CCS_OK;
 	}
+	s->s3->flags &= ~SSL3_FLAGS_CCS_OK;
 
-	rr->length = 0;
+	tls_content_clear(rcontent);
 
 	s->s3->change_cipher_spec = 1;
 	if (!ssl3_do_change_cipher_spec(s))
@@ -826,9 +765,9 @@ ssl3_read_change_cipher_spec(SSL *s)
 static int
 ssl3_read_handshake_unexpected(SSL *s)
 {
-	SSL3_RECORD_INTERNAL *rr = &s->s3->rrec;
 	uint32_t hs_msg_length;
 	uint8_t hs_msg_type;
+	ssize_t ssret;
 	CBS cbs;
 	int ret;
 
@@ -837,17 +776,20 @@ ssl3_read_handshake_unexpected(SSL *s)
 	 * header - this may be in the same record or fragmented across multiple
 	 * records.
 	 */
-	while (rr->length > 0 &&
-	    s->s3->handshake_fragment_len < sizeof(s->s3->handshake_fragment)) {
-		s->s3->handshake_fragment[s->s3->handshake_fragment_len++] =
-		    rr->data[rr->off++];
-		rr->length--;
+	if (s->s3->handshake_fragment == NULL) {
+		if ((s->s3->handshake_fragment = tls_buffer_new(0)) == NULL)
+			return -1;
+		tls_buffer_set_capacity_limit(s->s3->handshake_fragment,
+		    SSL3_HM_HEADER_LENGTH);
 	}
-
-	if (s->s3->handshake_fragment_len < sizeof(s->s3->handshake_fragment))
+	ssret = tls_buffer_extend(s->s3->handshake_fragment, SSL3_HM_HEADER_LENGTH,
+	    ssl3_read_cb, s);
+	if (ssret <= 0 && ssret != TLS_IO_WANT_POLLIN)
+		return -1;
+	if (ssret != SSL3_HM_HEADER_LENGTH)
 		return 1;
 
-	if (s->internal->in_handshake) {
+	if (s->in_handshake) {
 		SSLerror(s, ERR_R_INTERNAL_ERROR);
 		return -1;
 	}
@@ -859,7 +801,8 @@ ssl3_read_handshake_unexpected(SSL *s)
 	 */
 
 	/* Parse handshake message header. */
-	CBS_init(&cbs, s->s3->handshake_fragment, s->s3->handshake_fragment_len);
+	if (!tls_buffer_data(s->s3->handshake_fragment, &cbs))
+		return -1;
 	if (!CBS_get_u8(&cbs, &hs_msg_type))
 		return -1;
 	if (!CBS_get_u24(&cbs, &hs_msg_length))
@@ -885,16 +828,24 @@ ssl3_read_handshake_unexpected(SSL *s)
 			return -1;
 		}
 
-		ssl_msg_callback(s, 0, SSL3_RT_HANDSHAKE,
-		    s->s3->handshake_fragment, s->s3->handshake_fragment_len);
+		if (!tls_buffer_data(s->s3->handshake_fragment, &cbs))
+			return -1;
+		ssl_msg_callback_cbs(s, 0, SSL3_RT_HANDSHAKE, &cbs);
 
-		s->s3->handshake_fragment_len = 0;
+		tls_buffer_free(s->s3->handshake_fragment);
+		s->s3->handshake_fragment = NULL;
+
+		if ((s->options & SSL_OP_NO_RENEGOTIATION) != 0) {
+			ssl3_send_alert(s, SSL3_AL_WARNING,
+			    SSL_AD_NO_RENEGOTIATION);
+			return 1;
+		}
 
 		/*
 		 * It should be impossible to hit this, but keep the safety
 		 * harness for now...
 		 */
-		if (s->session == NULL || s->session->cipher == NULL)
+		if (s->session == NULL || s->s3->hs.cipher == NULL)
 			return 1;
 
 		/*
@@ -902,8 +853,7 @@ ssl3_read_handshake_unexpected(SSL *s)
 		 * renegotiation is already pending or renegotiation is disabled
 		 * via flags.
 		 */
-		if (!SSL_is_init_finished(s) || s->s3->renegotiate ||
-		    (s->s3->flags & SSL3_FLAGS_NO_RENEGOTIATE_CIPHERS) != 0)
+		if (!SSL_is_init_finished(s) || s->s3->renegotiate)
 			return 1;
 
 		if (!ssl3_renegotiate(s))
@@ -937,28 +887,29 @@ ssl3_read_handshake_unexpected(SSL *s)
 			return -1;
 		}
 
-		if ((s->internal->options & SSL_OP_NO_CLIENT_RENEGOTIATION) != 0) {
+		if ((s->options & SSL_OP_NO_CLIENT_RENEGOTIATION) != 0 ||
+		    ((s->options & SSL_OP_NO_RENEGOTIATION) != 0 &&
+		    (s->options & SSL_OP_ALLOW_CLIENT_RENEGOTIATION) == 0)) {
 			ssl3_send_alert(s, SSL3_AL_FATAL,
 			    SSL_AD_NO_RENEGOTIATION);
 			return -1;
 		}
 
-		if (s->session == NULL || s->session->cipher == NULL) {
+		if (s->session == NULL || s->s3->hs.cipher == NULL) {
 			SSLerror(s, ERR_R_INTERNAL_ERROR);
 			return -1;
 		}
 
 		/* Client requested renegotiation but it is not permitted. */
-		if (!s->s3->send_connection_binding ||
-		    (s->s3->flags & SSL3_FLAGS_NO_RENEGOTIATE_CIPHERS) != 0) {
+		if (!s->s3->secure_renegotiation) {
 			ssl3_send_alert(s, SSL3_AL_WARNING,
 			    SSL_AD_NO_RENEGOTIATION);
 			return 1;
 		}
 
 		s->s3->hs.state = SSL_ST_ACCEPT;
-		s->internal->renegotiate = 1;
-		s->internal->new_session = 1;
+		s->renegotiate = 1;
+		s->new_session = 1;
 
 	} else {
 		SSLerror(s, SSL_R_UNEXPECTED_MESSAGE);
@@ -966,14 +917,14 @@ ssl3_read_handshake_unexpected(SSL *s)
 		return -1;
 	}
 
-	if ((ret = s->internal->handshake_func(s)) < 0)
+	if ((ret = s->handshake_func(s)) < 0)
 		return ret;
 	if (ret == 0) {
 		SSLerror(s, SSL_R_SSL_HANDSHAKE_FAILURE);
 		return -1;
 	}
 
-	if (!(s->internal->mode & SSL_MODE_AUTO_RETRY)) {
+	if (!(s->mode & SSL_MODE_AUTO_RETRY)) {
 		if (s->s3->rbuf.left == 0) {
 			ssl_force_want_read(s);
 			return -1;
@@ -1017,15 +968,12 @@ ssl3_read_handshake_unexpected(SSL *s)
 int
 ssl3_read_bytes(SSL *s, int type, unsigned char *buf, int len, int peek)
 {
-	SSL3_RECORD_INTERNAL *rr;
+	struct tls_content *rcontent;
 	int rrcount = 0;
-	unsigned int n;
+	ssize_t ssret;
 	int ret;
 
-	if (s->s3->rbuf.buf == NULL) {
-		if (!ssl3_setup_read_buffer(s))
-			return -1;
-	}
+	rcontent = tls12_record_layer_rcontent(s->rl);
 
 	if (len < 0) {
 		SSLerror(s, ERR_R_INTERNAL_ERROR);
@@ -1042,28 +990,25 @@ ssl3_read_bytes(SSL *s, int type, unsigned char *buf, int len, int peek)
 		return -1;
 	}
 
-	if (type == SSL3_RT_HANDSHAKE && s->s3->handshake_fragment_len > 0) {
-		/* Partially satisfy request from fragment storage. */
-		unsigned char *src = s->s3->handshake_fragment;
-		unsigned char *dst = buf;
-		unsigned int k;
+	if (type == SSL3_RT_HANDSHAKE &&
+	    s->s3->handshake_fragment != NULL &&
+	    tls_buffer_remaining(s->s3->handshake_fragment) > 0) {
+		ssize_t ssn;
 
-		/* peek == 0 */
-		n = 0;
-		while (len > 0 && s->s3->handshake_fragment_len > 0) {
-			*dst++ = *src++;
-			len--;
-			s->s3->handshake_fragment_len--;
-			n++;
+		if ((ssn = tls_buffer_read(s->s3->handshake_fragment, buf,
+		    len)) <= 0)
+			return -1;
+
+		if (tls_buffer_remaining(s->s3->handshake_fragment) == 0) {
+			tls_buffer_free(s->s3->handshake_fragment);
+			s->s3->handshake_fragment = NULL;
 		}
-		/* move any remaining fragment bytes: */
-		for (k = 0; k < s->s3->handshake_fragment_len; k++)
-			s->s3->handshake_fragment[k] = *src++;
-		return n;
+
+		return (int)ssn;
 	}
 
-	if (SSL_in_init(s) && !s->internal->in_handshake) {
-		if ((ret = s->internal->handshake_func(s)) < 0)
+	if (SSL_in_init(s) && !s->in_handshake) {
+		if ((ret = s->handshake_func(s)) < 0)
 			return ret;
 		if (ret == 0) {
 			SSLerror(s, SSL_R_SSL_HANDSHAKE_FAILURE);
@@ -1085,18 +1030,17 @@ ssl3_read_bytes(SSL *s, int type, unsigned char *buf, int len, int peek)
 		return -1;
 	}
 
-	s->internal->rwstate = SSL_NOTHING;
+	s->rwstate = SSL_NOTHING;
 
-	rr = &s->s3->rrec;
-
-	if (rr->length == 0 || s->internal->rstate == SSL_ST_READ_BODY) {
+	if (tls_content_remaining(rcontent) == 0) {
 		if ((ret = ssl3_get_record(s)) <= 0)
 			return ret;
 	}
 
 	/* We now have a packet which can be read and processed. */
 
-	if (s->s3->change_cipher_spec && rr->type != SSL3_RT_HANDSHAKE) {
+	if (s->s3->change_cipher_spec &&
+	    tls_content_type(rcontent) != SSL3_RT_HANDSHAKE) {
 		SSLerror(s, SSL_R_DATA_BETWEEN_CCS_AND_FINISHED);
 		ssl3_send_alert(s, SSL3_AL_FATAL, SSL_AD_UNEXPECTED_MESSAGE);
 		return -1;
@@ -1106,20 +1050,21 @@ ssl3_read_bytes(SSL *s, int type, unsigned char *buf, int len, int peek)
 	 * If the other end has shut down, throw anything we read away (even in
 	 * 'peek' mode).
 	 */
-	if (s->internal->shutdown & SSL_RECEIVED_SHUTDOWN) {
-		s->internal->rwstate = SSL_NOTHING;
-		rr->length = 0;
+	if (s->shutdown & SSL_RECEIVED_SHUTDOWN) {
+		s->rwstate = SSL_NOTHING;
+		tls_content_clear(rcontent);
+		s->s3->rrec.length = 0;
 		return 0;
 	}
 
 	/* SSL3_RT_APPLICATION_DATA or SSL3_RT_HANDSHAKE */
-	if (type == rr->type) {
+	if (tls_content_type(rcontent) == type) {
 		/*
 		 * Make sure that we are not getting application data when we
 		 * are doing a handshake for the first time.
 		 */
 		if (SSL_in_init(s) && type == SSL3_RT_APPLICATION_DATA &&
-		    !tls12_record_layer_read_protected(s->internal->rl)) {
+		    !tls12_record_layer_read_protected(s->rl)) {
 			SSLerror(s, SSL_R_APP_DATA_IN_HANDSHAKE);
 			ssl3_send_alert(s, SSL3_AL_FATAL,
 			    SSL_AD_UNEXPECTED_MESSAGE);
@@ -1129,46 +1074,41 @@ ssl3_read_bytes(SSL *s, int type, unsigned char *buf, int len, int peek)
 		if (len <= 0)
 			return len;
 
-		if ((unsigned int)len > rr->length)
-			n = rr->length;
-		else
-			n = (unsigned int)len;
+		if (peek) {
+			ssret = tls_content_peek(rcontent, buf, len);
+		} else {
+			ssret = tls_content_read(rcontent, buf, len);
+		}
+		if (ssret < INT_MIN || ssret > INT_MAX)
+			return -1;
+		if (ssret < 0)
+			return (int)ssret;
 
-		memcpy(buf, &rr->data[rr->off], n);
-		if (!peek) {
-			memset(&rr->data[rr->off], 0, n);
-			rr->length -= n;
-			rr->off += n;
-			if (rr->length == 0) {
-				s->internal->rstate = SSL_ST_READ_HEADER;
-				rr->off = 0;
-				if (s->internal->mode & SSL_MODE_RELEASE_BUFFERS &&
-				    s->s3->rbuf.left == 0)
-					ssl3_release_read_buffer(s);
-			}
+		if (tls_content_remaining(rcontent) == 0) {
+			s->rstate = SSL_ST_READ_HEADER;
+
+			if (s->mode & SSL_MODE_RELEASE_BUFFERS &&
+			    s->s3->rbuf.left == 0)
+				ssl3_release_read_buffer(s);
 		}
 
-		return n;
+		return ssret;
 	}
 
-	/*
-	 * If we get here, then type != rr->type; if we have a handshake
-	 * message, then it was unexpected (Hello Request or Client Hello).
-	 */
-
-	if (rr->type == SSL3_RT_ALERT) {
+	if (tls_content_type(rcontent) == SSL3_RT_ALERT) {
 		if ((ret = ssl3_read_alert(s)) <= 0)
 			return ret;
 		goto start;
 	}
 
-	if (s->internal->shutdown & SSL_SENT_SHUTDOWN) {
-		s->internal->rwstate = SSL_NOTHING;
-		rr->length = 0;
+	if (s->shutdown & SSL_SENT_SHUTDOWN) {
+		s->rwstate = SSL_NOTHING;
+		tls_content_clear(rcontent);
+		s->s3->rrec.length = 0;
 		return 0;
 	}
 
-	if (rr->type == SSL3_RT_APPLICATION_DATA) {
+	if (tls_content_type(rcontent) == SSL3_RT_APPLICATION_DATA) {
 		/*
 		 * At this point, we were expecting handshake data, but have
 		 * application data. If the library was running inside
@@ -1194,13 +1134,13 @@ ssl3_read_bytes(SSL *s, int type, unsigned char *buf, int len, int peek)
 		}
 	}
 
-	if (rr->type == SSL3_RT_CHANGE_CIPHER_SPEC) {
+	if (tls_content_type(rcontent) == SSL3_RT_CHANGE_CIPHER_SPEC) {
 		if ((ret = ssl3_read_change_cipher_spec(s)) <= 0)
 			return ret;
 		goto start;
 	}
 
-	if (rr->type == SSL3_RT_HANDSHAKE) {
+	if (tls_content_type(rcontent) == SSL3_RT_HANDSHAKE) {
 		if ((ret = ssl3_read_handshake_unexpected(s)) <= 0)
 			return ret;
 		goto start;
@@ -1211,7 +1151,7 @@ ssl3_read_bytes(SSL *s, int type, unsigned char *buf, int len, int peek)
 	 * earlier versions silently ignore the record.
 	 */
 	if (ssl_effective_tls_version(s) <= TLS1_1_VERSION) {
-		rr->length = 0;
+		tls_content_clear(rcontent);
 		goto start;
 	}
 	SSLerror(s, SSL_R_UNEXPECTED_RECORD);
@@ -1229,7 +1169,8 @@ ssl3_do_change_cipher_spec(SSL *s)
 			return (0);
 		}
 
-		s->session->cipher = s->s3->hs.cipher;
+		s->session->cipher_value = s->s3->hs.cipher->value;
+
 		if (!tls1_setup_key_block(s))
 			return (0);
 	}
@@ -1273,7 +1214,7 @@ ssl3_send_alert(SSL *s, int level, int desc)
 	 * If data is still being written out, the alert will be dispatched at
 	 * some point in the future.
 	 */
-	if (s->s3->wbuf.left != 0)
+	if (s->s3->wbuf.left != 0 || s->s3->tls_wrec != NULL)
 		return -1;
 
 	return ssl3_dispatch_alert(s);

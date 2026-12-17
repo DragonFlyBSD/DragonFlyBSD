@@ -1,8 +1,8 @@
-/* $OpenBSD: ssl_tlsext.c,v 1.129 2022/08/15 10:46:53 tb Exp $ */
+/* $OpenBSD: ssl_tlsext.c,v 1.170.2.1 2026/11/10 21:32:51 bluhm Exp $ */
 /*
  * Copyright (c) 2016, 2017, 2019 Joel Sing <jsing@openbsd.org>
  * Copyright (c) 2017 Doug Hogan <doug@openbsd.org>
- * Copyright (c) 2018-2019 Bob Beck <beck@openbsd.org>
+ * Copyright (c) 2018-2019, 2024 Bob Beck <beck@openbsd.org>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -28,9 +28,13 @@
 #include <openssl/opensslconf.h>
 
 #include "bytestring.h"
-#include "ssl_locl.h"
+#include "ssl_local.h"
 #include "ssl_sigalgs.h"
 #include "ssl_tlsext.h"
+
+#define TLSEXT_TYPE_alpn TLSEXT_TYPE_application_layer_protocol_negotiation
+#define TLSEXT_MAX_SUPPORTED_GROUPS	64
+#define TLSEXT_MAX_SIGALGS		256
 
 /*
  * Supported Application-Layer Protocol Negotiation - RFC 7301
@@ -40,7 +44,7 @@ static int
 tlsext_alpn_client_needs(SSL *s, uint16_t msg_type)
 {
 	/* ALPN protos have been specified and this is the initial handshake */
-	return s->internal->alpn_client_proto_list != NULL &&
+	return s->alpn_client_proto_list != NULL &&
 	    s->s3->hs.finished_len == 0;
 }
 
@@ -52,8 +56,8 @@ tlsext_alpn_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 	if (!CBB_add_u16_length_prefixed(cbb, &protolist))
 		return 0;
 
-	if (!CBB_add_bytes(&protolist, s->internal->alpn_client_proto_list,
-	    s->internal->alpn_client_proto_list_len))
+	if (!CBB_add_bytes(&protolist, s->alpn_client_proto_list,
+	    s->alpn_client_proto_list_len))
 		return 0;
 
 	if (!CBB_flush(cbb))
@@ -84,7 +88,7 @@ tlsext_alpn_check_format(CBS *cbs)
 }
 
 static int
-tlsext_alpn_server_parse(SSL *s, uint16_t msg_types, CBS *cbs, int *alert)
+tlsext_alpn_server_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	CBS alpn, selected_cbs;
 	const unsigned char *selected;
@@ -93,11 +97,10 @@ tlsext_alpn_server_parse(SSL *s, uint16_t msg_types, CBS *cbs, int *alert)
 
 	if (!CBS_get_u16_length_prefixed(cbs, &alpn))
 		return 0;
-
 	if (!tlsext_alpn_check_format(&alpn))
 		return 0;
 
-	if (s->ctx->internal->alpn_select_cb == NULL)
+	if (s->ctx->alpn_select_cb == NULL)
 		return 1;
 
 	/*
@@ -106,9 +109,8 @@ tlsext_alpn_server_parse(SSL *s, uint16_t msg_types, CBS *cbs, int *alert)
 	 * 2. Should the callback be called even if no ALPN extension was sent?
 	 * 3. TLSv1.2 and earlier: ensure that SNI has already been processed.
 	 */
-	r = s->ctx->internal->alpn_select_cb(s, &selected, &selected_len,
-	    CBS_data(&alpn), CBS_len(&alpn),
-	    s->ctx->internal->alpn_select_cb_arg);
+	r = s->ctx->alpn_select_cb(s, &selected, &selected_len,
+	    CBS_data(&alpn), CBS_len(&alpn), s->ctx->alpn_select_cb_arg);
 
 	if (r == SSL_TLSEXT_ERR_OK) {
 		CBS_init(&selected_cbs, selected, selected_len);
@@ -160,30 +162,44 @@ tlsext_alpn_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_alpn_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_alpn_client_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
-	CBS list, proto;
+	CBS server_list, supported_list;
+	CBS selected, proto;
 
-	if (s->internal->alpn_client_proto_list == NULL) {
+	if (s->alpn_client_proto_list == NULL) {
 		*alert = SSL_AD_UNSUPPORTED_EXTENSION;
 		return 0;
 	}
 
-	if (!CBS_get_u16_length_prefixed(cbs, &list))
+	if (!CBS_get_u16_length_prefixed(cbs, &server_list))
+		return 0;
+	if (!CBS_get_u8_length_prefixed(&server_list, &selected))
 		return 0;
 
-	if (!CBS_get_u8_length_prefixed(&list, &proto))
+	if (CBS_len(&server_list) != 0)
+		return 0;
+	if (CBS_len(&selected) == 0)
 		return 0;
 
-	if (CBS_len(&list) != 0)
-		return 0;
-	if (CBS_len(&proto) == 0)
-		return 0;
+	/*
+	 * Check the server selected a protocol that we advertised as supported.
+	 */
 
-	if (!CBS_stow(&proto, &s->s3->alpn_selected, &s->s3->alpn_selected_len))
-		return 0;
+	CBS_init(&supported_list, s->alpn_client_proto_list,
+	    s->alpn_client_proto_list_len);
 
-	return 1;
+	while (CBS_len(&supported_list) > 0) {
+		if (!CBS_get_u8_length_prefixed(&supported_list, &proto))
+			return 0;
+		if (CBS_mem_equal(&selected, CBS_data(&proto), CBS_len(&proto)))
+			return CBS_stow(&selected,
+			    &s->s3->alpn_selected, &s->s3->alpn_selected_len);
+	}
+
+	*alert = SSL_AD_ILLEGAL_PARAMETER;
+
+	return 0;
 }
 
 /*
@@ -192,6 +208,10 @@ tlsext_alpn_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 static int
 tlsext_supportedgroups_client_needs(SSL *s, uint16_t msg_type)
 {
+	/*
+	 * XXX - Don't send an empty named_group_list. For TLSv1.3 we error
+	 * earlier; for TLSv1.2 ensure we don't send the extension.
+	 */
 	return ssl_has_ecc_ciphers(s) ||
 	    (s->s3->hs.our_max_tls_version >= TLS1_3_VERSION);
 }
@@ -214,7 +234,7 @@ tlsext_supportedgroups_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 		return 0;
 
 	for (i = 0; i < groups_len; i++) {
-		if (!ssl_security_supported_group(s, groups[i]))
+		if (!tls1_check_group(s, groups[i]))
 			continue;
 		if (!CBB_add_u16(&grouplist, groups[i]))
 			return 0;
@@ -227,24 +247,28 @@ tlsext_supportedgroups_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_supportedgroups_server_parse(SSL *s, uint16_t msg_type, CBS *cbs,
+tlsext_supportedgroups_server_process(SSL *s, uint16_t msg_type, CBS *cbs,
     int *alert)
 {
-	CBS grouplist;
-	uint16_t *groups;
+	uint16_t *groups = NULL;
 	size_t groups_len;
-	int i;
+	CBS grouplist;
+	int i, j;
+	int ret = 0;
 
 	if (!CBS_get_u16_length_prefixed(cbs, &grouplist))
-		return 0;
+		goto err;
 
 	groups_len = CBS_len(&grouplist);
 	if (groups_len == 0 || groups_len % 2 != 0)
-		return 0;
+		goto err;
 	groups_len /= 2;
 
-	if (s->internal->hit)
-		return 1;
+	if (groups_len > TLSEXT_MAX_SUPPORTED_GROUPS)
+		goto err;
+
+	if (s->hit)
+		goto done;
 
 	if (s->s3->hs.tls13.hrr) {
 		if (s->session->tlsext_supportedgroups == NULL) {
@@ -257,33 +281,47 @@ tlsext_supportedgroups_server_parse(SSL *s, uint16_t msg_type, CBS *cbs,
 		 * did not change its list of supported groups.
 		 */
 
-		return 1;
+		goto done;
 	}
 
 	if (s->session->tlsext_supportedgroups != NULL)
-		return 0; /* XXX internal error? */
+		goto err; /* XXX internal error? */
 
 	if ((groups = reallocarray(NULL, groups_len, sizeof(uint16_t))) == NULL) {
 		*alert = SSL_AD_INTERNAL_ERROR;
-		return 0;
+		goto err;
 	}
 
 	for (i = 0; i < groups_len; i++) {
-		if (!CBS_get_u16(&grouplist, &groups[i])) {
-			free(groups);
-			return 0;
+		if (!CBS_get_u16(&grouplist, &groups[i]))
+			goto err;
+		/*
+		 * RFC 9846 section 4.3.7: The "named_group_list" MUST NOT
+		 * contain any duplicate entries.
+		 */
+		for (j = 0; j < i; j++) {
+			if (groups[i] == groups[j]) {
+				*alert = SSL_AD_ILLEGAL_PARAMETER;
+				goto err;
+			}
 		}
 	}
 
-	if (CBS_len(&grouplist) != 0) {
-		free(groups);
-		return 0;
-	}
+	if (CBS_len(&grouplist) != 0)
+		goto err;
 
 	s->session->tlsext_supportedgroups = groups;
 	s->session->tlsext_supportedgroups_length = groups_len;
+	groups = NULL;
 
-	return 1;
+
+ done:
+	ret = 1;
+
+ err:
+	free(groups);
+
+	return ret;
 }
 
 /* This extension is never used by the server. */
@@ -300,18 +338,21 @@ tlsext_supportedgroups_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_supportedgroups_client_parse(SSL *s, uint16_t msg_type, CBS *cbs,
+tlsext_supportedgroups_client_process(SSL *s, uint16_t msg_type, CBS *cbs,
     int *alert)
 {
 	/*
-	 * Servers should not send this extension per the RFC.
-	 *
-	 * However, certain F5 BIG-IP systems incorrectly send it. This bug is
-	 * from at least 2014 but as of 2017, there are still large sites with
-	 * this unpatched in production. As a result, we need to currently skip
-	 * over the extension and ignore its content:
-	 *
-	 *  https://support.f5.com/csp/article/K37345003
+	 * This extension is only allowed in TLSv1.3 encrypted extensions.
+	 * It is not permitted in a ServerHello in any version of TLS.
+	 */
+	if (msg_type != SSL_TLSEXT_MSG_EE)
+		return 0;
+
+	/*
+	 * RFC 9846 section 4.3.7: TLSv1.3 servers can send this extension but
+	 * clients must not act on it during the handshake. This allows servers
+	 * to advertise their preferences for subsequent handshakes. We ignore
+	 * this complication.
 	 */
 	if (!CBS_skip(cbs, CBS_len(cbs))) {
 		*alert = SSL_AD_INTERNAL_ERROR;
@@ -349,7 +390,7 @@ tlsext_ecpf_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_ecpf_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_ecpf_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	CBS ecpf;
 
@@ -358,6 +399,8 @@ tlsext_ecpf_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 	if (CBS_len(&ecpf) == 0)
 		return 0;
 
+	/* XXX - tighten this to reject anything but uncompressed format? */
+
 	/* Must contain uncompressed (0) - RFC 8422, section 5.1.2. */
 	if (!CBS_contains_zero_byte(&ecpf)) {
 		SSLerror(s, SSL_R_TLS_INVALID_ECPOINTFORMAT_LIST);
@@ -365,7 +408,7 @@ tlsext_ecpf_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 		return 0;
 	}
 
-	if (!s->internal->hit) {
+	if (!s->hit) {
 		if (!CBS_stow(&ecpf, &(s->session->tlsext_ecpointformatlist),
 		    &(s->session->tlsext_ecpointformatlist_length))) {
 			*alert = SSL_AD_INTERNAL_ERROR;
@@ -389,9 +432,9 @@ tlsext_ecpf_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_ecpf_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_ecpf_server_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
-	return tlsext_ecpf_parse(s, msg_type, cbs, alert);
+	return tlsext_ecpf_process(s, msg_type, cbs, alert);
 }
 
 static int
@@ -407,9 +450,9 @@ tlsext_ecpf_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_ecpf_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_ecpf_client_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
-	return tlsext_ecpf_parse(s, msg_type, cbs, alert);
+	return tlsext_ecpf_process(s, msg_type, cbs, alert);
 }
 
 /*
@@ -418,7 +461,7 @@ tlsext_ecpf_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 static int
 tlsext_ri_client_needs(SSL *s, uint16_t msg_type)
 {
-	return (s->internal->renegotiate);
+	return (s->renegotiate);
 }
 
 static int
@@ -438,7 +481,7 @@ tlsext_ri_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_ri_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_ri_server_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	CBS reneg;
 
@@ -454,8 +497,7 @@ tlsext_ri_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 		return 0;
 	}
 
-	s->s3->renegotiate_seen = 1;
-	s->s3->send_connection_binding = 1;
+	s->s3->secure_renegotiation = 1;
 
 	return 1;
 }
@@ -464,7 +506,7 @@ static int
 tlsext_ri_server_needs(SSL *s, uint16_t msg_type)
 {
 	return (s->s3->hs.negotiated_tls_version < TLS1_3_VERSION &&
-	    s->s3->send_connection_binding);
+	    s->s3->secure_renegotiation);
 }
 
 static int
@@ -487,7 +529,7 @@ tlsext_ri_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_ri_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_ri_client_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	CBS reneg, prev_client, prev_server;
 
@@ -535,8 +577,7 @@ tlsext_ri_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 		return 0;
 	}
 
-	s->s3->renegotiate_seen = 1;
-	s->s3->send_connection_binding = 1;
+	s->s3->secure_renegotiation = 1;
 
 	return 1;
 }
@@ -570,13 +611,23 @@ tlsext_sigalgs_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_sigalgs_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_sigalgs_check_length(CBS *cbs)
+{
+	if (CBS_len(cbs) % 2 != 0)
+		return 0;
+	if (CBS_len(cbs) / 2 > TLSEXT_MAX_SIGALGS)
+		return 0;
+	return 1;
+}
+
+static int
+tlsext_sigalgs_server_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	CBS sigalgs;
 
 	if (!CBS_get_u16_length_prefixed(cbs, &sigalgs))
 		return 0;
-	if (CBS_len(&sigalgs) % 2 != 0 || CBS_len(&sigalgs) > 64)
+	if (!tlsext_sigalgs_check_length(&sigalgs))
 		return 0;
 	if (!CBS_stow(&sigalgs, &s->s3->hs.sigalgs, &s->s3->hs.sigalgs_len))
 		return 0;
@@ -607,7 +658,7 @@ tlsext_sigalgs_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_sigalgs_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_sigalgs_client_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	CBS sigalgs;
 
@@ -616,7 +667,7 @@ tlsext_sigalgs_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 
 	if (!CBS_get_u16_length_prefixed(cbs, &sigalgs))
 		return 0;
-	if (CBS_len(&sigalgs) % 2 != 0 || CBS_len(&sigalgs) > 64)
+	if (!tlsext_sigalgs_check_length(&sigalgs))
 		return 0;
 	if (!CBS_stow(&sigalgs, &s->s3->hs.sigalgs, &s->s3->hs.sigalgs_len))
 		return 0;
@@ -734,7 +785,7 @@ tlsext_sni_is_valid_hostname(CBS *cbs, int *is_ip)
 }
 
 static int
-tlsext_sni_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_sni_server_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	CBS server_name_list, host_name;
 	uint8_t name_type;
@@ -779,7 +830,7 @@ tlsext_sni_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 		goto err;
 	}
 
-	if (s->internal->hit || s->s3->hs.tls13.hrr) {
+	if (s->hit || s->s3->hs.tls13.hrr) {
 		if (s->session->tlsext_hostname == NULL) {
 			*alert = SSL_AD_UNRECOGNIZED_NAME;
 			goto err;
@@ -817,7 +868,7 @@ tlsext_sni_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 static int
 tlsext_sni_server_needs(SSL *s, uint16_t msg_type)
 {
-	if (s->internal->hit)
+	if (s->hit)
 		return 0;
 
 	return (s->session->tlsext_hostname != NULL);
@@ -830,14 +881,14 @@ tlsext_sni_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_sni_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_sni_client_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	if (s->tlsext_hostname == NULL || CBS_len(cbs) != 0) {
 		*alert = SSL_AD_UNRECOGNIZED_NAME;
 		return 0;
 	}
 
-	if (s->internal->hit) {
+	if (s->hit) {
 		if (s->session->tlsext_hostname == NULL) {
 			*alert = SSL_AD_UNRECOGNIZED_NAME;
 			return 0;
@@ -885,12 +936,12 @@ tlsext_ocsp_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 		return 0;
 	if (!CBB_add_u16_length_prefixed(cbb, &respid_list))
 		return 0;
-	for (i = 0; i < sk_OCSP_RESPID_num(s->internal->tlsext_ocsp_ids); i++) {
+	for (i = 0; i < sk_OCSP_RESPID_num(s->tlsext_ocsp_ids); i++) {
 		unsigned char *respid_data;
 		OCSP_RESPID *id;
 		size_t id_len;
 
-		if ((id = sk_OCSP_RESPID_value(s->internal->tlsext_ocsp_ids,
+		if ((id = sk_OCSP_RESPID_value(s->tlsext_ocsp_ids,
 		    i)) ==  NULL)
 			return 0;
 		if ((id_len = i2d_OCSP_RESPID(id, NULL)) == -1)
@@ -904,12 +955,12 @@ tlsext_ocsp_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 	}
 	if (!CBB_add_u16_length_prefixed(cbb, &exts))
 		return 0;
-	if ((ext_len = i2d_X509_EXTENSIONS(s->internal->tlsext_ocsp_exts,
+	if ((ext_len = i2d_X509_EXTENSIONS(s->tlsext_ocsp_exts,
 	    NULL)) == -1)
 		return 0;
 	if (!CBB_add_space(&exts, &ext_data, ext_len))
 		return 0;
-	if ((i2d_X509_EXTENSIONS(s->internal->tlsext_ocsp_exts, &ext_data) !=
+	if ((i2d_X509_EXTENSIONS(s->tlsext_ocsp_exts, &ext_data) !=
 	    ext_len))
 		return 0;
 	if (!CBB_flush(cbb))
@@ -918,7 +969,7 @@ tlsext_ocsp_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_ocsp_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_ocsp_server_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	int alert_desc = SSL_AD_DECODE_ERROR;
 	CBS respid_list, respid, exts;
@@ -946,11 +997,11 @@ tlsext_ocsp_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 		goto err;
 
 	/* XXX */
-	sk_OCSP_RESPID_pop_free(s->internal->tlsext_ocsp_ids, OCSP_RESPID_free);
-	s->internal->tlsext_ocsp_ids = NULL;
+	sk_OCSP_RESPID_pop_free(s->tlsext_ocsp_ids, OCSP_RESPID_free);
+	s->tlsext_ocsp_ids = NULL;
 	if (CBS_len(&respid_list) > 0) {
-		s->internal->tlsext_ocsp_ids = sk_OCSP_RESPID_new_null();
-		if (s->internal->tlsext_ocsp_ids == NULL) {
+		s->tlsext_ocsp_ids = sk_OCSP_RESPID_new_null();
+		if (s->tlsext_ocsp_ids == NULL) {
 			alert_desc = SSL_AD_INTERNAL_ERROR;
 			goto err;
 		}
@@ -964,7 +1015,7 @@ tlsext_ocsp_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 		p = CBS_data(&respid);
 		if ((id = d2i_OCSP_RESPID(NULL, &p, CBS_len(&respid))) == NULL)
 			goto err;
-		if (!sk_OCSP_RESPID_push(s->internal->tlsext_ocsp_ids, id)) {
+		if (!sk_OCSP_RESPID_push(s->tlsext_ocsp_ids, id)) {
 			alert_desc = SSL_AD_INTERNAL_ERROR;
 			OCSP_RESPID_free(id);
 			goto err;
@@ -975,10 +1026,10 @@ tlsext_ocsp_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 	if (!CBS_get_u16_length_prefixed(cbs, &exts))
 		goto err;
 	if (CBS_len(&exts) > 0) {
-		sk_X509_EXTENSION_pop_free(s->internal->tlsext_ocsp_exts,
+		sk_X509_EXTENSION_pop_free(s->tlsext_ocsp_exts,
 		    X509_EXTENSION_free);
 		p = CBS_data(&exts);
-		if ((s->internal->tlsext_ocsp_exts = d2i_X509_EXTENSIONS(NULL,
+		if ((s->tlsext_ocsp_exts = d2i_X509_EXTENSIONS(NULL,
 		    &p, CBS_len(&exts))) == NULL)
 			goto err;
 	}
@@ -995,14 +1046,14 @@ tlsext_ocsp_server_needs(SSL *s, uint16_t msg_type)
 {
 	if (s->s3->hs.negotiated_tls_version >= TLS1_3_VERSION &&
 	    s->tlsext_status_type == TLSEXT_STATUSTYPE_ocsp &&
-	    s->ctx->internal->tlsext_status_cb != NULL) {
-		s->internal->tlsext_status_expected = 0;
-		if (s->ctx->internal->tlsext_status_cb(s,
-		    s->ctx->internal->tlsext_status_arg) == SSL_TLSEXT_ERR_OK &&
-		    s->internal->tlsext_ocsp_resp_len > 0)
-			s->internal->tlsext_status_expected = 1;
+	    s->ctx->tlsext_status_cb != NULL) {
+		s->tlsext_status_expected = 0;
+		if (s->ctx->tlsext_status_cb(s,
+		    s->ctx->tlsext_status_arg) == SSL_TLSEXT_ERR_OK &&
+		    s->tlsext_ocsp_resp_len > 0)
+			s->tlsext_status_expected = 1;
 	}
-	return s->internal->tlsext_status_expected;
+	return s->tlsext_status_expected;
 }
 
 static int
@@ -1016,8 +1067,8 @@ tlsext_ocsp_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 		if (!CBB_add_u24_length_prefixed(cbb, &ocsp_response))
 			return 0;
 		if (!CBB_add_bytes(&ocsp_response,
-		    s->internal->tlsext_ocsp_resp,
-		    s->internal->tlsext_ocsp_resp_len))
+		    s->tlsext_ocsp_resp,
+		    s->tlsext_ocsp_resp_len))
 			return 0;
 		if (!CBB_flush(cbb))
 			return 0;
@@ -1026,7 +1077,7 @@ tlsext_ocsp_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_ocsp_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_ocsp_client_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	uint8_t status_type;
 	CBS response;
@@ -1034,7 +1085,7 @@ tlsext_ocsp_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 	if (ssl_effective_tls_version(s) >= TLS1_3_VERSION) {
 		if (msg_type == SSL_TLSEXT_MSG_CR) {
 			/*
-			 * RFC 8446, 4.4.2.1 - the server may request an OCSP
+			 * RFC 9846, 4.5.1.1 - the server may request an OCSP
 			 * response with an empty status_request.
 			 */
 			if (CBS_len(cbs) == 0)
@@ -1059,8 +1110,8 @@ tlsext_ocsp_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 			SSLerror(s, SSL_R_DATA_LENGTH_TOO_LONG);
 			return 0;
 		}
-		if (!CBS_stow(&response, &s->internal->tlsext_ocsp_resp,
-		    &s->internal->tlsext_ocsp_resp_len)) {
+		if (!CBS_stow(&response, &s->tlsext_ocsp_resp,
+		    &s->tlsext_ocsp_resp_len)) {
 			*alert = SSL_AD_INTERNAL_ERROR;
 			return 0;
 		}
@@ -1070,7 +1121,7 @@ tlsext_ocsp_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 			return 0;
 		}
 		/* Set flag to expect CertificateStatus message */
-		s->internal->tlsext_status_expected = 1;
+		s->tlsext_status_expected = 1;
 	}
 	return 1;
 }
@@ -1092,11 +1143,11 @@ tlsext_sessionticket_client_needs(SSL *s, uint16_t msg_type)
 	if (!ssl_security_tickets(s))
 		return 0;
 
-	if (s->internal->new_session)
+	if (s->new_session)
 		return 1;
 
-	if (s->internal->tlsext_session_ticket != NULL &&
-	    s->internal->tlsext_session_ticket->data == NULL)
+	if (s->tlsext_session_ticket != NULL &&
+	    s->tlsext_session_ticket->data == NULL)
 		return 0;
 
 	return 1;
@@ -1109,7 +1160,7 @@ tlsext_sessionticket_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 	 * Signal that we support session tickets by sending an empty
 	 * extension when renegotiating or no session found.
 	 */
-	if (s->internal->new_session || s->session == NULL)
+	if (s->new_session || s->session == NULL)
 		return 1;
 
 	if (s->session->tlsext_tick != NULL) {
@@ -1118,18 +1169,18 @@ tlsext_sessionticket_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 		    s->session->tlsext_ticklen))
 			return 0;
 
-	} else if (s->internal->tlsext_session_ticket != NULL) {
+	} else if (s->tlsext_session_ticket != NULL) {
 		/*
 		 * Attempt to resume with a custom provided session ticket set
 		 * by SSL_set_session_ticket_ext().
 		 */
-		if (s->internal->tlsext_session_ticket->length > 0) {
-			size_t ticklen = s->internal->tlsext_session_ticket->length;
+		if (s->tlsext_session_ticket->length > 0) {
+			size_t ticklen = s->tlsext_session_ticket->length;
 
 			if ((s->session->tlsext_tick = malloc(ticklen)) == NULL)
 				return 0;
 			memcpy(s->session->tlsext_tick,
-			    s->internal->tlsext_session_ticket->data,
+			    s->tlsext_session_ticket->data,
 			    ticklen);
 			s->session->tlsext_ticklen = ticklen;
 
@@ -1146,13 +1197,13 @@ tlsext_sessionticket_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_sessionticket_server_parse(SSL *s, uint16_t msg_type, CBS *cbs,
+tlsext_sessionticket_server_process(SSL *s, uint16_t msg_type, CBS *cbs,
     int *alert)
 {
-	if (s->internal->tls_session_ticket_ext_cb) {
-		if (!s->internal->tls_session_ticket_ext_cb(s, CBS_data(cbs),
+	if (s->tls_session_ticket_ext_cb) {
+		if (!s->tls_session_ticket_ext_cb(s, CBS_data(cbs),
 		    (int)CBS_len(cbs),
-		    s->internal->tls_session_ticket_ext_cb_arg)) {
+		    s->tls_session_ticket_ext_cb_arg)) {
 			*alert = SSL_AD_INTERNAL_ERROR;
 			return 0;
 		}
@@ -1170,7 +1221,7 @@ tlsext_sessionticket_server_parse(SSL *s, uint16_t msg_type, CBS *cbs,
 static int
 tlsext_sessionticket_server_needs(SSL *s, uint16_t msg_type)
 {
-	return (s->internal->tlsext_ticket_expected &&
+	return (s->tlsext_ticket_expected &&
 	    !(SSL_get_options(s) & SSL_OP_NO_TICKET) &&
 	    ssl_security_tickets(s));
 }
@@ -1183,13 +1234,13 @@ tlsext_sessionticket_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_sessionticket_client_parse(SSL *s, uint16_t msg_type, CBS *cbs,
+tlsext_sessionticket_client_process(SSL *s, uint16_t msg_type, CBS *cbs,
     int *alert)
 {
-	if (s->internal->tls_session_ticket_ext_cb) {
-		if (!s->internal->tls_session_ticket_ext_cb(s, CBS_data(cbs),
+	if (s->tls_session_ticket_ext_cb) {
+		if (!s->tls_session_ticket_ext_cb(s, CBS_data(cbs),
 		    (int)CBS_len(cbs),
-		    s->internal->tls_session_ticket_ext_cb_arg)) {
+		    s->tls_session_ticket_ext_cb_arg)) {
 			*alert = SSL_AD_INTERNAL_ERROR;
 			return 0;
 		}
@@ -1200,7 +1251,7 @@ tlsext_sessionticket_client_parse(SSL *s, uint16_t msg_type, CBS *cbs,
 		return 0;
 	}
 
-	s->internal->tlsext_ticket_expected = 1;
+	s->tlsext_ticket_expected = 1;
 
 	return 1;
 }
@@ -1255,7 +1306,7 @@ tlsext_srtp_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_srtp_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_srtp_server_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	const SRTP_PROTECTION_PROFILE *cprof, *sprof;
 	STACK_OF(SRTP_PROTECTION_PROFILE) *clnt = NULL, *srvr;
@@ -1310,7 +1361,7 @@ tlsext_srtp_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 				goto err;
 
 			if (cprof->id == sprof->id) {
-				s->internal->srtp_profile = sprof;
+				s->srtp_profile = sprof;
 				ret = 1;
 				goto done;
 			}
@@ -1360,7 +1411,7 @@ tlsext_srtp_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_srtp_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_srtp_client_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	STACK_OF(SRTP_PROTECTION_PROFILE) *clnt;
 	const SRTP_PROTECTION_PROFILE *prof;
@@ -1397,7 +1448,7 @@ tlsext_srtp_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 		}
 
 		if (prof->id == id) {
-			s->internal->srtp_profile = prof;
+			s->srtp_profile = prof;
 			return 1;
 		}
 	}
@@ -1410,7 +1461,7 @@ tlsext_srtp_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 #endif /* OPENSSL_NO_SRTP */
 
 /*
- * TLSv1.3 Key Share - RFC 8446 section 4.2.8.
+ * TLSv1.3 Key Share - RFC 9846 section 4.3.8.
  */
 static int
 tlsext_keyshare_client_needs(SSL *s, uint16_t msg_type)
@@ -1421,7 +1472,7 @@ tlsext_keyshare_client_needs(SSL *s, uint16_t msg_type)
 static int
 tlsext_keyshare_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 {
-	CBB client_shares, key_exchange;
+	CBB client_shares, key_exchange, key_exchange2;
 
 	if (!CBB_add_u16_length_prefixed(cbb, &client_shares))
 		return 0;
@@ -1434,6 +1485,31 @@ tlsext_keyshare_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 	if (!tls_key_share_public(s->s3->hs.key_share, &key_exchange))
 		return 0;
 
+	/*
+	 * We wish to include a second key share prediction in a TLS 1.3 client
+	 * hello if we have more than one preferred group. We never wish to do
+	 * this in response to a server selected group (Either from a TLS 1.2
+	 * server, or from a hello retry request after having negotiated TLS
+	 * 1.3).
+	 *
+	 * Therefore we only do this if we have not yet negotiated
+	 * a version, and our max version could negotiate TLS 1.3.
+	 */
+	if (s->s3->hs.negotiated_tls_version == 0 &&
+	    s->s3->hs.our_max_tls_version >= TLS1_3_VERSION) {
+		if (s->s3->hs.tls13.key_share != NULL) {
+			if (!CBB_add_u16(&client_shares,
+			    tls_key_share_group(s->s3->hs.tls13.key_share)))
+				return 0;
+			if (!CBB_add_u16_length_prefixed(&client_shares,
+			    &key_exchange2))
+				return 0;
+			if (!tls_key_share_public(s->s3->hs.tls13.key_share,
+			    &key_exchange2))
+				return 0;
+		}
+	}
+
 	if (!CBB_flush(cbb))
 		return 0;
 
@@ -1441,16 +1517,38 @@ tlsext_keyshare_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_keyshare_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_keyshare_server_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
-	CBS client_shares, key_exchange;
+	const uint16_t *client_groups = NULL, *server_groups = NULL;
+	size_t client_groups_len = 0, server_groups_len = 0;
+	size_t i, j, client_groups_index;
+	int shared_group_found = 0;
 	int decode_error;
+	uint16_t client_preferred_group = 0;
 	uint16_t group;
+	CBS client_shares, key_exchange;
 
-	if (!CBS_get_u16_length_prefixed(cbs, &client_shares))
+	/*
+	 * RFC 9846 section 4.3.8:
+	 *
+	 * Each KeyShareEntry value MUST correspond to a group offered in the
+	 * "supported_groups" extension and MUST appear in the same order.
+	 * However, the values MAY be a non-contiguous subset of the
+	 * "supported_groups".
+	 */
+
+	if (!tlsext_extension_seen(s, TLSEXT_TYPE_supported_groups)) {
+		*alert = SSL_AD_MISSING_EXTENSION;
 		return 0;
+	}
+	if (!tlsext_extension_processed(s, TLSEXT_TYPE_supported_groups)) {
+		*alert = SSL_AD_INTERNAL_ERROR;
+		return 0;
+	}
 
-	while (CBS_len(&client_shares) > 0) {
+	if (s->s3->hs.tls13.hrr) {
+		if (!CBS_get_u16_length_prefixed(cbs, &client_shares))
+			return 0;
 
 		/* Unpack client share. */
 		if (!CBS_get_u16(&client_shares, &group))
@@ -1458,22 +1556,120 @@ tlsext_keyshare_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 		if (!CBS_get_u16_length_prefixed(&client_shares, &key_exchange))
 			return 0;
 
-		/*
-		 * XXX - check key exchange against supported groups from client.
-		 * XXX - check that groups only appear once.
-		 */
+		/* There should only be one share. */
+		if (CBS_len(&client_shares) != 0)
+			return 0;
 
+		if (group != s->s3->hs.tls13.server_group) {
+			*alert = SSL_AD_ILLEGAL_PARAMETER;
+			return 0;
+		}
+
+		if (s->s3->hs.key_share != NULL) {
+			*alert = SSL_AD_INTERNAL_ERROR;
+			return 0;
+		}
+
+		/* Decode and store the selected key share. */
+		if ((s->s3->hs.key_share = tls_key_share_new(group)) == NULL) {
+			*alert = SSL_AD_INTERNAL_ERROR;
+			return 0;
+		}
+		if (!tls_key_share_server_peer_public(s->s3->hs.key_share,
+		    &key_exchange, &decode_error, NULL)) {
+			if (!decode_error)
+				*alert = SSL_AD_INTERNAL_ERROR;
+			return 0;
+		}
+
+		return 1;
+	}
+
+	/*
+	 * XXX similar to tls1_get_supported_group, but client pref
+	 * only - consider deduping later.
+	 */
+	/*
+	 * We are now assured of at least one client group.
+	 * Get the client and server group preference orders.
+	 */
+	tls1_get_group_list(s, 0, &server_groups, &server_groups_len);
+	tls1_get_group_list(s, 1, &client_groups, &client_groups_len);
+
+	/*
+	 * Find the group that is most preferred by the client that
+	 * is also supported by the server.
+	 */
+	for (i = 0; i < client_groups_len && !shared_group_found; i++) {
+		if (!ssl_security_supported_group(s, client_groups[i]))
+			continue;
+		for (j = 0; j < server_groups_len; j++) {
+			if (server_groups[j] == client_groups[i]) {
+				/* XXX - this should be equivalent to tls1_check_group() */
+				client_preferred_group = client_groups[i];
+				s->s3->hs.tls13.server_group = client_preferred_group;
+				shared_group_found = 1;
+				break;
+			}
+		}
+	}
+
+	if (!shared_group_found) {
 		/*
-		 * Ignore this client share if we're using earlier than TLSv1.3
-		 * or we've already selected a key share.
+		 * There are no supported groups that are shared between the
+		 * client and server - this is treated as a handshake failure
+		 * or as insufficient security - see RFC 9846 section 4.2.1.
 		 */
+		*alert = TLS13_ALERT_HANDSHAKE_FAILURE;
+		return 0;
+	}
+
+	if (!CBS_get_u16_length_prefixed(cbs, &client_shares))
+		return 0;
+
+	client_groups_index = 0;
+	while (CBS_len(&client_shares) > 0) {
+		int client_sent_group;
+
+		/* Unpack client share. */
+		if (!CBS_get_u16(&client_shares, &group))
+			return 0;
+		if (!CBS_get_u16_length_prefixed(&client_shares, &key_exchange))
+			return 0;
+
+		/* Ignore this client share if we're using earlier than TLSv1.3 */
 		if (s->s3->hs.our_max_tls_version < TLS1_3_VERSION)
 			continue;
+
+		/*
+		 * Ensure the client share group was sent in supported groups,
+		 * and was sent in the same order as supported groups. The
+		 * supported groups has already been checked for duplicates.
+		 */
+		client_sent_group = 0;
+		while (client_groups_index < client_groups_len) {
+			if (group == client_groups[client_groups_index++]) {
+				client_sent_group = 1;
+				break;
+			}
+		}
+		if (!client_sent_group) {
+			*alert = SSL_AD_ILLEGAL_PARAMETER;
+			return 0;
+		}
+
+		/* Ignore this client share if we have already selected a key share */
 		if (s->s3->hs.key_share != NULL)
 			continue;
 
-		/* XXX - consider implementing server preference. */
-		if (!tls1_check_group(s, group))
+		/*
+		 * Ignore this client share if it is not for the most client
+		 * preferred supported group. This avoids a potential downgrade
+		 * situation where the client sends a client share for something
+		 * less preferred, and we choose to to use it instead of
+		 * requesting the more preferred group.
+		 */
+		if (group != client_preferred_group)
 			continue;
 
 		/* Decode and store the selected key share. */
@@ -1481,7 +1677,7 @@ tlsext_keyshare_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 			*alert = SSL_AD_INTERNAL_ERROR;
 			return 0;
 		}
-		if (!tls_key_share_peer_public(s->s3->hs.key_share,
+		if (!tls_key_share_server_peer_public(s->s3->hs.key_share,
 		    &key_exchange, &decode_error, NULL)) {
 			if (!decode_error)
 				*alert = SSL_AD_INTERNAL_ERROR;
@@ -1528,7 +1724,7 @@ tlsext_keyshare_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_keyshare_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_keyshare_client_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	CBS key_exchange;
 	int decode_error;
@@ -1554,11 +1750,33 @@ tlsext_keyshare_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 		*alert = SSL_AD_INTERNAL_ERROR;
 		return 0;
 	}
+
+	if (s->s3->hs.tls13.server_version >= TLS1_3_VERSION &&
+	    tls_key_share_group(s->s3->hs.key_share) != group &&
+	    s->s3->hs.tls13.key_share != NULL &&
+	    tls_key_share_group(s->s3->hs.tls13.key_share) == group) {
+		/*
+		 * Server chose our second key share prediction, switch to it,
+		 * and discard the first one.
+		 */
+		tls_key_share_free(s->s3->hs.key_share);
+		s->s3->hs.key_share = s->s3->hs.tls13.key_share;
+		s->s3->hs.tls13.key_share = NULL;
+	}
+
 	if (tls_key_share_group(s->s3->hs.key_share) != group) {
 		*alert = SSL_AD_INTERNAL_ERROR;
 		return 0;
 	}
-	if (!tls_key_share_peer_public(s->s3->hs.key_share,
+
+	/*
+	 * Discard our now unused second key share prediction if we had made one
+	 * with our initial 1.3 client hello
+	 */
+	tls_key_share_free(s->s3->hs.tls13.key_share);
+	s->s3->hs.tls13.key_share = NULL;
+
+	if (!tls_key_share_client_peer_public(s->s3->hs.key_share,
 	    &key_exchange, &decode_error, NULL)) {
 		if (!decode_error)
 			*alert = SSL_AD_INTERNAL_ERROR;
@@ -1569,7 +1787,7 @@ tlsext_keyshare_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 }
 
 /*
- * Supported Versions - RFC 8446 section 4.2.1.
+ * Supported Versions - RFC 9846 section 4.3.1.
  */
 static int
 tlsext_versions_client_needs(SSL *s, uint16_t msg_type)
@@ -1603,7 +1821,7 @@ tlsext_versions_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_versions_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_versions_server_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	CBS versions;
 	uint16_t version;
@@ -1650,7 +1868,7 @@ tlsext_versions_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_versions_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_versions_client_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	uint16_t selected_version;
 
@@ -1671,7 +1889,7 @@ tlsext_versions_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 
 
 /*
- * Cookie - RFC 8446 section 4.2.2.
+ * Cookie - RFC 9846 section 4.3.2.
  */
 
 static int
@@ -1700,7 +1918,7 @@ tlsext_cookie_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_cookie_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_cookie_server_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	CBS cookie;
 
@@ -1757,7 +1975,7 @@ tlsext_cookie_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_cookie_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_cookie_client_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	CBS cookie;
 
@@ -1783,7 +2001,7 @@ tlsext_cookie_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 }
 
 /*
- * Pre-Shared Key Exchange Modes - RFC 8446, 4.2.9.
+ * Pre-Shared Key Exchange Modes - RFC 9846 section 4.3.9.
  */
 
 static int
@@ -1812,7 +2030,7 @@ tlsext_psk_kex_modes_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_psk_kex_modes_server_parse(SSL *s, uint16_t msg_type, CBS *cbs,
+tlsext_psk_kex_modes_server_process(SSL *s, uint16_t msg_type, CBS *cbs,
     int *alert)
 {
 	CBS ke_modes;
@@ -1846,14 +2064,14 @@ tlsext_psk_kex_modes_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_psk_kex_modes_client_parse(SSL *s, uint16_t msg_type, CBS *cbs,
+tlsext_psk_kex_modes_client_process(SSL *s, uint16_t msg_type, CBS *cbs,
     int *alert)
 {
 	return 0;
 }
 
 /*
- * Pre-Shared Key Extension - RFC 8446, 4.2.11
+ * Pre-Shared Key Extension - RFC 9846 section 4.3.11
  */
 
 static int
@@ -1869,7 +2087,7 @@ tlsext_psk_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_psk_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_psk_client_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	return CBS_skip(cbs, CBS_len(cbs));
 }
@@ -1887,7 +2105,7 @@ tlsext_psk_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 }
 
 static int
-tlsext_psk_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_psk_server_process(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
 	return CBS_skip(cbs, CBS_len(cbs));
 }
@@ -1899,22 +2117,22 @@ tlsext_psk_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 static int
 tlsext_quic_transport_parameters_client_needs(SSL *s, uint16_t msg_type)
 {
-	return SSL_is_quic(s) && s->internal->quic_transport_params_len > 0;
+	return SSL_is_quic(s) && s->quic_transport_params_len > 0;
 }
 
 static int
 tlsext_quic_transport_parameters_client_build(SSL *s, uint16_t msg_type,
     CBB *cbb)
 {
-	if (!CBB_add_bytes(cbb, s->internal->quic_transport_params,
-	    s->internal->quic_transport_params_len))
+	if (!CBB_add_bytes(cbb, s->quic_transport_params,
+	    s->quic_transport_params_len))
 		return 0;
 
 	return 1;
 }
 
 static int
-tlsext_quic_transport_parameters_client_parse(SSL *s, uint16_t msg_type,
+tlsext_quic_transport_parameters_client_process(SSL *s, uint16_t msg_type,
     CBS *cbs, int *alert)
 {
 	if (!SSL_is_quic(s)) {
@@ -1934,22 +2152,22 @@ tlsext_quic_transport_parameters_client_parse(SSL *s, uint16_t msg_type,
 static int
 tlsext_quic_transport_parameters_server_needs(SSL *s, uint16_t msg_type)
 {
-	return SSL_is_quic(s) && s->internal->quic_transport_params_len > 0;
+	return SSL_is_quic(s) && s->quic_transport_params_len > 0;
 }
 
 static int
 tlsext_quic_transport_parameters_server_build(SSL *s, uint16_t msg_type,
     CBB *cbb)
 {
-	if (!CBB_add_bytes(cbb, s->internal->quic_transport_params,
-	    s->internal->quic_transport_params_len))
+	if (!CBB_add_bytes(cbb, s->quic_transport_params,
+	    s->quic_transport_params_len))
 		return 0;
 
 	return 1;
 }
 
 static int
-tlsext_quic_transport_parameters_server_parse(SSL *s, uint16_t msg_type,
+tlsext_quic_transport_parameters_server_process(SSL *s, uint16_t msg_type,
     CBS *cbs, int *alert)
 {
 	if (!SSL_is_quic(s)) {
@@ -1969,7 +2187,7 @@ tlsext_quic_transport_parameters_server_parse(SSL *s, uint16_t msg_type,
 struct tls_extension_funcs {
 	int (*needs)(SSL *s, uint16_t msg_type);
 	int (*build)(SSL *s, uint16_t msg_type, CBB *cbb);
-	int (*parse)(SSL *s, uint16_t msg_type, CBS *cbs, int *alert);
+	int (*process)(SSL *s, uint16_t msg_type, CBS *cbs, int *alert);
 };
 
 struct tls_extension {
@@ -1979,6 +2197,9 @@ struct tls_extension {
 	struct tls_extension_funcs server;
 };
 
+/*
+ * TLS extensions (in processing order).
+ */
 static const struct tls_extension tls_extensions[] = {
 	{
 		.type = TLSEXT_TYPE_supported_versions,
@@ -1987,12 +2208,26 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_versions_client_needs,
 			.build = tlsext_versions_client_build,
-			.parse = tlsext_versions_client_parse,
+			.process = tlsext_versions_client_process,
 		},
 		.server = {
 			.needs = tlsext_versions_server_needs,
 			.build = tlsext_versions_server_build,
-			.parse = tlsext_versions_server_parse,
+			.process = tlsext_versions_server_process,
+		},
+	},
+	{
+		.type = TLSEXT_TYPE_supported_groups,
+		.messages = SSL_TLSEXT_MSG_CH | SSL_TLSEXT_MSG_EE,
+		.client = {
+			.needs = tlsext_supportedgroups_client_needs,
+			.build = tlsext_supportedgroups_client_build,
+			.process = tlsext_supportedgroups_client_process,
+		},
+		.server = {
+			.needs = tlsext_supportedgroups_server_needs,
+			.build = tlsext_supportedgroups_server_build,
+			.process = tlsext_supportedgroups_server_process,
 		},
 	},
 	{
@@ -2002,12 +2237,12 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_keyshare_client_needs,
 			.build = tlsext_keyshare_client_build,
-			.parse = tlsext_keyshare_client_parse,
+			.process = tlsext_keyshare_client_process,
 		},
 		.server = {
 			.needs = tlsext_keyshare_server_needs,
 			.build = tlsext_keyshare_server_build,
-			.parse = tlsext_keyshare_server_parse,
+			.process = tlsext_keyshare_server_process,
 		},
 	},
 	{
@@ -2016,12 +2251,12 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_sni_client_needs,
 			.build = tlsext_sni_client_build,
-			.parse = tlsext_sni_client_parse,
+			.process = tlsext_sni_client_process,
 		},
 		.server = {
 			.needs = tlsext_sni_server_needs,
 			.build = tlsext_sni_server_build,
-			.parse = tlsext_sni_server_parse,
+			.process = tlsext_sni_server_process,
 		},
 	},
 	{
@@ -2030,12 +2265,12 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_ri_client_needs,
 			.build = tlsext_ri_client_build,
-			.parse = tlsext_ri_client_parse,
+			.process = tlsext_ri_client_process,
 		},
 		.server = {
 			.needs = tlsext_ri_server_needs,
 			.build = tlsext_ri_server_build,
-			.parse = tlsext_ri_server_parse,
+			.process = tlsext_ri_server_process,
 		},
 	},
 	{
@@ -2045,12 +2280,12 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_ocsp_client_needs,
 			.build = tlsext_ocsp_client_build,
-			.parse = tlsext_ocsp_client_parse,
+			.process = tlsext_ocsp_client_process,
 		},
 		.server = {
 			.needs = tlsext_ocsp_server_needs,
 			.build = tlsext_ocsp_server_build,
-			.parse = tlsext_ocsp_server_parse,
+			.process = tlsext_ocsp_server_process,
 		},
 	},
 	{
@@ -2059,26 +2294,12 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_ecpf_client_needs,
 			.build = tlsext_ecpf_client_build,
-			.parse = tlsext_ecpf_client_parse,
+			.process = tlsext_ecpf_client_process,
 		},
 		.server = {
 			.needs = tlsext_ecpf_server_needs,
 			.build = tlsext_ecpf_server_build,
-			.parse = tlsext_ecpf_server_parse,
-		},
-	},
-	{
-		.type = TLSEXT_TYPE_supported_groups,
-		.messages = SSL_TLSEXT_MSG_CH | SSL_TLSEXT_MSG_EE,
-		.client = {
-			.needs = tlsext_supportedgroups_client_needs,
-			.build = tlsext_supportedgroups_client_build,
-			.parse = tlsext_supportedgroups_client_parse,
-		},
-		.server = {
-			.needs = tlsext_supportedgroups_server_needs,
-			.build = tlsext_supportedgroups_server_build,
-			.parse = tlsext_supportedgroups_server_parse,
+			.process = tlsext_ecpf_server_process,
 		},
 	},
 	{
@@ -2087,12 +2308,12 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_sessionticket_client_needs,
 			.build = tlsext_sessionticket_client_build,
-			.parse = tlsext_sessionticket_client_parse,
+			.process = tlsext_sessionticket_client_process,
 		},
 		.server = {
 			.needs = tlsext_sessionticket_server_needs,
 			.build = tlsext_sessionticket_server_build,
-			.parse = tlsext_sessionticket_server_parse,
+			.process = tlsext_sessionticket_server_process,
 		},
 	},
 	{
@@ -2101,26 +2322,26 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_sigalgs_client_needs,
 			.build = tlsext_sigalgs_client_build,
-			.parse = tlsext_sigalgs_client_parse,
+			.process = tlsext_sigalgs_client_process,
 		},
 		.server = {
 			.needs = tlsext_sigalgs_server_needs,
 			.build = tlsext_sigalgs_server_build,
-			.parse = tlsext_sigalgs_server_parse,
+			.process = tlsext_sigalgs_server_process,
 		},
 	},
 	{
-		.type = TLSEXT_TYPE_application_layer_protocol_negotiation,
+		.type = TLSEXT_TYPE_alpn,
 		.messages = SSL_TLSEXT_MSG_CH | SSL_TLSEXT_MSG_EE,
 		.client = {
 			.needs = tlsext_alpn_client_needs,
 			.build = tlsext_alpn_client_build,
-			.parse = tlsext_alpn_client_parse,
+			.process = tlsext_alpn_client_process,
 		},
 		.server = {
 			.needs = tlsext_alpn_server_needs,
 			.build = tlsext_alpn_server_build,
-			.parse = tlsext_alpn_server_parse,
+			.process = tlsext_alpn_server_process,
 		},
 	},
 	{
@@ -2129,12 +2350,12 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_cookie_client_needs,
 			.build = tlsext_cookie_client_build,
-			.parse = tlsext_cookie_client_parse,
+			.process = tlsext_cookie_client_process,
 		},
 		.server = {
 			.needs = tlsext_cookie_server_needs,
 			.build = tlsext_cookie_server_build,
-			.parse = tlsext_cookie_server_parse,
+			.process = tlsext_cookie_server_process,
 		},
 	},
 #ifndef OPENSSL_NO_SRTP
@@ -2145,12 +2366,12 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_srtp_client_needs,
 			.build = tlsext_srtp_client_build,
-			.parse = tlsext_srtp_client_parse,
+			.process = tlsext_srtp_client_process,
 		},
 		.server = {
 			.needs = tlsext_srtp_server_needs,
 			.build = tlsext_srtp_server_build,
-			.parse = tlsext_srtp_server_parse,
+			.process = tlsext_srtp_server_process,
 		},
 	},
 #endif /* OPENSSL_NO_SRTP */
@@ -2160,12 +2381,12 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_quic_transport_parameters_client_needs,
 			.build = tlsext_quic_transport_parameters_client_build,
-			.parse = tlsext_quic_transport_parameters_client_parse,
+			.process = tlsext_quic_transport_parameters_client_process,
 		},
 		.server = {
 			.needs = tlsext_quic_transport_parameters_server_needs,
 			.build = tlsext_quic_transport_parameters_server_build,
-			.parse = tlsext_quic_transport_parameters_server_parse,
+			.process = tlsext_quic_transport_parameters_server_process,
 		},
 	},
 	{
@@ -2174,28 +2395,26 @@ static const struct tls_extension tls_extensions[] = {
 		.client = {
 			.needs = tlsext_psk_kex_modes_client_needs,
 			.build = tlsext_psk_kex_modes_client_build,
-			.parse = tlsext_psk_kex_modes_client_parse,
+			.process = tlsext_psk_kex_modes_client_process,
 		},
 		.server = {
 			.needs = tlsext_psk_kex_modes_server_needs,
 			.build = tlsext_psk_kex_modes_server_build,
-			.parse = tlsext_psk_kex_modes_server_parse,
+			.process = tlsext_psk_kex_modes_server_process,
 		},
 	},
 	{
-		/* MUST be last extension in CH per RFC 8446 section 4.2. */
-
 		.type = TLSEXT_TYPE_pre_shared_key,
 		.messages = SSL_TLSEXT_MSG_CH | SSL_TLSEXT_MSG_SH,
 		.client = {
 			.needs = tlsext_psk_client_needs,
 			.build = tlsext_psk_client_build,
-			.parse = tlsext_psk_client_parse,
+			.process = tlsext_psk_client_process,
 		},
 		.server = {
 			.needs = tlsext_psk_server_needs,
 			.build = tlsext_psk_server_build,
-			.parse = tlsext_psk_server_parse,
+			.process = tlsext_psk_server_process,
 		},
 	},
 };
@@ -2205,6 +2424,28 @@ static const struct tls_extension tls_extensions[] = {
 /* Ensure that extensions fit in a uint32_t bitmask. */
 CTASSERT(N_TLS_EXTENSIONS <= (sizeof(uint32_t) * 8));
 
+struct tlsext_data {
+	CBS extensions[N_TLS_EXTENSIONS];
+};
+
+static struct tlsext_data *
+tlsext_data_new(void)
+{
+	return calloc(1, sizeof(struct tlsext_data));
+}
+
+static void
+tlsext_data_free(struct tlsext_data *td)
+{
+	freezero(td, sizeof(*td));
+}
+
+uint16_t
+tls_extension_type(const struct tls_extension *extension)
+{
+	return extension->type;
+}
+
 const struct tls_extension *
 tls_extension_find(uint16_t type, size_t *tls_extensions_idx)
 {
@@ -2212,7 +2453,8 @@ tls_extension_find(uint16_t type, size_t *tls_extensions_idx)
 
 	for (i = 0; i < N_TLS_EXTENSIONS; i++) {
 		if (tls_extensions[i].type == type) {
-			*tls_extensions_idx = i;
+			if (tls_extensions_idx != NULL)
+				*tls_extensions_idx = i;
 			return &tls_extensions[i];
 		}
 	}
@@ -2230,6 +2472,16 @@ tlsext_extension_seen(SSL *s, uint16_t type)
 	return ((s->s3->hs.extensions_seen & (1 << idx)) != 0);
 }
 
+int
+tlsext_extension_processed(SSL *s, uint16_t type)
+{
+	size_t idx;
+
+	if (tls_extension_find(type, &idx) == NULL)
+		return 0;
+	return ((s->s3->hs.extensions_processed & (1 << idx)) != 0);
+}
+
 const struct tls_extension_funcs *
 tlsext_funcs(const struct tls_extension *tlsext, int is_server)
 {
@@ -2237,6 +2489,55 @@ tlsext_funcs(const struct tls_extension *tlsext, int is_server)
 		return &tlsext->server;
 
 	return &tlsext->client;
+}
+
+int
+tlsext_randomize_build_order(SSL *s)
+{
+	const struct tls_extension *psk_ext;
+	size_t idx, new_idx;
+
+	free(s->tlsext_build_order);
+	s->tlsext_build_order_len = 0;
+
+	if ((s->tlsext_build_order = calloc(N_TLS_EXTENSIONS,
+	    sizeof(*s->tlsext_build_order))) == NULL)
+		return 0;
+	s->tlsext_build_order_len = N_TLS_EXTENSIONS;
+
+	/* RFC 9846 section 4.3 - PSK MUST be the last extension in the CH. */
+	if ((psk_ext = tls_extension_find(TLSEXT_TYPE_pre_shared_key,
+	    NULL)) == NULL)
+		return 0;
+	s->tlsext_build_order[N_TLS_EXTENSIONS - 1] = psk_ext;
+
+	/* Fisher-Yates shuffle with PSK fixed. */
+	for (idx = 0; idx < N_TLS_EXTENSIONS - 1; idx++) {
+		new_idx = arc4random_uniform(idx + 1);
+		s->tlsext_build_order[idx] = s->tlsext_build_order[new_idx];
+		s->tlsext_build_order[new_idx] = &tls_extensions[idx];
+	}
+
+	return 1;
+}
+
+int
+tlsext_linearize_build_order(SSL *s)
+{
+	size_t idx;
+
+	free(s->tlsext_build_order);
+	s->tlsext_build_order_len = 0;
+
+	if ((s->tlsext_build_order = calloc(N_TLS_EXTENSIONS,
+	    sizeof(*s->tlsext_build_order))) == NULL)
+		return 0;
+	s->tlsext_build_order_len = N_TLS_EXTENSIONS;
+
+	for (idx = 0; idx < N_TLS_EXTENSIONS; idx++)
+		s->tlsext_build_order[idx] = &tls_extensions[idx];
+
+	return 1;
 }
 
 static int
@@ -2255,10 +2556,10 @@ tlsext_build(SSL *s, int is_server, uint16_t msg_type, CBB *cbb)
 		return 0;
 
 	for (i = 0; i < N_TLS_EXTENSIONS; i++) {
-		tlsext = &tls_extensions[i];
+		tlsext = s->tlsext_build_order[i];
 		ext = tlsext_funcs(tlsext, is_server);
 
-		/* RFC 8446 Section 4.2 */
+		/* RFC 9846 section 4.3 */
 		if (tls_version >= TLS1_3_VERSION &&
 		    !(tlsext->messages & msg_type))
 			continue;
@@ -2287,14 +2588,15 @@ tlsext_build(SSL *s, int is_server, uint16_t msg_type, CBB *cbb)
 	return 1;
 }
 
-int
+static int
 tlsext_clienthello_hash_extension(SSL *s, uint16_t type, CBS *cbs)
 {
 	/*
-	 * RFC 8446 4.1.2. For subsequent CH, early data will be removed,
+	 * RFC 9846, 4.2.2. For subsequent CH, early data will be removed,
 	 * cookie may be added, padding may be removed.
 	 */
-	struct tls13_ctx *ctx = s->internal->tls13;
+	struct tls13_ctx *ctx = s->tls13;
+	uint16_t len = CBS_len(cbs);
 
 	if (type == TLSEXT_TYPE_early_data || type == TLSEXT_TYPE_cookie ||
 	    type == TLSEXT_TYPE_padding)
@@ -2304,10 +2606,12 @@ tlsext_clienthello_hash_extension(SSL *s, uint16_t type, CBS *cbs)
 		return 0;
 	/*
 	 * key_share data may be changed, and pre_shared_key data may
-	 * be changed
+	 * be changed.
 	 */
 	if (type == TLSEXT_TYPE_pre_shared_key || type == TLSEXT_TYPE_key_share)
 		return 1;
+	if (!tls13_clienthello_hash_update_bytes(ctx, (void *)&len, sizeof(len)))
+		return 0;
 	if (!tls13_clienthello_hash_update(ctx, cbs))
 		return 0;
 
@@ -2315,9 +2619,9 @@ tlsext_clienthello_hash_extension(SSL *s, uint16_t type, CBS *cbs)
 }
 
 static int
-tlsext_parse(SSL *s, int is_server, uint16_t msg_type, CBS *cbs, int *alert)
+tlsext_parse(SSL *s, struct tlsext_data *td, int is_server, uint16_t msg_type,
+    CBS *cbs, int *alert)
 {
-	const struct tls_extension_funcs *ext;
 	const struct tls_extension *tlsext;
 	CBS extensions, extension_data;
 	uint16_t type;
@@ -2344,11 +2648,11 @@ tlsext_parse(SSL *s, int is_server, uint16_t msg_type, CBS *cbs, int *alert)
 		if (!CBS_get_u16_length_prefixed(&extensions, &extension_data))
 			goto err;
 
-		if (s->internal->tlsext_debug_cb != NULL)
-			s->internal->tlsext_debug_cb(s, !is_server, type,
+		if (s->tlsext_debug_cb != NULL)
+			s->tlsext_debug_cb(s, !is_server, type,
 			    (unsigned char *)CBS_data(&extension_data),
 			    CBS_len(&extension_data),
-			    s->internal->tlsext_debug_arg);
+			    s->tlsext_debug_arg);
 
 		/* Unknown extensions are ignored. */
 		if ((tlsext = tls_extension_find(type, &idx)) == NULL)
@@ -2361,7 +2665,7 @@ tlsext_parse(SSL *s, int is_server, uint16_t msg_type, CBS *cbs, int *alert)
 				goto err;
 		}
 
-		/* RFC 8446 Section 4.2 */
+		/* RFC 9846 section 4.3 */
 		if (tls_version >= TLS1_3_VERSION &&
 		    !(tlsext->messages & msg_type)) {
 			alert_desc = SSL_AD_ILLEGAL_PARAMETER;
@@ -2373,12 +2677,45 @@ tlsext_parse(SSL *s, int is_server, uint16_t msg_type, CBS *cbs, int *alert)
 			goto err;
 		s->s3->hs.extensions_seen |= (1 << idx);
 
+		CBS_dup(&extension_data, &td->extensions[idx]);
+	}
+
+	return 1;
+
+ err:
+	*alert = alert_desc;
+
+	return 0;
+}
+
+static int
+tlsext_process(SSL *s, struct tlsext_data *td, int is_server, uint16_t msg_type,
+    int *alert)
+{
+	const struct tls_extension_funcs *ext;
+	const struct tls_extension *tlsext;
+	int alert_desc;
+	size_t idx;
+
+	alert_desc = SSL_AD_DECODE_ERROR;
+
+	s->s3->hs.extensions_processed = 0;
+
+	/* Run processing for present TLS extensions, in a defined order. */
+	for (idx = 0; idx < N_TLS_EXTENSIONS; idx++) {
+		tlsext = &tls_extensions[idx];
+		if ((s->s3->hs.extensions_seen & (1 << idx)) == 0)
+			continue;
 		ext = tlsext_funcs(tlsext, is_server);
-		if (!ext->parse(s, msg_type, &extension_data, &alert_desc))
+		if (ext->process == NULL)
+			continue;
+		if (!ext->process(s, msg_type, &td->extensions[idx], &alert_desc))
 			goto err;
 
-		if (CBS_len(&extension_data) != 0)
+		if (CBS_len(&td->extensions[idx]) != 0)
 			goto err;
+
+		s->s3->hs.extensions_processed |= (1 << idx);
 	}
 
 	return 1;
@@ -2393,11 +2730,10 @@ static void
 tlsext_server_reset_state(SSL *s)
 {
 	s->tlsext_status_type = -1;
-	s->s3->renegotiate_seen = 0;
 	free(s->s3->alpn_selected);
 	s->s3->alpn_selected = NULL;
 	s->s3->alpn_selected_len = 0;
-	s->internal->srtp_profile = NULL;
+	s->srtp_profile = NULL;
 }
 
 int
@@ -2409,17 +2745,32 @@ tlsext_server_build(SSL *s, uint16_t msg_type, CBB *cbb)
 int
 tlsext_server_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
+	struct tlsext_data *td;
+	int ret = 0;
+
+	if ((td = tlsext_data_new()) == NULL)
+		goto err;
+
 	/* XXX - this should be done by the caller... */
 	if (msg_type == SSL_TLSEXT_MSG_CH)
 		tlsext_server_reset_state(s);
 
-	return tlsext_parse(s, 1, msg_type, cbs, alert);
+	if (!tlsext_parse(s, td, 1, msg_type, cbs, alert))
+		goto err;
+	if (!tlsext_process(s, td, 1, msg_type, alert))
+		goto err;
+
+	ret = 1;
+
+ err:
+	tlsext_data_free(td);
+
+	return ret;
 }
 
 static void
 tlsext_client_reset_state(SSL *s)
 {
-	s->s3->renegotiate_seen = 0;
 	free(s->s3->alpn_selected);
 	s->s3->alpn_selected = NULL;
 	s->s3->alpn_selected_len = 0;
@@ -2434,9 +2785,25 @@ tlsext_client_build(SSL *s, uint16_t msg_type, CBB *cbb)
 int
 tlsext_client_parse(SSL *s, uint16_t msg_type, CBS *cbs, int *alert)
 {
+	struct tlsext_data *td;
+	int ret = 0;
+
+	if ((td = tlsext_data_new()) == NULL)
+		goto err;
+
 	/* XXX - this should be done by the caller... */
 	if (msg_type == SSL_TLSEXT_MSG_SH)
 		tlsext_client_reset_state(s);
 
-	return tlsext_parse(s, 0, msg_type, cbs, alert);
+	if (!tlsext_parse(s, td, 0, msg_type, cbs, alert))
+		goto err;
+	if (!tlsext_process(s, td, 0, msg_type, alert))
+		goto err;
+
+	ret = 1;
+
+ err:
+	tlsext_data_free(td);
+
+	return ret;
 }
