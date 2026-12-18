@@ -13,8 +13,8 @@
 # A PARTICULAR PURPOSE.
 #
 # $FreeBSD: src/usr.sbin/ndp/Makefile,v 1.1.2.1 2001/04/25 12:10:20 ru Exp $
-
-.PATH:	${.CURDIR}/../../contrib/tcpdump
+.include <bsd.dragonfly.mk>
+.PATH:	${DF.SRCTOP}/contrib/tcpdump
 
 PROG=	ndp
 SRCS=	ndp.c
@@ -23,6 +23,6 @@ WARNS?=	2
 NO_STRICT_ALIASING=
 
 CFLAGS+= -I${.CURDIR}/../tcpdump -I${.CURDIR}/../../contrib/tcpdump
-CFLAGS+= -DHAVE_CONFIG_H -D_U_="__attribute__((unused))"
+CFLAGS+= -DHAVE_CONFIG_H
 
 .include <bsd.prog.mk>

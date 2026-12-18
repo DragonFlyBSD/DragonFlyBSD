@@ -1,4 +1,5 @@
-SRCDIR=	${.CURDIR}/../../contrib/tcpdump
+.include <bsd.dragonfly.mk>
+SRCDIR= ${DF.SRCTOP}/contrib/tcpdump
 
 PROG=	tcpdump
 MAN=	tcpdump.1
@@ -41,11 +42,11 @@ SRCS=	addrtoname.c addrtostr.c af.c ascii_strcasecmp.c \
 	print-mpcp.c print-mpls.c print-mptcp.c print-msdp.c print-msnlb.c \
 	print-nflog.c print-nfs.c print-nsh.c print-ntp.c print-null.c \
 	print-olsr.c print-openflow-1.0.c print-openflow.c print-openflow-1.3.c \
-	print-ospf.c print-ospf6.c print-otv.c \
+	print-ospf.c print-ospf6.c \
 	print-pgm.c print-pim.c print-pktap.c print-ppi.c print-ppp.c \
 	print-pppoe.c print-ptp.c print-pptp.c \
-	print-radius.c print-raw.c print-resp.c print-rip.c print-ripng.c \
-	print-rpki-rtr.c print-rrcp.c print-rsvp.c print-rt6.c \
+	print-radius.c print-raw.c print-realtek.c print-resp.c print-rip.c \
+	print-ripng.c print-rpki-rtr.c print-rsvp.c print-rt6.c \
 	print-rtsp.c print-rx.c \
 	print-sctp.c print-sflow.c print-sip.c print-sl.c print-sll.c \
 	print-slow.c print-smtp.c print-snmp.c print-someip.c print-ssh.c \
@@ -55,36 +56,27 @@ SRCS=	addrtoname.c addrtostr.c af.c ascii_strcasecmp.c \
 	print-udld.c print-udp.c print-usb.c print-unsupported.c \
 	print-vjc.c print-vqp.c print-vrrp.c print-vsock.c print-vtp.c \
 	print-vxlan-gpe.c print-vxlan.c \
-	print-wb.c \
+	print-wb.c print-whois.c \
 	print-zephyr.c print-zep.c print-zeromq.c \
 	print.c \
 	signature.c strtoaddr.c \
 	tcpdump.c \
 	util-print.c
 
-SRCS+=	version.c
-CLEANFILES+=version.c
-version.c: VERSION
-	sed -e 's/.*/const char version[] = "&";/' ${.ALLSRC} > ${.TARGET}
-
-CFLAGS+=-DHAVE_NET_PFVAR_H -DHAVE_NET_IF_PFLOG_H
 SRCS+=	print-pflog.c
 
-CFLAGS+=-DENABLE_SMB
 SRCS+=	print-smb.c smbutil.c
 
 .if !defined(NOINET6)
-CFLAGS+=-DINET6 -DHAVE_OS_IPV6_SUPPORT
+CFLAGS+=-DHAVE_OS_IPV6_SUPPORT
 .endif
 
 CFLAGS+=-I${.CURDIR} -I${SRCDIR}
-CFLAGS+=-DHAVE_CONFIG_H -D_U_="__attribute__((unused))"
+CFLAGS+=-DHAVE_CONFIG_H
 
 DPADD=	${LIBPCAP}
 LDADD=	-lpcap
 
-CFLAGS+=-DHAVE_LIBCRYPTO -DHAVE_OPENSSL_EVP_H \
-	-DHAVE_EVP_CIPHERINIT_EX -DHAVE_EVP_CIPHER_CTX_NEW
 CFLAGS+=-I${.CURDIR}/../../crypto/libressl/include
 LDFLAGS+=${PRIVATELIB_LDFLAGS}
 DPADD+=	${LIBCRYPTO}
