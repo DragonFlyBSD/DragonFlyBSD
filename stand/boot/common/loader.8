@@ -72,6 +72,133 @@ on the boot file system, which is mounted as
 .Pa /boot
 on the root file system when the kernel is running.
 .Pp
+If
+.Pa nextboot.conf
+is present and its first line is
+.Li nextboot_enable=\(dqYES\(dq ,
+the settings in it are applied to this boot only.
+The entry is read before the menu is built, so that the target kernel
+directory, and its
+.Pa loader.conf ,
+are the ones the entry asks for, and it is marked as used before a
+kernel directory is entered: a kernel that does not come up cannot make
+the entry stick, and an entry that cannot be marked as used is not
+selected at all.
+The whole entry is validated first: a directory that does not exist, a
+missing or unreadable kernel, or a kernel that is not an ELF file
+discards it.
+If
+.Pa /boot
+is not a writable UFS file system (HAMMER2, dosfs, PXE), the file
+cannot be marked and is ignored.
+.Pp
+The selected directory becomes
+.Va default_kernel ,
+and the stock menu enters it with
+.Li ${default_kernel} ,
+so a one-shot kernel is honoured.
+A custom
+.Pa dloader.menu
+that enters a kernel directory by hand works too, but it must use
+.Li ${default_kernel}
+where the entry should apply; if the loader finds another directory when
+it loads the kernel, it discards the entry, applies no settings and
+says so.
+A custom
+.Pa dloader.menu
+is included after the stock one, which has already set
+.Va default_kernel ,
+so it must not set it unconditionally, as older menus do: the entry is
+then discarded in the same way.
+Test
+.Va nextboot_enable
+instead, which the loader sets to
+.Li NO
+only after it has marked an entry as used and selected its directory:
+.Bd -literal -offset indent
+ifset nextboot_enable
+    # a one-shot boot selected the kernel
+else
+    set default_kernel=<directory>
+endif
+.Ed
+A boot without an entry, and a loader without this feature, leave the
+variable unset, so the else branch keeps the menu's own default.
+.Pp
+The entry is read even when
+.Pa dloader.rc
+never runs the menu, for example a custom
+.Pa dloader.rc
+without that command, or the
+.Pa boot.conf
+fallback: the entry is marked as used and its directory is selected, but
+the settings are applied only by
+.Ic loadall ,
+so they are not applied at all.
+A menu item that is selected by hand applies no settings, but it still
+starts the directory that the entry selected, with the configuration of
+that directory.
+.Ic boot
+typed at the prompt starts the kernel named by
+.Va kernelname
+in the current directory without the entry's settings; the entry is
+already marked as used at that point and, because
+.Ic loadall
+is not run, no setting is applied.
+Setting
+.Va nextboot_enable
+to
+.Li NO
+in
+.Pa loader.conf
+does not disable the entry, because the entry is read before
+.Pa loader.conf ;
+the loader sets that variable once it has read the entry.
+.Pp
+When the machine was booted by
+.Pa loader.efi ,
+the entry is kept in the EFI variable
+.Va NextBootConf
+under the DragonFly vendor GUID
+.Li c185c676-2cc3-4582-bcb8-63e1c419e766
+instead, and the file system that
+.Pa /boot
+is on does not matter.
+The loader deletes the variable and checks that the firmware no longer
+reports it before it applies anything; if it cannot, nothing is applied
+and the boot is a normal one.
+.Pa nextboot.conf
+is not used in that case, and the loader says so when it is armed.
+The variable is machine-wide, so the entry is bound to the GPT partition
+that the boot files are on: it carries the partition GUID in a
+.Li partition=\(dq Ar guid Ns \(dq
+line, which is compared with the
+.Va boot.partition_guid
+variable that
+.Pa loader.efi
+exports for the boot device.
+An entry for another partition, or one read from a boot device that has
+no usable identifier, is ignored, left armed and not applied.
+A boot device has no usable identifier when it is not a GPT partition
+(installation media), and when the boot files are on an EFI system
+partition: a loader there is shared with every other operating system
+that boots from it, so such a layout is not supported.
+Because the entry is read before
+.Pa loader.conf ,
+a
+.Pa loader.conf
+that changes
+.Va currdev
+redirects the boot after the entry has been validated and marked as used
+for the device the loader started on; the loader then notices that the
+boot device changed and discards the entry.
+Such a layout is not supported.
+The
+.Pa nextboot.conf
+backend needs no binding because the file is on the boot file system.
+See
+.Xr nextboot 8 .
+.Pp
 During initialization,
 .Nm
 will probe for a console and set the
@@ -909,6 +1036,9 @@ configuration files, see
 help messages, used by the
 .Ic help
 command
+.It Pa /boot/nextboot.conf
+one-shot boot configuration, see
+.Xr nextboot 8
 .El
 .Sh EXAMPLES
 Boot in single user mode:
