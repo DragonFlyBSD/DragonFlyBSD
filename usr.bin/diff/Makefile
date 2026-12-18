@@ -1,6 +1,10 @@
-#	$OpenBSD: Makefile,v 1.3 2007/05/29 18:24:56 ray Exp $
-
 PROG=	diff
-SRCS=	diff.c diffdir.c diffreg.c xmalloc.c
+SRCS=	diff.c diffdir.c diffreg.c xmalloc.c pr.c
+
+# needed for the local compat of <stdckdint.h>
+CFLAGS+= -I${.CURDIR}
+
+LDADD+=	-lm
+DPADD+=	${LIBM}
 
 .include <bsd.prog.mk>
