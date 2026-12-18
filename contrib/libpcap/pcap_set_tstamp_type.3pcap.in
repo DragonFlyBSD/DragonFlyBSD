@@ -45,7 +45,7 @@ that has not yet been activated by
 will give a list of the time stamp types supported by a given capture
 device.
 See
-.BR pcap-tstamp (@MAN_MISC_INFO@)
+.BR \%pcap-tstamp (@MAN_MISC_INFO@)
 for a list of all the time stamp types.
 .SH RETURN VALUE
 .BR pcap_set_tstamp_type ()
@@ -69,4 +69,6 @@ releases, the time stamp type cannot be set; only the default time stamp
 type offered by a capture source is available.
 .SH SEE ALSO
 .BR pcap (3PCAP),
+.BR pcap_list_tstamp_types (3PCAP),
+.BR pcap_set_tstamp_precision (3PCAP),
 .BR pcap_tstamp_type_name_to_val (3PCAP)

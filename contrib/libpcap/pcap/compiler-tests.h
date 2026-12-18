@@ -80,9 +80,11 @@
  */
 
 #if ! defined(__GNUC__)
-#define PCAP_IS_AT_LEAST_GNUC_VERSION(major, minor) 0
+  /* Not GCC and not "just like GCC" */
+  #define PCAP_IS_AT_LEAST_GNUC_VERSION(major, minor) 0
 #else
-#define PCAP_IS_AT_LEAST_GNUC_VERSION(major, minor) \
+  /* GCC or "just like GCC" */
+  #define PCAP_IS_AT_LEAST_GNUC_VERSION(major, minor) \
 	(__GNUC__ > (major) || \
 	 (__GNUC__ == (major) && __GNUC_MINOR__ >= (minor)))
 #endif
@@ -91,10 +93,12 @@
  * Check whether this is Clang major.minor or a later release.
  */
 
-#if !defined(__clang__)
-#define PCAP_IS_AT_LEAST_CLANG_VERSION(major, minor) 0
+#if !defined(__clang__) || !defined(__clang_major__) || !defined(__clang_minor__)
+  /* Not Clang or very old Clang that does not define the version macros. */
+  #define PCAP_IS_AT_LEAST_CLANG_VERSION(major, minor) 0
 #else
-#define PCAP_IS_AT_LEAST_CLANG_VERSION(major, minor) \
+  /* Clang */
+  #define PCAP_IS_AT_LEAST_CLANG_VERSION(major, minor) \
 	(__clang_major__ > (major) || \
 	 (__clang_major__ == (major) && __clang_minor__ >= (minor)))
 #endif
@@ -118,13 +122,15 @@
  */
 
 #if ! defined(__SUNPRO_C)
-#define PCAP_IS_AT_LEAST_SUNC_VERSION(major,minor) 0
+  /* Not Sun/Oracle C */
+  #define PCAP_IS_AT_LEAST_SUNC_VERSION(major,minor) 0
 #else
-#define PCAP_SUNPRO_VERSION_TO_BCD(major, minor) \
+  /* Sun/Oracle C */
+  #define PCAP_SUNPRO_VERSION_TO_BCD(major, minor) \
 	(((minor) >= 10) ? \
 	    (((major) << 12) | (((minor)/10) << 8) | (((minor)%10) << 4)) : \
 	    (((major) << 8) | ((minor) << 4)))
-#define PCAP_IS_AT_LEAST_SUNC_VERSION(major,minor) \
+  #define PCAP_IS_AT_LEAST_SUNC_VERSION(major,minor) \
 	(__SUNPRO_C >= PCAP_SUNPRO_VERSION_TO_BCD((major), (minor)))
 #endif
 
@@ -133,31 +139,60 @@
  *
  * The version number in __xlC__ has the major version in the
  * upper 8 bits and the minor version in the lower 8 bits.
+ * On AIX __xlC__ is always defined, __ibmxl__ becomes defined in XL C 16.1.
+ * On Linux since XL C 13.1.6 __xlC__ is not defined by default anymore, but
+ * __ibmxl__ is defined since at least XL C 13.1.1.
  */
 
-#if ! defined(__xlC__)
-#define PCAP_IS_AT_LEAST_XL_C_VERSION(major,minor) 0
+#if ! defined(__xlC__) && ! defined(__ibmxl__)
+  /* Not XL C */
+  #define PCAP_IS_AT_LEAST_XL_C_VERSION(major,minor) 0
 #else
-#define PCAP_IS_AT_LEAST_XL_C_VERSION(major, minor) \
+  /* XL C */
+  #if defined(__ibmxl__)
+    /*
+     * Later Linux version of XL C; use __ibmxl_version__ to test
+     * the version.
+     */
+    #define PCAP_IS_AT_LEAST_XL_C_VERSION(major, minor) \
+	(__ibmxl_version__ > (major) || \
+	 (__ibmxl_version__ == (major) && __ibmxl_release__ >= (minor)))
+  #else /* __ibmxl__ */
+    /*
+     * __ibmxl__ not defined; use __xlC__ to test the version.
+     */
+    #define PCAP_IS_AT_LEAST_XL_C_VERSION(major, minor) \
 	(__xlC__ >= (((major) << 8) | (minor)))
+  #endif /* __ibmxl__ */
 #endif
 
 /*
  * Check whether this is HP aC++/HP C major.minor or a later release.
  *
- * The version number in __HP_aCC is encoded in zero-padded decimal BCD,
- * with the "A." stripped off, the uppermost two decimal digits being
- * the major version number, the next two decimal digits being the minor
- * version number, and the last two decimal digits being the patch version.
- * (Strip off the A., remove the . between the major and minor version
+ * __HP_aCC is defined by the C++ compiler; its value is the version of
+ * the compiler, encoded in zero-padded decimal BCD, with the "A." (or
+ * "B."?) stripped off, the uppermost two decimal digits being the major
+ * version number, the next two decimal digits being the minor version
+ * number, and the last two decimal digits being the patch version.
+ * (Strip off the A./B., remove the . between the major and minor version
  * number, and add two digits of patch.)
+ *
+ * __HP_cc is defined by the C compiler; its value doesn't appear to be
+ * documented in any HP/HPE documentation, but it does appear to be
+ * encoded in the same fashion as __HP_aCC.
  */
 
-#if ! defined(__HP_aCC)
-#define PCAP_IS_AT_LEAST_HP_C_VERSION(major,minor) 0
-#else
-#define PCAP_IS_AT_LEAST_HP_C_VERSION(major,minor) \
+#if defined(__HP_cc)
+  /* HP C */
+  #define PCAP_IS_AT_LEAST_HP_C_CXX_VERSION(major,minor) \
+	(__HP_cc >= ((major)*10000 + (minor)*100))
+#elif defined(__HP_aCC)
+  /* HP C++ */
+  #define PCAP_IS_AT_LEAST_HP_C_CXX_VERSION(major,minor) \
 	(__HP_aCC >= ((major)*10000 + (minor)*100))
+#else
+  /* Not HP C */
+  #define PCAP_IS_AT_LEAST_HP_C_CXX_VERSION(major,minor) 0
 #endif
 
 #endif /* lib_pcap_compiler_tests_h */

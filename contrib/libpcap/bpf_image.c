@@ -19,9 +19,7 @@
  * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE.
  */
 
-#ifdef HAVE_CONFIG_H
 #include <config.h>
-#endif
 
 #include <pcap-types.h>
 
@@ -43,6 +41,8 @@
 #endif
 
 #include "pcap-int.h"
+
+#include "thread-local.h"
 
 #ifdef HAVE_OS_PROTO_H
 #include "os-proto.h"
@@ -130,7 +130,7 @@ char *
 bpf_image(const struct bpf_insn *p, int n)
 {
 	const char *op;
-	static char image[256];
+	static thread_local char image[256];
 	char operand_buf[64];
 	const char *operand;
 
@@ -176,6 +176,11 @@ bpf_image(const struct bpf_insn *p, int n)
 		operand = "#pktlen";
 		break;
 
+	case BPF_LDX|BPF_W|BPF_LEN:
+		op = "ldx";
+		operand = "#pktlen";
+		break;
+
 	case BPF_LD|BPF_W|BPF_IND:
 		op = "ld";
 		(void)snprintf(operand_buf, sizeof operand_buf, "[x + %d]", p->k);
@@ -194,13 +199,13 @@ bpf_image(const struct bpf_insn *p, int n)
 		operand = operand_buf;
 		break;
 
-	case BPF_LD|BPF_IMM:
+	case BPF_LD|BPF_W|BPF_IMM:
 		op = "ld";
 		(void)snprintf(operand_buf, sizeof operand_buf, "#0x%x", p->k);
 		operand = operand_buf;
 		break;
 
-	case BPF_LDX|BPF_IMM:
+	case BPF_LDX|BPF_W|BPF_IMM:
 		op = "ldx";
 		(void)snprintf(operand_buf, sizeof operand_buf, "#0x%x", p->k);
 		operand = operand_buf;
@@ -212,13 +217,13 @@ bpf_image(const struct bpf_insn *p, int n)
 		operand = operand_buf;
 		break;
 
-	case BPF_LD|BPF_MEM:
+	case BPF_LD|BPF_W|BPF_MEM:
 		op = "ld";
 		(void)snprintf(operand_buf, sizeof operand_buf, "M[%d]", p->k);
 		operand = operand_buf;
 		break;
 
-	case BPF_LDX|BPF_MEM:
+	case BPF_LDX|BPF_W|BPF_MEM:
 		op = "ldx";
 		(void)snprintf(operand_buf, sizeof operand_buf, "M[%d]", p->k);
 		operand = operand_buf;
@@ -415,6 +420,10 @@ bpf_image(const struct bpf_insn *p, int n)
 		(void)snprintf(image, sizeof image,
 			      "(%03d) %-8s %-16s jt %d\tjf %d",
 			      n, op, operand, n + 1 + p->jt, n + 1 + p->jf);
+	} else if (! *operand) {
+		(void)snprintf(image, sizeof image,
+			      "(%03d) %-s",
+			      n, op);
 	} else {
 		(void)snprintf(image, sizeof image,
 			      "(%03d) %-8s %s",
