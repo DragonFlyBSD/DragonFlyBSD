@@ -1,4 +1,3 @@
-SCRIPTS=diff3.sh
-MAN=	diff3.1
+PROG=	diff3
 
 .include <bsd.prog.mk>
