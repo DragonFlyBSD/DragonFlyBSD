@@ -1,8 +1,47 @@
-$NetBSD: NEWS,v 1.16 2021/08/27 02:29:39 lukem Exp $
+$NetBSD: NEWS,v 1.19 2026/02/10 20:41:27 lukem Exp $
 
-This is tnftp version 20210827.
+This is tnftp version 20260211.
 
-Changes in tnftp 20200705 to 20210827:
+Changes in tnftp from 20230507 to 20260211:
+
+	Improve transfer performance by simplifying socket buffer and
+	transfer buffer handling.
+
+	Add -b BUFLEN to adjust size of buffer for HTTP response line parsing.
+
+	Add -h HEADER to support custom HTTP headers.
+
+	Add "connect" as a synonym for "open".
+
+	Fix ASCII mode transfers when progress bar is enabled.
+
+	Fix creation of empty downloaded files.
+
+	Exit non-zero if a HTTP transfer is shorter than expected.
+
+	Fix HTTPS through a proxy.
+
+Changes in tnftp from 20230409 to 20230507:
+
+	Add timeout for SSL connection setup, defaulting to 60 seconds.
+
+	Update to NetBSD-ftp 20230505.
+
+Changes in tnftp from 20210827 to 20230409:
+
+	Validate SSL certificates by default, disabled with
+	FTPSSLNOVERIFY=1 in the environment, or option sslnoverify.
+
+	Add netrc processing to fetch-mode (URL on command line)
+	to enable options and autologin via netrc.
+
+	Handle relative URLs in fetch.
+
+	Improve formatting of manual page.
+
+	Update to NetBSD-ftp 20230225.
+
+Changes in tnftp from 20200705 to 20210827:
 
 	Validate address in server's PASV and LPSV responses. Previously a
 	hostile server could cause ftp to open a data connection elsewhere.
@@ -22,7 +61,7 @@ Changes in tnftp 20200705 to 20210827:
 
 	Display usage to stdout with -?.
 
-Changes in tnftp 20151004 to 20200705:
+Changes in tnftp from 20151004 to 20200705:
 
 	Avoid crashes by exiting if lostpeer due to a signal
 	(e.g., remote server disconnection).
@@ -53,7 +92,7 @@ Changes in tnftp 20151004 to 20200705:
 
 	Portability improvements.
 
-Changes in tnftp 20141104 to 20151004:
+Changes in tnftp from 20141104 to 20151004:
 
 	Implement '-x xferbufsize' to set xferbuf size.
 

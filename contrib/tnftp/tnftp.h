@@ -1,4 +1,4 @@
-/*	$NetBSD: tnftp.h,v 1.39 2020/07/04 14:47:35 lukem Exp $	*/
+/*	$NetBSD: tnftp.h,v 1.44 2026/02/10 19:41:22 lukem Exp $	*/
 
 #ifndef TNFTP_H
 #define TNFTP_H 1
@@ -170,7 +170,7 @@ struct pollfd {
 # include <err.h>
 #endif
 
-#if defined(USE_GLOB_H)	/* not set by configure; used by other build systems */
+#if defined(USE_GLOB_H)
 # include <glob.h>
 #else
 # include "ftpglob.h"
@@ -228,6 +228,19 @@ typedef unsigned int socklen_t;
 
 #if defined(USE_INET6)
 # define INET6
+#endif
+
+#if defined(HAVE_ARPA_NAMESER_H)
+# include <arpa/nameser.h>
+#endif
+#if !defined(NS_INADDRSZ)
+# define NS_INADDRSZ	4
+#endif
+#if !defined(NS_IN6ADDRSZ)
+# define NS_IN6ADDRSZ	16
+#endif
+#if !defined(NS_INT16SZ)
+# define NS_INT16SZ	2
 #endif
 
 #if !HAVE_DECL_AI_NUMERICHOST
@@ -511,12 +524,26 @@ int vasprintf(char **, const char *, va_list);
 #define getipnodebyname	Rgetipnodebyname
 #endif /* defined(USE_SOCKS) */
 
+/*
+ * Compatibility for NetBSD <assert.h>
+ */
+#ifdef _DIAGASSERT
+#undef _DIAGASSERT
+#endif
+#define _DIAGASSERT(a)
 
 /*
- * Compatibility for stuff in NetBSD <sys/cdefs.h>
+ * Compatibility for NetBSD <sys/cdefs.h>
  */
+#ifdef __dead
 #undef __dead
+#endif
 #define __dead
+
+#ifdef __unused
+#undef __unused
+#endif
+#define __unused
 
 #ifdef __UNCONST
 #undef __UNCONST
