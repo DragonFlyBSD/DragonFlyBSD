@@ -247,9 +247,12 @@ main(int argc, char **argv)
 		/* only compatible --long-name-form with diff */
 		case FCASE_IGNORE_OPT:
 		case FCASE_SENSITIVE_OPT:
-		case STRIPCR_OPT:
 		case 'S':
 		break;
+		case STRIPCR_OPT:
+			diffargv[diffargc++] =
+			    __DECONST(char *, "--strip-trailing-cr");
+			break;
 		/* combine no-arg single switches */
 		case 'a':
 		case 'B':
