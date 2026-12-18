@@ -54,6 +54,18 @@
 
 #include "pflogd.h"
 
+/* Classic pcap savefile record header; keep the on-disk layout. */
+struct pflogd_pcap_pkthdr {
+	struct {
+		bpf_u_int32 tv_sec;
+		bpf_u_int32 tv_usec;
+	} ts;
+	bpf_u_int32 caplen;
+	bpf_u_int32 len;
+};
+_Static_assert(sizeof(struct pflogd_pcap_pkthdr) == 16,
+    "unexpected pcap record header size");
+
 pcap_t *hpcap;
 static FILE *dpcap;
 
@@ -379,7 +391,7 @@ int
 scan_dump(FILE *fp, off_t size)
 {
 	struct pcap_file_header hdr;
-	struct pcap_sf_pkthdr ph;
+	struct pflogd_pcap_pkthdr ph;
 	off_t pos;
 
 	/*
@@ -448,7 +460,7 @@ void
 dump_packet_nobuf(u_char *user, const struct pcap_pkthdr *h, const u_char *sp)
 {
 	FILE *f = (FILE *)user;
-	struct pcap_sf_pkthdr sh;
+	struct pflogd_pcap_pkthdr sh;
 
 	if (suspended) {
 		packets_dropped++;
@@ -534,7 +546,7 @@ void
 dump_packet(u_char *user, const struct pcap_pkthdr *h, const u_char *sp)
 {
 	FILE *f = (FILE *)user;
-	struct pcap_sf_pkthdr sh;
+	struct pflogd_pcap_pkthdr sh;
 	size_t len = sizeof(sh) + h->caplen;
 
 	if (len < sizeof(*h) || h->caplen > (size_t)cur_snaplen) {

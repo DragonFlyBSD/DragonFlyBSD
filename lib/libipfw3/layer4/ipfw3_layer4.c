@@ -36,6 +36,7 @@
 #include <errno.h>
 #include <grp.h>
 #include <pwd.h>
+#include <net/bpf.h>
 #include <pcap.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -130,7 +131,8 @@ parse_bpf(ipfw_insn **cmd, int *ac, char **av[])
 {
 	struct bpf_program program;
 	ipfw_insn_bpf *bpf;
-	int avlen;
+	pcap_t *pcap;
+	int avlen, error;
 
 	NEXT_ARG1;
 	(*cmd)->opcode = O_LAYER4_BPF;
@@ -141,8 +143,12 @@ parse_bpf(ipfw_insn **cmd, int *ac, char **av[])
 		errx(EX_DATAERR, "bpf \"%s\" too long (max 256)", **av);
 	bpf = (ipfw_insn_bpf *)(*cmd);
 	strcpy(bpf->bf_str, **av);
-	if (pcap_compile_nopcap(65535, DLT_RAW, &program, **av, 1,
-			PCAP_NETMASK_UNKNOWN))
+	pcap = pcap_open_dead(DLT_RAW, 65535);
+	if (pcap == NULL)
+		errx(EX_OSERR, "pcap_open_dead failed");
+	error = pcap_compile(pcap, &program, **av, 1, PCAP_NETMASK_UNKNOWN);
+	pcap_close(pcap);
+	if (error != 0)
 		errx(EX_DATAERR, "bpf \"%s\" compilation error", **av);
 	bpf->bf_len = program.bf_len;
 
