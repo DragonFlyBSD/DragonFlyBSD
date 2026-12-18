@@ -3931,7 +3931,6 @@ TO_REMOVE+=/etc/mail/mailer.conf.dma
 TO_REMOVE+=/etc/mail/mailer.conf.opensmtpd
 TO_REMOVE+=/etc/mail/mailer.conf.postfix
 TO_REMOVE+=/etc/mail/mailer.conf.sendmail
-TO_REMOVE+=/rescue/diff3
 TO_REMOVE+=/usr/include/timers.h
 TO_REMOVE+=/usr/share/man/man4/hifn.4.gz
 TO_REMOVE+=/usr/share/man/man4/padlock.4.gz
