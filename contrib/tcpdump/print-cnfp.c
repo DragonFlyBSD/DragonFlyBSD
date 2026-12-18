@@ -40,9 +40,7 @@
  *    https://www.cisco.com/c/en/us/td/docs/net_mgmt/netflow_collection_engine/3-6/user/guide/format.html#wp1005892
  */
 
-#ifdef HAVE_CONFIG_H
 #include <config.h>
-#endif
 
 #include "netdissect-stdinc.h"
 
@@ -226,14 +224,8 @@ cnfp_v1_print(netdissect_options *ndo, const u_char *cp)
 		if (proto == IPPROTO_TCP) {
 			u_int flags;
 			flags = GET_U_1(nr->tcp_flags);
-			ND_PRINT("%s%s%s%s%s%s%s",
-				flags & TH_FIN  ? "F" : "",
-				flags & TH_SYN  ? "S" : "",
-				flags & TH_RST  ? "R" : "",
-				flags & TH_PUSH ? "P" : "",
-				flags & TH_ACK  ? "A" : "",
-				flags & TH_URG  ? "U" : "",
-				flags           ? " " : "");
+			if (flags)
+				ND_PRINT("%s ", bittok2str_nosep(tcp_flag_values, "", flags));
 		}
 
 		buf[0]='\0';
@@ -328,14 +320,8 @@ cnfp_v5_print(netdissect_options *ndo, const u_char *cp)
 		if (proto == IPPROTO_TCP) {
 			u_int flags;
 			flags = GET_U_1(nr->tcp_flags);
-			ND_PRINT("%s%s%s%s%s%s%s",
-				flags & TH_FIN  ? "F" : "",
-				flags & TH_SYN  ? "S" : "",
-				flags & TH_RST  ? "R" : "",
-				flags & TH_PUSH ? "P" : "",
-				flags & TH_ACK  ? "A" : "",
-				flags & TH_URG  ? "U" : "",
-				flags           ? " " : "");
+			if (flags)
+				ND_PRINT("%s ", bittok2str_nosep(tcp_flag_values, "", flags));
 		}
 
 		buf[0]='\0';
@@ -430,14 +416,8 @@ cnfp_v6_print(netdissect_options *ndo, const u_char *cp)
 		if (proto == IPPROTO_TCP) {
 			u_int flags;
 			flags = GET_U_1(nr->tcp_flags);
-			ND_PRINT("%s%s%s%s%s%s%s",
-				flags & TH_FIN  ? "F" : "",
-				flags & TH_SYN  ? "S" : "",
-				flags & TH_RST  ? "R" : "",
-				flags & TH_PUSH ? "P" : "",
-				flags & TH_ACK  ? "A" : "",
-				flags & TH_URG  ? "U" : "",
-				flags           ? " " : "");
+			if (flags)
+				ND_PRINT("%s ", bittok2str_nosep(tcp_flag_values, "", flags));
 		}
 
 		buf[0]='\0';
