@@ -4,17 +4,18 @@ TCPDUMP
 Original source can be downloaded from:
 https://www.tcpdump.org/release/
 
-file = tcpdump-4.99.1.tar.gz
-date = 2021-10-2
-size = 2014324
-sha1 = d3af1358de2f7fd9bf061baf237fab2c78a6ed3c
+file   = tcpdump-4.99.7.tar.gz
+date   = 21 SEP 2026
+size   = 2061395
+sha256 = 8be364e28d3b745ef1459b385cd2f4bc0e1ebad7a5d2ebdf70071d6c9b5b9a54
 
 A list of files and directories removed is in README.DELETED.
-
-Use "git diff vendor/TCPDUMP contrib/tcpdump" to see local modifications.
 
 Remember to update config.h in usr.sbin/tcpdump.
 
 These sources are used in:
 usr.sbin/ndp/
 usr.sbin/tcpdump/
+
+Use "git diff vendor/TCPDUMP contrib/tcpdump" to see local modifications.
+There are currently no local modifications.
