@@ -2,14 +2,16 @@ NetBSD's Enhanced FTP Client
 ============================
 
 Original source can be downloaded from:
-ftp://ftp.netbsd.org/pub/NetBSD/misc/tnftp/
+https://ftp.netbsd.org/pub/NetBSD/misc/tnftp/
 
-file = tnftp-20210827.tar.gz
-date = 27 August 2021
-size = 699171
-sha1 = faffa3f4e75c8b7c232e9ac3b1186a9de986a693
+file   = tnftp-20260211.tar.gz
+date   = 11 FEB 2026
+size   = 703535
+sha256 = 101cda6927e5de4338ad9d4b264304d7d15d6a78b435968a7b95093e0a2efe03
 
 A list of files and directories removed is in README.DELETED
+
+Use "git diff vendor/TNFTP contrib/tnftp" to see local modifications.
 
 Local modifications applied to following files:
 	src/fetch.c

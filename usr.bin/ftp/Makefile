@@ -6,7 +6,8 @@
 #
 #CFLAGS+=-DGATE_SERVER=\"ftp-gw.host\" # -DGATE_PORT=21
 
-CONTRIBDIR= ${.CURDIR}/../../contrib/tnftp
+.include <bsd.dragonfly.mk>
+CONTRIBDIR= ${DF.SRCTOP}/contrib/tnftp
 .PATH:	${CONTRIBDIR}/src
 
 PROG=	ftp
