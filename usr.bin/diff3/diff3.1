@@ -27,9 +27,7 @@
 .\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.\"     @(#)diff3.1	8.2 (Berkeley) 4/18/94
-.\"
-.Dd $Mdocdate: May 31 2007 $
+.Dd March 1, 2026
 .Dt DIFF3 1
 .Os
 .Sh NAME
@@ -37,8 +35,16 @@
 .Nd 3-way differential file comparison
 .Sh SYNOPSIS
 .Nm
-.Op Fl 3aEeXx
+.Op Fl 3AaEeimTXx
+.Op Fl Fl diff-program Ar program
+.Op Fl Fl strip-trailing-cr
+.Op Fl L | Fl Fl label Ar label1
+.Op Fl L | Fl Fl label Ar label2
+.Op Fl L | Fl Fl label Ar label3
 .Ar file1 file2 file3
+.Nm
+.Op Fl Fl help
+.Op Fl Fl version
 .Sh DESCRIPTION
 The
 .Nm
@@ -59,15 +65,18 @@ new versions.
 .Pp
 The options are as follows:
 .Bl -tag -width "-E, -X"
-.It Fl 3
+.It Fl 3 , Fl Fl easy-only
 Produces an output script suitable for
 .Xr ed 1
 with changes
 specific only to
 .Ar file3 .
-.It Fl a
+.It Fl A Fl Fl show-all
+Output all changes, bracketing conflicts.
+.It Fl a , Fl Fl text
 Treat all files as ASCII.
-.It Fl E , X
+.It Fl E , Fl Fl show-overlap
+.It Fl X
 Similar to
 .Fl e
 and
@@ -76,7 +85,7 @@ respectively, but treat overlapping changes (i.e., changes that would
 be noted with ==== in the normal listing) differently.
 The overlapping lines from both files will be inserted by the edit script,
 bracketed by "<<<<<<" and ">>>>>>" lines.
-.It Fl e
+.It Fl e , Fl Fl ed
 Produces output in a form suitable as an input script for the
 .Xr ed 1
 utility.
@@ -98,11 +107,42 @@ and
 It is useful for backing out changes specific to
 .Ar file2
 only.
-.It Fl x
+.It Fl Fl help
+Prints usage information and exits.
+.It Fl i
+Appends 'w' and 'q'
+.Xr ed 1
+commands.
+.It Fl L , Fl Fl label
+Defines labels to print instead of file names
+.Ar file1 ,
+.Ar file2
+and
+.Ar file3 .
+.It Fl m, Fl Fl merge
+Merge output instead of generating ed script.
+.It Fl T, Fl Fl initial-tab
+In the normal listing,
+use a tab instead of two spaces
+at the beginning of each line.
+In modes that produce an
+.Xr ed 1
+script, this option changes nothing.
+.It Fl x, Fl Fl overlap-only
 Produces an output script suitable for
 .Xr ed 1
 with changes
 specific only to all three versions.
+.It Fl Fl diff-program Ar program
+Use
+.Ar program
+instead of the default
+.Xr diff 1
+to compare files.
+.It Fl Fl strip-trailing-cr
+Strip trailing carriage return on input files.
+.It Fl Fl version
+Prints version information and exits.
 .El
 .Pp
 The
@@ -156,25 +196,20 @@ The lines beneath this notation are ranges of lines which are exclusively
 different in file
 .Va n .
 .El
-.Sh ENVIRONMENT
-.Bl -tag -width TMPDIR
-.It Ev TMPDIR
-If the environment variable
-.Ev TMPDIR
-exists,
+.Sh EXIT STATUS
+The
 .Nm
-will use the directory specified by
-.Ev TMPDIR
-as the temporary directory.
-.El
-.Sh FILES
-.Bl -tag -width /usr/libexec/diff3prog -compact
-.It Pa /tmp/d3a.XXXXXXXXXX
-temporary file
-.It Pa /tmp/d3b.XXXXXXXXXX
-temporary file
-.It Pa /usr/libexec/diff3prog
-the actual executable
+utility exits with a status of 0 on success
+and >1 if an error occurred.
+Additionally, if the
+.Fl A ,
+.Fl E ,
+.Fl L ,
+.Fl m ,
+or
+.Fl X
+flags were specified,
+it exits with a status of 1 if conflicts were found.
 .El
 .Sh SEE ALSO
 .Xr diff 1 ,

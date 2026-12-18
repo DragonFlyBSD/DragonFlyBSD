@@ -4013,6 +4013,7 @@ TO_REMOVE+=/usr/lib/priv/profile/libprivate_ssh.a
 TO_REMOVE+=/usr/include/sys/assym.h
 TO_REMOVE+=/usr/bin/lesskey
 TO_REMOVE+=/usr/share/man/man1/lesskey.1.gz
+TO_REMOVE+=/usr/libexec/diff3prog
 
 .if !defined(WANT_INSTALLER)
 TO_REMOVE+=/usr/sbin/dfuibe_installer
