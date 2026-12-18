@@ -80,7 +80,6 @@
 #define lib_pcap_bpf_h
 
 #include <pcap/funcattrs.h>
-
 #include <pcap/dlt.h>
 
 #ifdef __cplusplus
@@ -90,13 +89,8 @@ extern "C" {
 /* BSD style release date */
 #define BPF_RELEASE 199606
 
-#ifdef MSDOS /* must be 32-bit */
-typedef long          bpf_int32;
-typedef unsigned long bpf_u_int32;
-#else
 typedef	int bpf_int32;
 typedef	u_int bpf_u_int32;
-#endif
 
 /*
  * Alignment macros.  BPF_WORDALIGN rounds up to the next
@@ -150,13 +144,13 @@ struct bpf_program {
 #define		BPF_B		0x10
 /*				0x18	reserved; used by BSD/OS */
 #define BPF_MODE(code)	((code) & 0xe0)
-#define		BPF_IMM 	0x00
+#define		BPF_IMM		0x00
 #define		BPF_ABS		0x20
 #define		BPF_IND		0x40
 #define		BPF_MEM		0x60
 #define		BPF_LEN		0x80
 #define		BPF_MSH		0xa0
-/*				0xc0	reserved; used by BSD/OS */
+/*				0xc0	reserved; used by BSD/OS; also by OpenBSD for BPF_RND */
 /*				0xe0	reserved; used by BSD/OS */
 
 /* alu/jmp fields */
@@ -198,7 +192,7 @@ struct bpf_program {
 #define		BPF_K		0x00
 #define		BPF_X		0x08
 
-/* ret - BPF_K and BPF_X also apply */
+/* ret - BPF_K also applies */
 #define BPF_RVAL(code)	((code) & 0x18)
 #define		BPF_A		0x10
 /*				0x18	reserved */
@@ -244,8 +238,8 @@ struct bpf_program {
  */
 struct bpf_insn {
 	u_short	code;
-	u_char 	jt;
-	u_char 	jf;
+	u_char	jt;
+	u_char	jf;
 	bpf_u_int32 k;
 };
 
@@ -262,13 +256,14 @@ struct bpf_insn {
 #ifdef BPF_STMT
 #undef BPF_STMT
 #endif
-#define BPF_STMT(code, k) { (u_short)(code), 0, 0, k }
+#define BPF_STMT(code, k) { (u_short)(code), 0, 0, (k) }
 #ifdef BPF_JUMP
 #undef BPF_JUMP
 #endif
-#define BPF_JUMP(code, k, jt, jf) { (u_short)(code), jt, jf, k }
+#define BPF_JUMP(code, k, jt, jf) { (u_short)(code), (jt), (jf), (k) }
 
 PCAP_AVAILABLE_0_4
+PCAP_DEPRECATED("use pcap_offline_filter()")
 PCAP_API u_int	bpf_filter(const struct bpf_insn *, const u_char *, u_int, u_int);
 
 PCAP_AVAILABLE_0_6
@@ -281,7 +276,8 @@ PCAP_AVAILABLE_0_6
 PCAP_API void	bpf_dump(const struct bpf_program *, int);
 
 /*
- * Number of scratch memory words (for BPF_LD|BPF_MEM and BPF_ST).
+ * Number of scratch memory registers (for "ld M[k]", "ldx M[k]", "st M[k]" and
+ * "stx M[k]").
  */
 #define BPF_MEMWORDS 16
 
