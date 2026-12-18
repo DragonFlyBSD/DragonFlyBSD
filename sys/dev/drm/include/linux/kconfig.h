@@ -40,4 +40,6 @@
 
 #define config_enabled(x)		IS_ENABLED(x)
 
+#define IS_REACHABLE(x)			IS_ENABLED(x)
+
 #endif /* LINUX_KCONFIG_H */

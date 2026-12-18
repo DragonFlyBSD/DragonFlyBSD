@@ -38,14 +38,14 @@ struct drm_vma_offset_file {
 };
 
 struct drm_vma_offset_node {
-	struct lock vm_lock;
+	rwlock_t vm_lock;
 	struct drm_mm_node vm_node;
 	struct rb_root vm_files;
 	bool readonly:1;
 };
 
 struct drm_vma_offset_manager {
-	struct lock vm_lock;
+	rwlock_t vm_lock;
 	struct drm_mm vm_addr_space_mm;
 };
 
@@ -108,7 +108,7 @@ drm_vma_offset_exact_lookup_locked(struct drm_vma_offset_manager *mgr,
  */
 static inline void drm_vma_offset_lock_lookup(struct drm_vma_offset_manager *mgr)
 {
-	lockmgr(&mgr->vm_lock, LK_EXCLUSIVE);
+	read_lock(&mgr->vm_lock);
 }
 
 /**
@@ -119,7 +119,7 @@ static inline void drm_vma_offset_lock_lookup(struct drm_vma_offset_manager *mgr
  */
 static inline void drm_vma_offset_unlock_lookup(struct drm_vma_offset_manager *mgr)
 {
-	lockmgr(&mgr->vm_lock, LK_RELEASE);
+	read_unlock(&mgr->vm_lock);
 }
 
 /**
@@ -136,7 +136,7 @@ static inline void drm_vma_node_reset(struct drm_vma_offset_node *node)
 {
 	memset(node, 0, sizeof(*node));
 	node->vm_files = LINUX_RB_ROOT;
-	lockinit(&node->vm_lock, "vmlock", 0, LK_CANRECURSE);
+	rwlock_init(&node->vm_lock);
 }
 
 /**

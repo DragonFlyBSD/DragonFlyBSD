@@ -38,6 +38,8 @@ lockdep_assert_held(struct lock *l)
 	KKASSERT(lockinuse(l));
 }
 
+#define lockdep_assert_held_once(l)	lockdep_assert_held(l)
+
 #define might_lock(lock) do { } while (0)
 
 struct lock_class_key {
