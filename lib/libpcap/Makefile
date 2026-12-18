@@ -1,7 +1,9 @@
+.include <bsd.dragonfly.mk>
+
 LIB=    pcap
 SHLIB_MAJOR=3
 
-SRCDIR=	${.CURDIR}/../../contrib/libpcap
+SRCDIR= ${DF.SRCTOP}/contrib/libpcap
 WARNS?=	2
 
 .PATH:	${SRCDIR}
@@ -16,6 +18,8 @@ SRCS=	bpf_dump.c \
 	optimize.c \
 	pcap-bpf.c \
 	pcap-common.c \
+	pcap-new.c \
+	pcap-util.c \
 	pcap.c \
 	savefile.c \
 	sf-pcap.c \
@@ -28,8 +32,11 @@ scanner.h: scanner.c
 
 SRCS+=	grammar.y grammar.h
 YFLAGS+=-p pcap_
-CLEANFILES+=grammar.h
+CLEANFILES+=grammar.y grammar.h
 grammar.h: grammar.c
+
+grammar.y: ${SRCDIR}/grammar.y.in
+	sed -e 's/^@REENTRANT_PARSER@$$/%pure-parser/' ${.ALLSRC:Q} > ${.TARGET:Q}
 
 CFLAGS+=-DHAVE_CONFIG_H -I${.CURDIR} -I${.OBJDIR} -I${SRCDIR}
 CFLAGS+=-D_U_="__attribute__((unused))"

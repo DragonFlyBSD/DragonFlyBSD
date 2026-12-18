@@ -4,18 +4,21 @@ LIBPCAP
 Original source can be downloaded from:
 https://www.tcpdump.org/release/
 
-file = libpcap-1.10.1.tar.gz
-date = 23 October 2021
-size = 935221 
-sha1 = 4343528176e0402cce807a09a97191069a1e3dd9
+file   = libpcap-1.11.1.tar.gz
+date   = 24 NOV 2026
+size   = 1074483
+sha256 = 7985b1d20ff82c1e384115038046e0b15034648c6f45c92e08601d4ee1b369ed
 
 A list of files and directories removed is in README.DELETED.
-
-Use "git diff vendor/LIBPCAP contrib/libpcap" to see local modifications.
 
 Remember to update lib/libpcap/config.h and bump library version in
 lib/libpcap/Makefile.
 
 Configure with:
 ./configure --disable-universal --disable-usb --disable-bluetooth \
-            --disable-dbus --disable-packet-ring --disable-remote
+            --disable-dbus --disable-remote --disable-rdma
+
+Use "git diff vendor/LIBPCAP contrib/libpcap" to see local modifications.
+
+Currently modified:
+    pcap-bpf.c
