@@ -1,7 +1,7 @@
-/*	$OpenBSD: diff.c,v 1.68 2023/01/05 00:00:44 millert Exp $	*/
+/*	$OpenBSD: diff.c,v 1.67 2019/06/28 13:35:00 deraadt Exp $	*/
 
 /*
- * Copyright (c) 2003 Todd C. Miller <millert@openbsd.org>
+ * Copyright (c) 2003 Todd C. Miller <Todd.Miller@courtesan.com>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -26,25 +26,46 @@
 #include <err.h>
 #include <errno.h>
 #include <getopt.h>
-#include <stdlib.h>
+#include <limits.h>
 #include <stdio.h>
-#include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <limits.h>
 
 #include "diff.h"
 #include "xmalloc.h"
 
-static const char diff_version[] = "DragonFlyBSD diff 20240601";
-int	 Nflag, Pflag, rflag, sflag, Tflag;
+static const char diff_version[] = "FreeBSD diff 20260206";
+bool	 lflag, Nflag, Pflag, rflag, sflag, Tflag, cflag;
+bool	 ignore_file_case, suppress_common, use_color, noderef;
+static bool help = false;
 int	 diff_format, diff_context, status;
-char	*start, *ifdefname, *diffargs, *label[2], *ignore_pats;
+int	 tabsize = 8, width = 130;
+static int	colorflag = COLORFLAG_NEVER;
+char	*start, *ifdefname, *diffargs, *label[2];
+char	*ignore_pats, *most_recent_pat;
+char	*group_format = NULL;
+const char	*add_code, *del_code;
 struct stat stb1, stb2;
 struct excludes *excludes_list;
-regex_t	 ignore_re;
+regex_t	 ignore_re, most_recent_re;
 
-#define	OPTIONS	"0123456789abC:cdD:efhI:iL:nNPpqrS:sTtU:uwX:x:"
+#define	OPTIONS	"0123456789aBbC:cdD:efF:HhI:iL:lnNPpqrS:sTtU:uwW:X:x:y"
+enum {
+	OPT_TSIZE = CHAR_MAX + 1,
+	OPT_STRIPCR,
+	OPT_IGN_FN_CASE,
+	OPT_NO_IGN_FN_CASE,
+	OPT_NORMAL,
+	OPT_HELP,
+	OPT_HORIZON_LINES,
+	OPT_CHANGED_GROUP_FORMAT,
+	OPT_SUPPRESS_COMMON,
+	OPT_COLOR,
+	OPT_NO_DEREFERENCE,
+	OPT_VERSION,
+};
+
 static struct option longopts[] = {
 	{ "text",			no_argument,		0,	'a' },
 	{ "ignore-space-change",	no_argument,		0,	'b' },
@@ -53,8 +74,12 @@ static struct option longopts[] = {
 	{ "minimal",			no_argument,		0,	'd' },
 	{ "ed",				no_argument,		0,	'e' },
 	{ "forward-ed",			no_argument,		0,	'f' },
+	{ "show-function-line",		required_argument,	0,	'F' },
+	{ "speed-large-files",		no_argument,		NULL,	'H' },
+	{ "ignore-blank-lines",		no_argument,		0,	'B' },
 	{ "ignore-matching-lines",	required_argument,	0,	'I' },
 	{ "ignore-case",		no_argument,		0,	'i' },
+	{ "paginate",			no_argument,		NULL,	'l' },
 	{ "label",			required_argument,	0,	'L' },
 	{ "new-file",			no_argument,		0,	'N' },
 	{ "rcs",			no_argument,		0,	'n' },
@@ -68,23 +93,41 @@ static struct option longopts[] = {
 	{ "initial-tab",		no_argument,		0,	'T' },
 	{ "unified",			optional_argument,	0,	'U' },
 	{ "ignore-all-space",		no_argument,		0,	'w' },
+	{ "width",			required_argument,	0,	'W' },
 	{ "exclude",			required_argument,	0,	'x' },
 	{ "exclude-from",		required_argument,	0,	'X' },
+	{ "side-by-side",		no_argument,		NULL,	'y' },
+	{ "ignore-file-name-case",	no_argument,		NULL,	OPT_IGN_FN_CASE },
+	{ "help",			no_argument,		NULL,	OPT_HELP},
+	{ "horizon-lines",		required_argument,	NULL,	OPT_HORIZON_LINES },
+	{ "no-dereference",		no_argument,		NULL,	OPT_NO_DEREFERENCE},
+	{ "no-ignore-file-name-case",	no_argument,		NULL,	OPT_NO_IGN_FN_CASE },
+	{ "normal",			no_argument,		NULL,	OPT_NORMAL },
+	{ "strip-trailing-cr",		no_argument,		NULL,	OPT_STRIPCR },
+	{ "tabsize",			required_argument,	NULL,	OPT_TSIZE },
+	{ "changed-group-format",	required_argument,	NULL,	OPT_CHANGED_GROUP_FORMAT},
+	{ "suppress-common-lines",	no_argument,		NULL,	OPT_SUPPRESS_COMMON },
+	{ "color",			optional_argument,	NULL,	OPT_COLOR },
+	{ "version",			no_argument,		NULL,	OPT_VERSION},
 	{ NULL,				0,			0,	'\0'}
 };
 
-void usage(void);
-void push_excludes(char *);
-void push_ignore_pats(char *);
-void read_excludes_file(char *file);
-void set_argstr(char **, char **);
+static void checked_regcomp(char const *, regex_t *);
+static void usage(void) __dead2;
+static void conflicting_format(void) __dead2;
+static void push_excludes(char *);
+static void push_ignore_pats(char *);
+static void read_excludes_file(char *file);
+static void set_argstr(char **, char **);
+static char *splice(char *, char *);
+static bool do_color(void);
 
 int
 main(int argc, char **argv)
 {
-	char *ep, **oargv;
-	long  l;
-	int   ch, dflags, lastch, gotstdin, prevoptind, newarg;
+	const char *errstr;
+	char **oargv;
+	int ch, dflags, lastch, gotstdin, prevoptind, newarg;
 
 	oargv = argv;
 	gotstdin = 0;
@@ -92,6 +135,10 @@ main(int argc, char **argv)
 	lastch = '\0';
 	prevoptind = 1;
 	newarg = 1;
+	diff_context = 3;
+	diff_format = D_UNSET;
+#define	FORMAT_MISMATCHED(type)	\
+	(diff_format != D_UNSET && diff_format != (type))
 	while ((ch = getopt_long(argc, argv, OPTIONS, longopts, NULL)) != -1) {
 		switch (ch) {
 		case '0': case '1': case '2': case '3': case '4':
@@ -112,30 +159,53 @@ main(int argc, char **argv)
 			break;
 		case 'C':
 		case 'c':
+			if (FORMAT_MISMATCHED(D_CONTEXT))
+				conflicting_format();
+			cflag = true;
 			diff_format = D_CONTEXT;
 			if (optarg != NULL) {
-				l = strtol(optarg, &ep, 10);
-				if (*ep != '\0' || l < 0 || l >= INT_MAX)
+				diff_context = (int) strtonum(optarg,
+				    1, INT_MAX, &errstr);
+				if (errstr != NULL) {
+					warnx("context size is %s: %s",
+					    errstr, optarg);
 					usage();
-				diff_context = (int)l;
-			} else
-				diff_context = 3;
+				}
+			}
 			break;
 		case 'd':
 			dflags |= D_MINIMAL;
 			break;
 		case 'D':
+			if (FORMAT_MISMATCHED(D_IFDEF))
+				conflicting_format();
 			diff_format = D_IFDEF;
 			ifdefname = optarg;
 			break;
 		case 'e':
+			if (FORMAT_MISMATCHED(D_EDIT))
+				conflicting_format();
 			diff_format = D_EDIT;
 			break;
 		case 'f':
+			if (FORMAT_MISMATCHED(D_REVERSE))
+				conflicting_format();
 			diff_format = D_REVERSE;
+			break;
+		case 'H':
+			/* ignore but needed for compatibility with GNU diff */
 			break;
 		case 'h':
 			/* silently ignore for backwards compatibility */
+			break;
+		case 'B':
+			dflags |= D_SKIPBLANKLINES;
+			break;
+		case 'F':
+			if (dflags & D_PROTOTYPE)
+				conflicting_format();
+			dflags |= D_MATCHLAST;
+			most_recent_pat = xstrdup(optarg);
 			break;
 		case 'I':
 			push_ignore_pats(optarg);
@@ -151,52 +221,70 @@ main(int argc, char **argv)
 			else
 				usage();
 			break;
+		case 'l':
+			dflags |= D_PAGINATION;
+			lflag = true;
+			break;
 		case 'N':
-			Nflag = 1;
+			Nflag = true;
 			break;
 		case 'n':
+			if (FORMAT_MISMATCHED(D_NREVERSE))
+				conflicting_format();
 			diff_format = D_NREVERSE;
 			break;
 		case 'p':
+			if (dflags & D_MATCHLAST)
+				conflicting_format();
 			dflags |= D_PROTOTYPE;
 			break;
 		case 'P':
-			Pflag = 1;
+			Pflag = true;
 			break;
 		case 'r':
-			rflag = 1;
+			rflag = true;
 			break;
 		case 'q':
+			if (FORMAT_MISMATCHED(D_BRIEF))
+				conflicting_format();
 			diff_format = D_BRIEF;
 			break;
 		case 'S':
 			start = optarg;
 			break;
 		case 's':
-			sflag = 1;
+			sflag = true;
 			break;
 		case 'T':
-			Tflag = 1;
+			Tflag = true;
 			break;
 		case 't':
 			dflags |= D_EXPANDTABS;
 			break;
 		case 'U':
 		case 'u':
+			if (FORMAT_MISMATCHED(D_UNIFIED))
+				conflicting_format();
 			diff_format = D_UNIFIED;
 			if (optarg != NULL) {
-				l = strtol(optarg, &ep, 10);
-				if (*ep != '\0' || l < 0 || l >= INT_MAX)
+				diff_context = (int) strtonum(optarg,
+				    0, INT_MAX, &errstr);
+				if (errstr != NULL) {
+					warnx("context size is %s: %s",
+					    errstr, optarg);
 					usage();
-				diff_context = (int)l;
-			} else
-				diff_context = 3;
+				}
+			}
 			break;
-        case 'v':
-            printf("%s\n", diff_version);
-            exit(0);
 		case 'w':
 			dflags |= D_IGNOREBLANKS;
+			break;
+		case 'W':
+			width = (int) strtonum(optarg, 1, INT_MAX, &errstr);
+			if (errstr != NULL) {
+				warnx("width is %s: %s", errstr, optarg);
+				usage();
+			}
 			break;
 		case 'X':
 			read_excludes_file(optarg);
@@ -204,6 +292,67 @@ main(int argc, char **argv)
 		case 'x':
 			push_excludes(optarg);
 			break;
+		case 'y':
+			if (FORMAT_MISMATCHED(D_SIDEBYSIDE))
+				conflicting_format();
+			diff_format = D_SIDEBYSIDE;
+			break;
+		case OPT_CHANGED_GROUP_FORMAT:
+			if (FORMAT_MISMATCHED(D_GFORMAT))
+				conflicting_format();
+			diff_format = D_GFORMAT;
+			group_format = optarg;
+			break;
+		case OPT_HELP:
+			help = true;
+			usage();
+			break;
+		case OPT_HORIZON_LINES:
+			break; /* XXX TODO for compatibility with GNU diff3 */
+		case OPT_IGN_FN_CASE:
+			ignore_file_case = true;
+			break;
+		case OPT_NO_IGN_FN_CASE:
+			ignore_file_case = false;
+			break;
+		case OPT_NORMAL:
+			if (FORMAT_MISMATCHED(D_NORMAL))
+				conflicting_format();
+			diff_format = D_NORMAL;
+			break;
+		case OPT_TSIZE:
+			tabsize = (int) strtonum(optarg, 1, INT_MAX, &errstr);
+			if (errstr != NULL) {
+				warnx("tabsize is %s: %s", errstr, optarg);
+				usage();
+			}
+			break;
+		case OPT_STRIPCR:
+			dflags |= D_STRIPCR;
+			break;
+		case OPT_SUPPRESS_COMMON:
+			suppress_common = 1;
+			break;
+		case OPT_COLOR:
+			if (optarg == NULL || strncmp(optarg, "auto", 4) == 0)
+				colorflag = COLORFLAG_AUTO;
+			else if (strncmp(optarg, "always", 6) == 0)
+				colorflag = COLORFLAG_ALWAYS;
+			else if (strncmp(optarg, "never", 5) == 0)
+				colorflag = COLORFLAG_NEVER;
+			else {
+				warnx("unsupported --color value "
+				    "(must be always, auto, or never): "
+				    "%s", optarg);
+				usage();
+			}
+			break;
+		case OPT_NO_DEREFERENCE:
+			noderef = true;
+			break;
+		case OPT_VERSION:
+			printf("%s\n", diff_version);
+			exit(0);
 		default:
 			usage();
 			break;
@@ -212,8 +361,33 @@ main(int argc, char **argv)
 		newarg = optind != prevoptind;
 		prevoptind = optind;
 	}
+	if (diff_format == D_UNSET && (dflags & D_PROTOTYPE) != 0)
+		diff_format = D_CONTEXT;
+	if (diff_format == D_UNSET)
+		diff_format = D_NORMAL;
 	argc -= optind;
 	argv += optind;
+
+	if (do_color()) {
+		char *p;
+		const char *env;
+
+		use_color = true;
+		add_code = "32";
+		del_code = "31";
+		env = getenv("DIFFCOLORS");
+		if (env != NULL && *env != '\0' && (p = strdup(env))) {
+			add_code = p;
+			strsep(&p, ":");
+			if (p != NULL)
+				del_code = p;
+		}
+	}
+
+#ifdef __OpenBSD__
+	if (pledge("stdio rpath tmppath", NULL) == -1)
+		err(2, "pledge");
+#endif
 
 	/*
 	 * Do sanity checks, fill in stb1 and stb2 and call the appropriate
@@ -221,29 +395,38 @@ main(int argc, char **argv)
 	 */
 	if (argc != 2)
 		usage();
-	if (ignore_pats != NULL) {
-		char buf[BUFSIZ];
-		int error;
-
-		if ((error = regcomp(&ignore_re, ignore_pats,
-				     REG_NEWLINE | REG_EXTENDED)) != 0) {
-			regerror(error, &ignore_re, buf, sizeof(buf));
-			if (*ignore_pats != '\0')
-				errx(2, "%s: %s", ignore_pats, buf);
-			else
-				errx(2, "%s", buf);
-		}
-	}
+	checked_regcomp(ignore_pats, &ignore_re);
+	checked_regcomp(most_recent_pat, &most_recent_re);
 	if (strcmp(argv[0], "-") == 0) {
 		fstat(STDIN_FILENO, &stb1);
 		gotstdin = 1;
-	} else if (stat(argv[0], &stb1) != 0)
-		err(2, "%s", argv[0]);
+	} else if (stat(argv[0], &stb1) != 0) {
+		if (!Nflag || errno != ENOENT)
+			err(2, "%s", argv[0]);
+		dflags |= D_EMPTY1;
+		memset(&stb1, 0, sizeof(struct stat));
+	}
+
 	if (strcmp(argv[1], "-") == 0) {
 		fstat(STDIN_FILENO, &stb2);
 		gotstdin = 1;
-	} else if (stat(argv[1], &stb2) != 0)
-		err(2, "%s", argv[1]);
+	} else if (stat(argv[1], &stb2) != 0) {
+		if (!Nflag || errno != ENOENT)
+			err(2, "%s", argv[1]);
+		dflags |= D_EMPTY2;
+		memset(&stb2, 0, sizeof(stb2));
+		stb2.st_mode = stb1.st_mode;
+	}
+
+	if (dflags & D_EMPTY1 && dflags & D_EMPTY2){
+		warn("%s", argv[0]);
+		warn("%s", argv[1]);
+		exit(2);
+	}
+
+	if (stb1.st_mode == 0)
+		stb1.st_mode = stb2.st_mode;
+
 	if (gotstdin && (S_ISDIR(stb1.st_mode) || S_ISDIR(stb2.st_mode)))
 		errx(2, "can't compare - to a directory");
 	set_argstr(oargv, argv);
@@ -262,13 +445,34 @@ main(int argc, char **argv)
 			if (stat(argv[1], &stb2) == -1)
 				err(2, "%s", argv[1]);
 		}
-		print_status(diffreg(argv[0], argv[1], dflags), argv[0], argv[1],
-		    "");
+		print_status(diffreg(argv[0], argv[1], dflags, 1), argv[0],
+		    argv[1], "");
 	}
+	if (fflush(stdout) != 0)
+		err(2, "stdout");
 	exit(status);
 }
 
-void
+static void
+checked_regcomp(char const *pattern, regex_t *comp)
+{
+	char buf[BUFSIZ];
+	int error;
+
+	if (pattern == NULL)
+		return;
+
+	error = regcomp(comp, pattern, REG_NEWLINE | REG_EXTENDED);
+	if (error != 0) {
+		regerror(error, comp, buf, sizeof(buf));
+		if (*pattern != '\0')
+			errx(2, "%s: %s", pattern, buf);
+		else
+			errx(2, "%s", buf);
+	}
+}
+
+static void
 set_argstr(char **av, char **ave)
 {
 	size_t argsize;
@@ -288,25 +492,27 @@ set_argstr(char **av, char **ave)
 /*
  * Read in an excludes file and push each line.
  */
-void
+static void
 read_excludes_file(char *file)
 {
 	FILE *fp;
-	char *buf, *pattern;
-	size_t len;
+	char *pattern = NULL;
+	size_t blen = 0;
+	ssize_t len;
 
 	if (strcmp(file, "-") == 0)
 		fp = stdin;
 	else if ((fp = fopen(file, "r")) == NULL)
 		err(2, "%s", file);
-	while ((buf = fgetln(fp, &len)) != NULL) {
-		if (buf[len - 1] == '\n')
-			len--;
-		pattern = xmalloc(len + 1);
-		memcpy(pattern, buf, len);
-		pattern[len] = '\0';
+	while ((len = getline(&pattern, &blen, fp)) >= 0) {
+		if ((len > 0) && (pattern[len - 1] == '\n'))
+			pattern[len - 1] = '\0';
 		push_excludes(pattern);
+		/* we allocate a new string per line */
+		pattern = NULL;
+		blen = 0;
 	}
+	free(pattern);
 	if (strcmp(file, "-") != 0)
 		fclose(fp);
 }
@@ -314,7 +520,7 @@ read_excludes_file(char *file)
 /*
  * Push a pattern onto the excludes list.
  */
-void
+static void
 push_excludes(char *pattern)
 {
 	struct excludes *entry;
@@ -325,7 +531,7 @@ push_excludes(char *pattern)
 	excludes_list = entry;
 }
 
-void
+static void
 push_ignore_pats(char *pattern)
 {
 	size_t len;
@@ -342,16 +548,13 @@ push_ignore_pats(char *pattern)
 }
 
 void
-print_only(const char *path, size_t dirlen, const char *entry)
-{
-	if (dirlen > 1)
-		dirlen--;
-	printf("Only in %.*s: %s\n", (int)dirlen, path, entry);
-}
-
-void
 print_status(int val, char *path1, char *path2, const char *entry)
 {
+	if (label[0] != NULL)
+		path1 = label[0];
+	if (label[1] != NULL)
+		path2 = label[1];
+
 	switch (val) {
 	case D_BINARY:
 		printf("Binary files %s%s and %s%s differ\n",
@@ -383,20 +586,84 @@ print_status(int val, char *path1, char *path2, const char *entry)
 		printf("File %s%s is not a regular file or directory and was skipped\n",
 		    path2, entry);
 		break;
+	case D_ERROR:
+		break;
 	}
 }
 
-void
+static void
 usage(void)
 {
-	(void)fprintf(stderr,
-	    "usage: diff [-abdipTtw] [-c | -e | -f | -n | -q | -u] [-I pattern] [-L label]\n"
-	    "            file1 file2\n"
-	    "       diff [-abdipTtw] [-I pattern] [-L label] -C number file1 file2\n"
-	    "       diff [-abditw] [-I pattern] -D string file1 file2\n"
-	    "       diff [-abdipTtw] [-I pattern] [-L label] -U number file1 file2\n"
-	    "       diff [-abdiNPprsTtw] [-c | -e | -f | -n | -q | -u] [-I pattern]\n"
-	    "            [-L label] [-S name] [-X file] [-x pattern] dir1 dir2\n");
+	(void)fprintf(help ? stdout : stderr,
+	    "usage: diff [-aBbdilpTtw] [-c | -e | -f | -n | -q | -u] [--ignore-case]\n"
+	    "            [--no-ignore-case] [--normal] [--strip-trailing-cr] [--tabsize]\n"
+	    "            [-I pattern] [-F pattern] [-L label] file1 file2\n"
+	    "       diff [-aBbdilpTtw] [-I pattern] [-L label] [--ignore-case]\n"
+	    "            [--no-ignore-case] [--normal] [--strip-trailing-cr] [--tabsize]\n"
+	    "            [-F pattern] -C number file1 file2\n"
+	    "       diff [-aBbdiltw] [-I pattern] [--ignore-case] [--no-ignore-case]\n"
+	    "            [--normal] [--strip-trailing-cr] [--tabsize] -D string file1 file2\n"
+	    "       diff [-aBbdilpTtw] [-I pattern] [-L label] [--ignore-case]\n"
+	    "            [--no-ignore-case] [--normal] [--tabsize] [--strip-trailing-cr]\n"
+	    "            [-F pattern] -U number file1 file2\n"
+	    "       diff [-aBbdilNPprsTtw] [-c | -e | -f | -n | -q | -u] [--ignore-case]\n"
+	    "            [--no-ignore-case] [--normal] [--tabsize] [-I pattern] [-L label]\n"
+	    "            [-F pattern] [-S name] [-X file] [-x pattern] dir1 dir2\n"
+	    "       diff [-aBbditwW] [--expand-tabs] [--ignore-all-space]\n"
+	    "            [--ignore-blank-lines] [--ignore-case] [--minimal]\n"
+	    "            [--no-ignore-file-name-case] [--strip-trailing-cr]\n"
+	    "            [--suppress-common-lines] [--tabsize] [--text] [--width]\n"
+	    "            -y | --side-by-side file1 file2\n"
+	    "       diff [--help] [--version]\n");
 
-	exit(2);
+	if (help)
+		exit(0);
+	else
+		exit(2);
+}
+
+static void
+conflicting_format(void)
+{
+
+	fprintf(stderr, "error: conflicting output format options.\n");
+	usage();
+}
+
+static bool
+do_color(void)
+{
+	const char *p, *p2;
+
+	switch (colorflag) {
+	case COLORFLAG_AUTO:
+		p = getenv("CLICOLOR");
+		p2 = getenv("COLORTERM");
+		if ((p != NULL && *p != '\0') || (p2 != NULL && *p2 != '\0'))
+			return isatty(STDOUT_FILENO);
+		break;
+	case COLORFLAG_ALWAYS:
+		return (true);
+	case COLORFLAG_NEVER:
+		return (false);
+	}
+
+	return (false);
+}
+
+static char *
+splice(char *dir, char *path)
+{
+	char *tail, *buf;
+	size_t dirlen;
+
+	dirlen = strlen(dir);
+	while (dirlen != 0 && dir[dirlen - 1] == '/')
+	    dirlen--;
+	if ((tail = strrchr(path, '/')) == NULL)
+		tail = path;
+	else
+		tail++;
+	xasprintf(&buf, "%.*s/%s", (int)dirlen, dir, tail);
+	return (buf);
 }

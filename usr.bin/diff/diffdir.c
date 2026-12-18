@@ -1,7 +1,7 @@
-/*	$OpenBSD: diffdir.c,v 1.47 2019/01/25 00:19:26 millert Exp $	*/
+/*	$OpenBSD: diffdir.c,v 1.45 2015/10/05 20:15:00 millert Exp $	*/
 
 /*
- * Copyright (c) 2003, 2010 Todd C. Miller <millert@openbsd.org>
+ * Copyright (c) 2003, 2010 Todd C. Miller <Todd.Miller@courtesan.com>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -21,26 +21,90 @@
  */
 
 #include <sys/stat.h>
+#include <sys/tree.h>
 
 #include <dirent.h>
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <fnmatch.h>
-#include <paths.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <limits.h>
 
 #include "diff.h"
-#include "xmalloc.h"
 
 static int selectfile(const struct dirent *);
-static void diffit(struct dirent *, char *, size_t, char *, size_t, int);
+static void diffit(struct dirent *, char *, size_t, struct dirent *,
+	char *, size_t, int);
+static void print_only(const char *, size_t, const char *);
 
-#define d_status	d_type		/* we need to store status for -l */
+struct inode {
+	dev_t dev;
+	ino_t ino;
+	RB_ENTRY(inode) entry;
+};
+
+static int
+inodecmp(struct inode *a, struct inode *b)
+{
+	return (a->dev < b->dev ? -1 : a->dev > b->dev ? 1 :
+	    a->ino < b->ino ? -1 : a->ino > b->ino ? 1 : 0);
+}
+
+RB_HEAD(inodetree, inode);
+static struct inodetree v1 = RB_INITIALIZER(&v1);
+static struct inodetree v2 = RB_INITIALIZER(&v2);
+RB_PROTOTYPE_STATIC(inodetree, inode, entry, inodecmp);
+RB_GENERATE_STATIC(inodetree, inode, entry, inodecmp);
+
+static int
+vscandir(struct inodetree *tree, struct inode **inop,
+    const char *path, struct dirent ***dirp,
+    int (*selectf)(const struct dirent *),
+    int (*comparf)(const struct dirent **, const struct dirent **))
+{
+	struct stat sb;
+	struct inode *ino = NULL;
+	int fd = -1, ret, serrno;
+
+	if ((fd = open(path, O_DIRECTORY | O_RDONLY)) < 0 ||
+	    (ino = calloc(1, sizeof(*ino))) == NULL ||
+	    fstat(fd, &sb) != 0)
+		goto fail;
+	ino->dev = sb.st_dev;
+	ino->ino = sb.st_ino;
+	if (RB_FIND(inodetree, tree, ino)) {
+		free(ino);
+		close(fd);
+		warnx("%s: Directory loop detected", path);
+		*dirp = NULL;
+		return (0);
+	}
+	if ((ret = scandir(path, dirp, selectf, comparf)) < 0)
+		goto fail;
+	RB_INSERT(inodetree, tree, ino);
+	close(fd);
+	*inop = ino;
+	return (ret);
+fail:
+	serrno = errno;
+	if (ino != NULL)
+		free(ino);
+	if (fd >= 0)
+		close(fd);
+	errno = serrno;
+	return (-1);
+}
+
+static void
+leavedir(struct inodetree *tree, struct inode *ino)
+{
+	RB_REMOVE(inodetree, tree, ino);
+	free(ino);
+}
 
 /*
  * Diff directory traversal. Will be called recursively if -r was specified.
@@ -48,11 +112,14 @@ static void diffit(struct dirent *, char *, size_t, char *, size_t, int);
 void
 diffdir(char *p1, char *p2, int flags)
 {
-	struct dirent *dent1, **dp1, **edp1 = NULL, **dirp1 = NULL;
-	struct dirent *dent2, **dp2, **edp2 = NULL, **dirp2 = NULL;
+	struct dirent *dent1, **dp1, **edp1, **dirp1 = NULL;
+	struct dirent *dent2, **dp2, **edp2, **dirp2 = NULL;
+	struct inode *ino1 = NULL, *ino2 = NULL;
 	size_t dirlen1, dirlen2;
 	char path1[PATH_MAX], path2[PATH_MAX];
 	int pos;
+
+	edp1 = edp2 = NULL;
 
 	dirlen1 = strlcpy(path1, *p1 ? p1 : ".", sizeof(path1));
 	if (dirlen1 >= sizeof(path1) - 1) {
@@ -60,26 +127,22 @@ diffdir(char *p1, char *p2, int flags)
 		status |= 2;
 		return;
 	}
-	if (path1[dirlen1 - 1] != '/') {
-		path1[dirlen1++] = '/';
-		path1[dirlen1] = '\0';
-	}
+	while (dirlen1 > 1 && path1[dirlen1 - 1] == '/')
+		path1[--dirlen1] = '\0';
 	dirlen2 = strlcpy(path2, *p2 ? p2 : ".", sizeof(path2));
 	if (dirlen2 >= sizeof(path2) - 1) {
 		warnc(ENAMETOOLONG, "%s", p2);
 		status |= 2;
 		return;
 	}
-	if (path2[dirlen2 - 1] != '/') {
-		path2[dirlen2++] = '/';
-		path2[dirlen2] = '\0';
-	}
+	while (dirlen2 > 1 && path2[dirlen2 - 1] == '/')
+		path2[--dirlen2] = '\0';
 
 	/*
 	 * Get a list of entries in each directory, skipping "excluded" files
 	 * and sorting alphabetically.
 	 */
-	pos = scandir(path1, &dirp1, selectfile, alphasort);
+	pos = vscandir(&v1, &ino1, path1, &dirp1, selectfile, alphasort);
 	if (pos == -1) {
 		if (errno == ENOENT && (Nflag || Pflag)) {
 			pos = 0;
@@ -91,7 +154,7 @@ diffdir(char *p1, char *p2, int flags)
 	dp1 = dirp1;
 	edp1 = dirp1 + pos;
 
-	pos = scandir(path2, &dirp2, selectfile, alphasort);
+	pos = vscandir(&v2, &ino2, path2, &dirp2, selectfile, alphasort);
 	if (pos == -1) {
 		if (errno == ENOENT && Nflag) {
 			pos = 0;
@@ -114,6 +177,18 @@ diffdir(char *p1, char *p2, int flags)
 	}
 
 	/*
+	 * Append separator so children's names can be appended directly.
+	 */
+	if (path1[dirlen1 - 1] != '/') {
+		path1[dirlen1++] = '/';
+		path1[dirlen1] = '\0';
+	}
+	if (path2[dirlen2 - 1] != '/') {
+		path2[dirlen2++] = '/';
+		path2[dirlen2] = '\0';
+	}
+
+	/*
 	 * Iterate through the two directory lists, diffing as we go.
 	 */
 	while (dp1 != edp1 || dp2 != edp2) {
@@ -121,17 +196,18 @@ diffdir(char *p1, char *p2, int flags)
 		dent2 = dp2 != edp2 ? *dp2 : NULL;
 
 		pos = dent1 == NULL ? 1 : dent2 == NULL ? -1 :
-		    strcmp(dent1->d_name, dent2->d_name);
+		    ignore_file_case ? strcasecmp(dent1->d_name, dent2->d_name) :
+		    strcmp(dent1->d_name, dent2->d_name) ;
 		if (pos == 0) {
 			/* file exists in both dirs, diff it */
-			diffit(dent1, path1, dirlen1, path2, dirlen2, flags);
+			diffit(dent1, path1, dirlen1, dent2, path2, dirlen2, flags);
 			dp1++;
 			dp2++;
 		} else if (pos < 0) {
 			/* file only in first dir, only diff if -N */
 			if (Nflag) {
-				diffit(dent1, path1, dirlen1, path2, dirlen2,
-				    flags);
+				diffit(dent1, path1, dirlen1, dent2, path2,
+					dirlen2, flags);
 			} else {
 				print_only(path1, dirlen1, dent1->d_name);
 				status |= 1;
@@ -139,10 +215,10 @@ diffdir(char *p1, char *p2, int flags)
 			dp1++;
 		} else {
 			/* file only in second dir, only diff if -N or -P */
-			if (Nflag || Pflag) {
-				diffit(dent2, path1, dirlen1, path2, dirlen2,
-				    flags);
-			} else {
+			if (Nflag || Pflag)
+				diffit(dent2, path1, dirlen1, dent1, path2,
+					dirlen2, flags);
+			else {
 				print_only(path2, dirlen2, dent2->d_name);
 				status |= 1;
 			}
@@ -152,11 +228,15 @@ diffdir(char *p1, char *p2, int flags)
 
 closem:
 	if (dirp1 != NULL) {
+		if (ino1 != NULL)
+			leavedir(&v1, ino1);
 		for (dp1 = dirp1; dp1 < edp1; dp1++)
 			free(*dp1);
 		free(dirp1);
 	}
 	if (dirp2 != NULL) {
+		if (ino2 != NULL)
+			leavedir(&v2, ino2);
 		for (dp2 = dirp2; dp2 < edp2; dp2++)
 			free(*dp2);
 		free(dirp2);
@@ -167,33 +247,103 @@ closem:
  * Do the actual diff by calling either diffreg() or diffdir().
  */
 static void
-diffit(struct dirent *dp, char *path1, size_t plen1, char *path2, size_t plen2,
-    int flags)
+diffit(struct dirent *dp, char *path1, size_t plen1, struct dirent *dp2,
+	char *path2, size_t plen2, int flags)
 {
+	int rc;
+
 	flags |= D_HEADER;
 	strlcpy(path1 + plen1, dp->d_name, PATH_MAX - plen1);
-	if (stat(path1, &stb1) != 0) {
-		if (!(Nflag || Pflag) || errno != ENOENT) {
-			warn("%s", path1);
+
+	/*
+	 * If we are ignoring file case, use dent2s name here if both names are
+	 * the same apart from case.
+	 */
+	if (ignore_file_case && dp2 != NULL &&
+	    strcasecmp(dp->d_name, dp2->d_name) == 0)
+		strlcpy(path2 + plen2, dp2->d_name, PATH_MAX - plen2);
+	else
+		strlcpy(path2 + plen2, dp->d_name, PATH_MAX - plen2);
+
+	if (noderef) {
+		if (lstat(path1, &stb1) != 0) {
+			if (!(Nflag || Pflag) || errno != ENOENT) {
+				warn("%s", path1);
+				return;
+			}
+			flags |= D_EMPTY1;
+			memset(&stb1, 0, sizeof(stb1));
+		}
+		if (lstat(path2, &stb2) != 0) {
+			if (!Nflag || errno != ENOENT) {
+				warn("%s", path2);
+				return;
+			}
+			flags |= D_EMPTY2;
+			memset(&stb2, 0, sizeof(stb2));
+			stb2.st_mode = stb1.st_mode;
+		}
+		if (stb1.st_mode == 0)
+			stb1.st_mode = stb2.st_mode;
+		if (S_ISLNK(stb1.st_mode) || S_ISLNK(stb2.st_mode)) {
+			if  (S_ISLNK(stb1.st_mode) && S_ISLNK(stb2.st_mode)) {
+				char buf1[PATH_MAX];
+				char buf2[PATH_MAX];
+				ssize_t len1 = 0;
+				ssize_t len2 = 0;
+
+				len1 = readlink(path1, buf1, sizeof(buf1));
+				len2 = readlink(path2, buf2, sizeof(buf2));
+
+				if (len1 < 0 || len2 < 0) {
+					perror("reading links");
+					return;
+				}
+				buf1[len1] = '\0';
+				buf2[len2] = '\0';
+
+				if (len1 != len2 || strncmp(buf1, buf2, len1) != 0) {
+					printf("Symbolic links %s and %s differ\n",
+						path1, path2);
+					status |= 1;
+				}
+
+				return;
+			}
+
+			printf("File %s is a %s while file %s is a %s\n",
+				path1, S_ISLNK(stb1.st_mode) ? "symbolic link" :
+					(S_ISDIR(stb1.st_mode) ? "directory" :
+					(S_ISREG(stb1.st_mode) ? "file" : "error")),
+				path2, S_ISLNK(stb2.st_mode) ? "symbolic link" :
+					(S_ISDIR(stb2.st_mode) ? "directory" :
+					(S_ISREG(stb2.st_mode) ? "file" : "error")));
+			status |= 1;
 			return;
 		}
-		flags |= D_EMPTY1;
-		memset(&stb1, 0, sizeof(stb1));
-	}
-
-	strlcpy(path2 + plen2, dp->d_name, PATH_MAX - plen2);
-	if (stat(path2, &stb2) != 0) {
-		if (!Nflag || errno != ENOENT) {
-			warn("%s", path2);
-			return;
+	} else {
+		if (stat(path1, &stb1) != 0) {
+			if (!(Nflag || Pflag) || errno != ENOENT) {
+				warn("%s", path1);
+				return;
+			}
+			flags |= D_EMPTY1;
+			memset(&stb1, 0, sizeof(stb1));
 		}
-		flags |= D_EMPTY2;
-		memset(&stb2, 0, sizeof(stb2));
-		stb2.st_mode = stb1.st_mode;
+		if (stat(path2, &stb2) != 0) {
+			if (!Nflag || errno != ENOENT) {
+				warn("%s", path2);
+				return;
+			}
+			flags |= D_EMPTY2;
+			memset(&stb2, 0, sizeof(stb2));
+			stb2.st_mode = stb1.st_mode;
+		}
+		if (stb1.st_mode == 0)
+			stb1.st_mode = stb2.st_mode;
 	}
-	if (stb1.st_mode == 0)
-		stb1.st_mode = stb2.st_mode;
-
+	if (stb1.st_dev == stb2.st_dev && stb1.st_ino == stb2.st_ino)
+		return;
 	if (S_ISDIR(stb1.st_mode) && S_ISDIR(stb2.st_mode)) {
 		if (rflag)
 			diffdir(path1, path2, flags);
@@ -203,12 +353,12 @@ diffit(struct dirent *dp, char *path1, size_t plen1, char *path2, size_t plen2,
 		return;
 	}
 	if (!S_ISREG(stb1.st_mode) && !S_ISDIR(stb1.st_mode))
-		dp->d_status = D_SKIPPED1;
+		rc = D_SKIPPED1;
 	else if (!S_ISREG(stb2.st_mode) && !S_ISDIR(stb2.st_mode))
-		dp->d_status = D_SKIPPED2;
+		rc = D_SKIPPED2;
 	else
-		dp->d_status = diffreg(path1, path2, flags);
-	print_status(dp->d_status, path1, path2, "");
+		rc = diffreg(path1, path2, flags, 0);
+	print_status(rc, path1, path2, "");
 }
 
 /*
@@ -234,4 +384,12 @@ selectfile(const struct dirent *dp)
 			return (0);
 
 	return (1);
+}
+
+void
+print_only(const char *path, size_t dirlen, const char *entry)
+{
+	if (dirlen > 1)
+		dirlen--;
+	printf("Only in %.*s: %s\n", (int)dirlen, path, entry);
 }

@@ -1,6 +1,8 @@
-/*	$OpenBSD: diff.h,v 1.35 2024/05/21 05:00:48 jsg Exp $	 */
+/*	$OpenBSD: diff.h,v 1.34 2020/11/01 18:16:08 jcs Exp $	*/
 
-/*
+/*-
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
  * Copyright (c) 1991, 1993
  *	The Regents of the University of California.  All rights reserved.
  *
@@ -27,11 +29,11 @@
  * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
- *
- *	@(#)diff.h	8.1 (Berkeley) 6/6/93
  */
 
 #include <sys/types.h>
+
+#include <stdbool.h>
 #include <regex.h>
 
 /*
@@ -46,6 +48,10 @@
 #define	D_NREVERSE	5	/* Reverse ed script with numbered
 				   lines and no trailing . */
 #define	D_BRIEF		6	/* Say if the files differ */
+#define	D_GFORMAT	7	/* Diff with defined changed group format */
+#define D_SIDEBYSIDE    8	/* Side by side */
+
+#define	D_UNSET		-2
 
 /*
  * Output flags
@@ -57,13 +63,17 @@
 /*
  * Command line flags
  */
-#define D_FORCEASCII	0x008	/* Treat file as ascii regardless of content */
-#define D_FOLDBLANKS	0x010	/* Treat all white space as equal */
-#define D_MINIMAL	0x020	/* Make diff as small as possible */
-#define D_IGNORECASE	0x040	/* Case-insensitive matching */
-#define D_PROTOTYPE	0x080	/* Display C function prototype */
-#define D_EXPANDTABS	0x100	/* Expand tabs to spaces */
-#define D_IGNOREBLANKS	0x200	/* Ignore white space changes */
+#define D_FORCEASCII		0x008	/* Treat file as ascii regardless of content */
+#define D_FOLDBLANKS		0x010	/* Treat all white space as equal */
+#define D_MINIMAL		0x020	/* Make diff as small as possible */
+#define D_IGNORECASE		0x040	/* Case-insensitive matching */
+#define D_PROTOTYPE		0x080	/* Display C function prototype */
+#define D_EXPANDTABS		0x100	/* Expand tabs to spaces */
+#define D_IGNOREBLANKS		0x200	/* Ignore white space changes */
+#define D_STRIPCR		0x400	/* Strip trailing cr */
+#define D_SKIPBLANKLINES	0x800	/* Skip blank lines */
+#define D_MATCHLAST		0x1000	/* Display last line matching provided regex */
+#define D_PAGINATION		0x2000  /* Paginate via pr(1) */
 
 /*
  * Status values for print_status() and diffreg() return values
@@ -75,21 +85,32 @@
 #define	D_MISMATCH2	4	/* path1 was a file, path2 a dir */
 #define	D_SKIPPED1	5	/* path1 was a special file */
 #define	D_SKIPPED2	6	/* path2 was a special file */
+#define	D_ERROR		7	/* A file access error occurred */
+
+/*
+ * Color options
+ */
+#define COLORFLAG_NEVER		0
+#define COLORFLAG_AUTO		1
+#define COLORFLAG_ALWAYS	2
 
 struct excludes {
 	char *pattern;
 	struct excludes *next;
 };
 
-extern int	Nflag, Pflag, rflag, sflag, Tflag;
-extern int	diff_format, diff_context, status;
-extern char	*start, *ifdefname, *diffargs, *label[2], *ignore_pats;
-extern struct	stat stb1, stb2;
-extern struct	excludes *excludes_list;
-extern regex_t	ignore_re;
+extern bool	 lflag, Nflag, Pflag, rflag, sflag, Tflag, cflag;
+extern bool	 ignore_file_case, suppress_common, use_color, noderef;
+extern int	 diff_format, diff_context, status;
+extern int	 tabsize, width;
+extern char	*start, *ifdefname, *diffargs, *label[2];
+extern char	*ignore_pats, *most_recent_pat;
+extern char	*group_format;
+extern const char	*add_code, *del_code;
+extern struct stat stb1, stb2;
+extern struct excludes *excludes_list;
+extern regex_t	 ignore_re, most_recent_re;
 
-char	*splice(char *, char *);
-int	diffreg(char *, char *, int);
-void	diffdir(char *, char *, int);
-void	print_only(const char *, size_t, const char *);
-void	print_status(int, char *, char *, const char *);
+int	 diffreg(char *, char *, int, int);
+void	 diffdir(char *, char *, int);
+void	 print_status(int, char *, char *, const char *);
