@@ -85,6 +85,7 @@ typedef struct {
 	uint32_t	 nlink;		/* number of links to this entry */
 	enum fi_flags	 flags;		/* flags used by fs specific code */
 	void		*param;		/* for use by individual fs impls */
+	uint32_t	 file_flags;	/* target filesystem flags */
 	struct stat	 st;		/* stat entry */
 } fsinode;
 
