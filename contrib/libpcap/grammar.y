@@ -96,15 +96,10 @@ struct rtentry;
 #include "grammar.h"
 #include "scanner.h"
 
-/*
- * TODO(tuxillo): Upstream this change to libpcap since our pfvar.h headers
- * are in a different path.
- *
- */
-#ifdef HAVE_NET_PF_PFVAR_H
+#ifdef HAVE_NET_PFVAR_H
 #include <net/if.h>
-#include <net/pf/pfvar.h>
-#include <net/pf/if_pflog.h>
+#include <net/pfvar.h>
+#include <net/if_pflog.h>
 #endif
 #include "llc.h"
 #include "ieee80211.h"
