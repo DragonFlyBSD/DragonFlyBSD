@@ -1,5 +1,5 @@
-/*	$NetBSD: complete.c,v 1.11 2020/07/04 09:59:07 lukem Exp $	*/
-/*	from	NetBSD: complete.c,v 1.47 2019/01/28 12:04:16 christos Exp	*/
+/*	$NetBSD: complete.c,v 1.12 2026/02/08 07:11:12 lukem Exp $	*/
+/*	from	NetBSD: complete.c,v 1.48 2024/09/25 16:53:58 christos Exp	*/
 
 /*-
  * Copyright (c) 1997-2009 The NetBSD Foundation, Inc.
@@ -36,7 +36,7 @@
 
 #include <sys/cdefs.h>
 #ifndef lint
-__RCSID(" NetBSD: complete.c,v 1.47 2019/01/28 12:04:16 christos Exp  ");
+__RCSID(" NetBSD: complete.c,v 1.48 2024/09/25 16:53:58 christos Exp  ");
 #endif /* not lint */
 
 /*
@@ -356,7 +356,7 @@ complete_remote(char *word, int list)
  * Generic complete routine
  */
 unsigned char
-complete(EditLine *cel, int ch)
+complete(EditLine *cel, int ch __unused)
 {
 	static char word[FTPBUFLEN];
 	static size_t lastc_argc, lastc_argo;
