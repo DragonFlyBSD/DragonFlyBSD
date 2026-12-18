@@ -53,7 +53,6 @@ CRUNCH_ALIAS_rm=	unlink
 
 # Programs from 'usr.bin'
 #
-# Ignore diff3: a shell script that invokes /libexec/diff3prog
 CRUNCH_SRCDIRS+=	usr.bin
 CRUNCH_PATH_usr.bin=	${.CURDIR}/../..
 CRUNCH_PROGS_usr.bin=	\
@@ -67,6 +66,7 @@ CRUNCH_PROGS_usr.bin=	\
 	cpio		\
 	cut		\
 	diff		\
+	diff3		\
 	dirname		\
 	du		\
 	env		\
