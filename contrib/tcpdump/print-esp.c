@@ -442,11 +442,7 @@ espprint_decode_encalgo(netdissect_options *ndo,
 		p = strstr(decode, "-cbc");
 		*p = '\0';
 	}
-	if (ascii_strcasecmp(decode, "3des") == 0)
-	    evp = EVP_get_cipherbyname(SN_des_ede3_cbc);
-	else
-	    evp = EVP_get_cipherbyname(decode);
-
+	evp = EVP_get_cipherbyname(decode);
 
 	if (!evp) {
 		(*ndo->ndo_warning)(ndo, "failed to find cipher algo %s\n", decode);
@@ -685,6 +681,7 @@ static void esp_init(netdissect_options *ndo _U_)
 #if !defined(OPENSSL_API_COMPAT) || OPENSSL_API_COMPAT < 0x10100000L
 	OpenSSL_add_all_algorithms();
 #endif
+	EVP_add_cipher_alias(SN_des_ede3_cbc, "3des");
 }
 USES_APPLE_RST
 
