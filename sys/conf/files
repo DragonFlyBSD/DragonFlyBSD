@@ -1927,6 +1927,8 @@ dev/video/cxm/cxm_msp34xxx.c	optional cxm pci
 dev/video/cxm/cxm_saa7115.c	optional cxm pci
 dev/video/cxm/cxm_tuner.c	optional cxm pci
 dev/video/vga/vga_switcheroo.c	optional vga_switcheroo
+dev/video/video/video.c		optional video
+dev/video/video/video_if.m	optional video
 dev/netif/dc/if_dc.c		optional dc
 dev/netif/de/if_de.c		optional de
 dev/netif/pcn/if_pcn.c		optional pcn
@@ -3043,6 +3045,7 @@ bus/u4b/template/usb_template_serialnet.c optional usb_template
 #
 bus/u4b/audio/uaudio.c			optional snd_uaudio
 bus/u4b/audio/uaudio_pcm.c		optional snd_uaudio
+bus/u4b/video/uvideo.c			optional uvideo
 
 #
 # Amazon EC2 support

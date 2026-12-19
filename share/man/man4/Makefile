@@ -374,12 +374,14 @@ MAN=	aac.4 \
 	usfs.4 \
 	uslcom.4 \
 	u3g.4 \
+	uvideo.4 \
 	uvisor.4 \
 	uvscom.4 \
 	vga.4 \
 	vga_switcheroo.4 \
 	vge.4 \
 	viapm.4 \
+	video.4 \
 	vinum.4 \
 	virtio.4 \
 	virtio_balloon.4 \
