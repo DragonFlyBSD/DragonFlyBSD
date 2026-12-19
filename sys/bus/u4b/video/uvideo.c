@@ -17,6 +17,7 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  *
  * Ported from OpenBSD to FreeBSD by Baptiste Daroussin <bapt@FreeBSD.org>
+ * Ported from FreeBSD to FragonFly by Michael Neumann <mneumann@ntecs.de>
  */
 
 /*
@@ -34,21 +35,19 @@
 #include <sys/lock.h>
 #include <sys/malloc.h>
 #include <sys/module.h>
-#include <sys/mutex.h>
 #include <sys/proc.h>
 #include <sys/limits.h>
 #include <sys/sysctl.h>
 #include <sys/uio.h>
-#include <sys/rwlock.h>
 
-#include <dev/usb/usb.h>
-#include <dev/usb/usbdi.h>
-#include <dev/usb/usbdi_util.h>
-#include <dev/usb/usb_request.h>
+#include <bus/u4b/usb.h>
+#include <bus/u4b/usbdi.h>
+#include <bus/u4b/usbdi_util.h>
+#include <bus/u4b/usb_request.h>
 #include "usbdevs.h"
 
-#include <dev/usb/video/uvideo.h>
-#include <dev/video/video.h>
+#include <bus/u4b/video/uvideo.h>
+#include <dev/video/video/video.h>
 
 #include "video_if.h"
 #include "opt_acpi.h"
@@ -60,16 +59,19 @@
 #endif
 
 #define	USB_DEBUG_VAR uvideo_debug
-#include <dev/usb/usb_debug.h>
+#include <bus/u4b/usb_debug.h>
 
-static SYSCTL_NODE(_hw_usb, OID_AUTO, uvideo, CTLFLAG_RW | CTLFLAG_MPSAFE, 0,
-    "USB uvideo");
+#define mtx_lock(l) lockmgr(l, LK_EXCLUSIVE)
+#define mtx_unlock(l) lockmgr(l, LK_RELEASE)
+
+static SYSCTL_NODE(_hw_usb, OID_AUTO, uvideo, CTLFLAG_RW, 0, "USB uvideo");
 
 #ifdef USB_DEBUG
 static int uvideo_debug = 0;
 
-SYSCTL_INT(_hw_usb_uvideo, OID_AUTO, debug, CTLFLAG_RWTUN,
+SYSCTL_INT(_hw_usb_uvideo, OID_AUTO, debug, CTLFLAG_RW,
     &uvideo_debug, 0, "Debug level");
+TUNABLE_INT("hw.usb.uvideo.debug", &uvideo_debug);
 #endif
 
 #define	byteof(x)	((x) >> 3)
@@ -181,7 +183,7 @@ enum {
 struct uvideo_softc {
 	device_t		sc_dev;
 	struct usb_device	*sc_udev;
-	struct mtx		sc_mtx;
+	struct lock		sc_mtx;
 
 	struct video_device	*sc_vd;
 	uint32_t		sc_sequence;
@@ -648,20 +650,24 @@ static device_method_t uvideo_methods[] = {
 	DEVMETHOD_END
 };
 
+static devclass_t uvideo_devclass;
+
 static driver_t uvideo_driver = {
 	.name = "uvideo",
 	.methods = uvideo_methods,
 	.size = sizeof(struct uvideo_softc),
 };
 
-DRIVER_MODULE(uvideo, uhub, uvideo_driver, NULL, NULL);
+DRIVER_MODULE(uvideo, uhub, uvideo_driver, uvideo_devclass, NULL, NULL);
 MODULE_DEPEND(uvideo, usb, 1, 1, 1);
 MODULE_DEPEND(uvideo, video, 1, 1, 1);
 #ifdef DEV_ACPI
 MODULE_DEPEND(uvideo, acpi, 1, 1, 1);
 #endif
 MODULE_VERSION(uvideo, 1);
+#if 0
 USB_PNP_HOST_INFO(uvideo_devs);
+#endif
 
 static const struct usb_config uvideo_isoc_config[UVIDEO_IXFERS] = {
 	[0 ... UVIDEO_IXFERS - 1] = {
@@ -820,7 +826,7 @@ uvideo_attach(device_t dev)
 	sc->sc_iface_index = uaa->info.bIfaceIndex;
 
 	device_set_usb_desc(dev);
-	mtx_init(&sc->sc_mtx, "uvideo", NULL, MTX_DEF);
+	lockinit(&sc->sc_mtx, "uvideo", 0, LK_CANRECURSE);
 
 	/* Look up quirks for this device */
 	sc->sc_quirk = uvideo_lookup_quirk(uaa);
@@ -977,7 +983,7 @@ uvideo_detach(device_t dev)
 	/* Unsetup USB transfers */
 	usbd_transfer_unsetup(sc->sc_xfer, UVIDEO_N_XFER);
 
-	mtx_destroy(&sc->sc_mtx);
+	lockuninit(&sc->sc_mtx);
 
 
 	return (0);
@@ -1854,6 +1860,8 @@ uvideo_find_res(struct uvideo_softc *sc, int idx, int width, int height,
 	int i, w, h, diff, diff_best, size_want, size_is;
 	struct usb_video_frame_desc *frame;
 
+	diff_best = 0; // to avoid uninitialized warning
+
 	size_want = width * height;
 
 	for (i = 0; i < sc->sc_fmtgrp[idx].frame_num; i++) {
@@ -2128,7 +2136,7 @@ uvideo_vs_alloc_frame(struct uvideo_softc *sc)
 		return (USB_ERR_NOMEM);
 	}
 
-	fb->buf = malloc(fb->buf_size, M_USBDEV, M_WAITOK | M_ZERO);
+	fb->buf = kmalloc(fb->buf_size, M_USBDEV, M_WAITOK | M_ZERO);
 
 	DPRINTFN(1, "allocated %d bytes frame buffer\n", fb->buf_size);
 
@@ -2149,7 +2157,7 @@ uvideo_vs_free_frame(struct uvideo_softc *sc)
 	struct uvideo_frame_buffer *fb = &sc->sc_frame_buffer;
 
 	if (fb->buf != NULL) {
-		free(fb->buf, M_USBDEV);
+		kfree(fb->buf, M_USBDEV);
 		fb->buf = NULL;
 	}
 }
@@ -2216,7 +2224,7 @@ uvideo_vs_open(struct uvideo_softc *sc)
 	/* Pre-allocate scratch buffer for bulk USB callbacks */
 	if (sc->sc_vs_cur->bulk_endpoint) {
 		sc->sc_tmpbuf_size = 65536;
-		sc->sc_tmpbuf = malloc(sc->sc_tmpbuf_size, M_USBDEV, M_WAITOK);
+		sc->sc_tmpbuf = kmalloc(sc->sc_tmpbuf_size, M_USBDEV, M_WAITOK);
 	}
 
 	device_printf(sc->sc_dev, "stream open: nframes=%d, psize=%u, "
@@ -2240,7 +2248,7 @@ uvideo_vs_close(struct uvideo_softc *sc)
 	usbd_transfer_unsetup(sc->sc_xfer, UVIDEO_N_XFER);
 
 	if (sc->sc_tmpbuf != NULL) {
-		free(sc->sc_tmpbuf, M_USBDEV);
+		kfree(sc->sc_tmpbuf, M_USBDEV);
 		sc->sc_tmpbuf = NULL;
 		sc->sc_tmpbuf_size = 0;
 	}
@@ -2500,7 +2508,7 @@ uvideo_hw_querycap(device_t dev, struct video_caps *caps)
 	strlcpy(caps->driver, "uvideo", sizeof(caps->driver));
 	strlcpy(caps->card, usb_get_product(sc->sc_udev),
 	    sizeof(caps->card));
-	snprintf(caps->bus_info, sizeof(caps->bus_info), "usb-%s",
+	ksnprintf(caps->bus_info, sizeof(caps->bus_info), "usb-%s",
 	    device_get_nameunit(sc->sc_dev));
 	caps->version = (5 << 16) | (0 << 8) | 0;	/* 5.0.0 */
 	caps->capabilities = VIDEO_CAP_CAPTURE |

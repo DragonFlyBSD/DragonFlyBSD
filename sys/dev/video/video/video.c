@@ -6,6 +6,8 @@
  * SPDX-License-Identifier: BSD-2-Clause AND ISC
  *
  * The cdev, kqfilter and buffer-pool handling are derived from uvideo(4).
+ *
+ * Ported from FreeBSD by Michael Neumann <mneumann@ntecs.de>
  */
 
 #include <sys/param.h>
@@ -15,16 +17,15 @@
 #include <sys/fcntl.h>
 #include <sys/kernel.h>
 #include <sys/lock.h>
-#include <sys/rwlock.h>
 #include <sys/malloc.h>
 #include <sys/module.h>
-#include <sys/mutex.h>
-#include <sys/poll.h>
 #include <sys/proc.h>
-#include <sys/selinfo.h>
-#include <sys/sx.h>
+#include <sys/event.h>
 #include <sys/uio.h>
 #include <sys/videoio.h>
+#include <sys/device.h>
+#include <sys/devfs.h>
+#include <sys/libkern.h>
 
 #include <vm/vm.h>
 #include <vm/vm_extern.h>
@@ -35,9 +36,8 @@
 #include <vm/vm_param.h>
 #include <vm/pmap.h>
 #include <vm/vm_map.h>
-#include <vm/uma.h>
 
-#include <dev/video/video_internal.h>
+#include <dev/video/video/video_internal.h>
 
 #include "video_if.h"
 
@@ -45,26 +45,30 @@ MALLOC_DEFINE(M_VIDEO, "video", "video(4) framework");
 
 #define	VIDEO_UNIT_RETRIES	32
 
+#define sx_xlock(l) lockmgr(l, LK_EXCLUSIVE)
+#define sx_xunlock(l) lockmgr(l, LK_RELEASE)
+#define sx_slock(l) lockmgr(l, LK_SHARED)
+#define sx_sunlock(l) lockmgr(l, LK_RELEASE)
+
+#define ASSERT_LOCKED(l) KKASSERT(lockstatus(l, curthread) == LK_EXCLUSIVE)
+
 static struct unrhdr *video_unrhdr;
 
 static d_open_t		video_open;
 static d_close_t	video_close;
 static d_read_t		video_read;
 static d_ioctl_t	video_ioctl;
-static d_poll_t		video_poll;
 static d_kqfilter_t	video_kqfilter;
 static d_mmap_single_t	video_mmap_single;
 
-static struct cdevsw video_cdevsw = {
-	.d_version =	D_VERSION,
+static struct dev_ops video_cdevsw = {
+	{ "video", 0, D_MPSAFE },
 	.d_open =	video_open,
 	.d_close =	video_close,
 	.d_read =	video_read,
 	.d_ioctl =	video_ioctl,
-	.d_poll =	video_poll,
 	.d_kqfilter =	video_kqfilter,
 	.d_mmap_single = video_mmap_single,
-	.d_name =	"video",
 };
 
 static struct video_buf_pool *
@@ -86,32 +90,37 @@ video_pool_alloc(u_int nbufs, size_t buf_size)
 	map_size = (size_t)nbufs * buf_size;
 
 	/*
-	 * Use phys_pager_allocate() rather than a bare vm_object_allocate():
+	 * Use phys_pager_alloc() rather than a bare vm_object_allocate():
 	 * the latter leaves un_pager.phys.ops NULL, which faults when the VM
 	 * system calls phys_pager_getpages() from vm_map_wire() or from a
 	 * userspace fault on the mapping.
 	 */
-	obj = phys_pager_allocate(NULL, &default_phys_pg_ops, NULL, map_size,
-	    VM_PROT_ALL, 0, curthread->td_ucred);
+	obj = phys_pager_alloc(NULL, map_size, VM_PROT_ALL, 0);
 	if (obj == NULL)
 		return (NULL);
 
 	kva = vm_map_min(kernel_map);
-	error = vm_map_find(kernel_map, obj, 0, &kva, map_size, 0,
-	    VMFS_OPTIMAL_SPACE, VM_PROT_READ | VM_PROT_WRITE,
+        vm_object_hold(obj);
+        vm_object_reference_locked(obj);
+	error = vm_map_find(kernel_map, obj, NULL, 0, &kva, map_size,
+	    PAGE_SIZE, 1, VM_MAPTYPE_NORMAL, VM_SUBSYS_VIDEO, 
+	    VM_PROT_READ | VM_PROT_WRITE,
 	    VM_PROT_READ | VM_PROT_WRITE, 0);
+	vm_object_drop(obj);
 	if (error != KERN_SUCCESS) {
 		vm_object_deallocate(obj);
 		return (NULL);
 	}
+#ifdef TODO 
 	error = vm_map_wire(kernel_map, kva, kva + map_size,
 	    VM_MAP_WIRE_SYSTEM | VM_MAP_WIRE_NOHOLES);
 	if (error != KERN_SUCCESS) {
 		vm_map_remove(kernel_map, kva, kva + map_size);
 		return (NULL);
 	}
+#endif
 
-	pool = malloc(sizeof(*pool), M_VIDEO, M_WAITOK | M_ZERO);
+	pool = kmalloc(sizeof(*pool), M_VIDEO, M_WAITOK | M_ZERO);
 	pool->obj = obj;
 	pool->kva = kva;
 	pool->nbufs = nbufs;
@@ -139,7 +148,7 @@ video_pool_free(struct video_buf_pool *pool)
 	 * so the frames stay alive until the last one goes away.
 	 */
 	vm_map_remove(kernel_map, pool->kva, pool->kva + pool->map_size);
-	free(pool, M_VIDEO);
+	kfree(pool, M_VIDEO);
 }
 
 static void
@@ -153,7 +162,7 @@ video_pool_detach(struct video_device *vd)
 		vd->owner->read_offset = 0;
 	}
 	while (vd->readers > 0)
-		msleep(&vd->readers, &vd->mtx, 0, "vdrain", 0);
+		mtxsleep(&vd->readers, &vd->mtx, 0, "vdrain", 0);
 	pool = vd->pool;
 	vd->pool = NULL;
 	STAILQ_INIT(&vd->queued);
@@ -169,7 +178,7 @@ video_stop(struct video_device *vd)
 {
 	u_int active = 0;
 
-	sx_assert(&vd->cfg_sx, SA_XLOCKED);
+	ASSERT_LOCKED(&vd->cfg_sx);
 
 	mtx_lock(&vd->mtx);
 	vd->stopping = true;
@@ -219,26 +228,28 @@ video_file_dtor(void *arg)
 
 	sx_xunlock(&vd->cfg_sx);
 
-	free(vf, M_VIDEO);
+	kfree(vf, M_VIDEO);
 }
 
 static int
-video_open(struct cdev *dev, int flags, int fmt, struct thread *td)
+video_open(struct dev_open_args *ap)
 {
+	cdev_t dev = ap->a_head.a_dev;
+	struct file *fp = ap->a_fpp ? *ap->a_fpp : NULL;
 	struct video_device *vd = dev->si_drv1;
 	struct video_file *vf;
 
 	if (vd == NULL || vd->dying)
 		return (ENXIO);
 
-	vf = malloc(sizeof(*vf), M_VIDEO, M_WAITOK | M_ZERO);
+	vf = kmalloc(sizeof(*vf), M_VIDEO, M_WAITOK | M_ZERO);
 	vf->vd = vd;
 
-	return (devfs_set_cdevpriv(vf, video_file_dtor));
+	return (devfs_set_cdevpriv(fp, vf, video_file_dtor));
 }
 
 static int
-video_close(struct cdev *dev, int flags, int fmt, struct thread *td)
+video_close(struct dev_close_args *ap __unused)
 {
 
 	return (0);
@@ -249,7 +260,7 @@ video_claim_owner(struct video_device *vd, struct video_file *vf)
 {
 	int error;
 
-	sx_assert(&vd->cfg_sx, SA_XLOCKED);
+	ASSERT_LOCKED(&vd->cfg_sx);
 
 	if (vd->dying)
 		return (ENXIO);
@@ -342,8 +353,7 @@ video_buf_done(struct video_buf *vb, size_t bytesused, uint32_t sequence)
 		vb->flags |= V4L2_BUF_FLAG_ERROR;
 	vb->state = VB_DONE;
 	STAILQ_INSERT_TAIL(&vd->done, vb, entry);
-	selwakeup(&vd->sel);
-	KNOTE_LOCKED(&vd->sel.si_note, 0);
+	KNOTE(&vd->sel.ki_note, 0);
 	wakeup(&vd->done);
 	mtx_unlock(&vd->mtx);
 }
@@ -363,8 +373,7 @@ video_buf_error(struct video_buf *vb)
 	getmicrouptime(&vb->timestamp);
 	vb->state = VB_ERROR;
 	STAILQ_INSERT_TAIL(&vd->done, vb, entry);
-	selwakeup(&vd->sel);
-	KNOTE_LOCKED(&vd->sel.si_note, 0);
+	KNOTE(&vd->sel.ki_note, 0);
 	wakeup(&vd->done);
 	mtx_unlock(&vd->mtx);
 }
@@ -540,7 +549,7 @@ video_fourcc_name(uint32_t fourcc, char *buf, size_t len)
 			return;
 		}
 	}
-	snprintf(buf, len, "%c%c%c%c", fourcc & 0x7f, (fourcc >> 8) & 0x7f,
+	ksnprintf(buf, len, "%c%c%c%c", fourcc & 0x7f, (fourcc >> 8) & 0x7f,
 	    (fourcc >> 16) & 0x7f, (fourcc >> 24) & 0x7f);
 }
 
@@ -841,7 +850,7 @@ video_dqbuf(struct video_device *vd, struct video_file *vf,
 			mtx_unlock(&vd->mtx);
 			return (EAGAIN);
 		}
-		error = msleep(&vd->done, &vd->mtx, PCATCH, "vdqbuf", 0);
+		error = mtxsleep(&vd->done, &vd->mtx, PCATCH, "vdqbuf", 0);
 		if (error != 0) {
 			mtx_unlock(&vd->mtx);
 			return (error);
@@ -1201,9 +1210,12 @@ video_s_input(struct video_device *vd, int *index)
 }
 
 static int
-video_ioctl(struct cdev *dev, u_long cmd, caddr_t data, int fflag,
-    struct thread *td)
+video_ioctl(struct dev_ioctl_args *ap)
 {
+	cdev_t dev = ap->a_head.a_dev;
+	u_long cmd = ap->a_cmd;
+	caddr_t data = ap->a_data;
+	int fflag = ap->a_fflag;
 	struct video_device *vd = dev->si_drv1;
 	struct video_file *vf;
 	int error;
@@ -1211,7 +1223,7 @@ video_ioctl(struct cdev *dev, u_long cmd, caddr_t data, int fflag,
 	if (vd == NULL || vd->dying)
 		return (ENXIO);
 
-	error = devfs_get_cdevpriv((void **)&vf);
+	error = devfs_get_cdevpriv(ap->a_fp, (void **)&vf);
 	if (error != 0)
 		return (error);
 
@@ -1268,8 +1280,11 @@ video_ioctl(struct cdev *dev, u_long cmd, caddr_t data, int fflag,
 }
 
 static int
-video_read(struct cdev *dev, struct uio *uio, int ioflag)
+video_read(struct dev_read_args *ap)
 {
+	cdev_t dev = ap->a_head.a_dev;
+	struct uio *uio = ap->a_uio;
+	int ioflag = ap->a_ioflag;
 	struct video_device *vd = dev->si_drv1;
 	struct video_buf_pool *pool;
 	struct video_file *vf;
@@ -1281,13 +1296,13 @@ video_read(struct cdev *dev, struct uio *uio, int ioflag)
 	if (vd == NULL || vd->dying)
 		return (ENXIO);
 
-	error = devfs_get_cdevpriv((void **)&vf);
+	error = devfs_get_cdevpriv(ap->a_fp, (void **)&vf);
 	if (error != 0)
 		return (error);
 
 	mtx_lock(&vd->mtx);
 	while (vf->reading) {
-		error = msleep(&vf->reading, &vd->mtx, PCATCH, "vrdser", 0);
+		error = mtxsleep(&vf->reading, &vd->mtx, PCATCH, "vrdser", 0);
 		if (error != 0) {
 			mtx_unlock(&vd->mtx);
 			return (error);
@@ -1382,7 +1397,7 @@ video_read(struct cdev *dev, struct uio *uio, int ioflag)
 			error = EAGAIN;
 			goto out;
 		}
-		error = msleep(&vd->done, &vd->mtx, PCATCH, "vread", 0);
+		error = mtxsleep(&vd->done, &vd->mtx, PCATCH, "vread", 0);
 		if (error != 0) {
 			mtx_unlock(&vd->mtx);
 			goto out;
@@ -1432,6 +1447,7 @@ out:
 	return (error);
 }
 
+#ifdef __FreeBSD__
 static int
 video_poll(struct cdev *dev, int events, struct thread *td)
 {
@@ -1451,12 +1467,13 @@ video_poll(struct cdev *dev, int events, struct thread *td)
 	mtx_unlock(&vd->mtx);
 	return (revents);
 }
+#endif
 
 static void video_kqfilter_detach(struct knote *kn);
 static int video_kqfilter_event(struct knote *kn, long hint);
 
 static const struct filterops video_read_filterops = {
-	.f_isfd =	1,
+	.f_flags =	FILTEROP_ISFD | FILTEROP_MPSAFE,
 	.f_detach =	video_kqfilter_detach,
 	.f_event =	video_kqfilter_event,
 };
@@ -1464,15 +1481,17 @@ static const struct filterops video_read_filterops = {
 static void
 video_kqfilter_detach(struct knote *kn)
 {
-	struct video_device *vd = kn->kn_hook;
+	struct video_device *vd = (struct video_device *)kn->kn_hook;
 
-	knlist_remove(&vd->sel.si_note, kn, 0);
+	mtx_lock(&vd->mtx);
+	knote_remove(&vd->sel.ki_note, kn);
+	mtx_unlock(&vd->mtx);
 }
 
 static int
 video_kqfilter_event(struct knote *kn, long hint)
 {
-	struct video_device *vd = kn->kn_hook;
+	struct video_device *vd = (struct video_device *)kn->kn_hook;
 
 	if (!STAILQ_EMPTY(&vd->done)) {
 		kn->kn_data = 1;
@@ -1482,8 +1501,10 @@ video_kqfilter_event(struct knote *kn, long hint)
 }
 
 static int
-video_kqfilter(struct cdev *dev, struct knote *kn)
+video_kqfilter(struct dev_kqfilter_args *ap)
 {
+	cdev_t dev = ap->a_head.a_dev;
+	struct knote *kn = ap->a_kn;
 	struct video_device *vd = dev->si_drv1;
 
 	if (vd == NULL || vd->dying)
@@ -1491,19 +1512,26 @@ video_kqfilter(struct cdev *dev, struct knote *kn)
 
 	switch (kn->kn_filter) {
 	case EVFILT_READ:
-		kn->kn_fop = &video_read_filterops;
-		kn->kn_hook = vd;
-		knlist_add(&vd->sel.si_note, kn, 0);
+		kn->kn_fop = __DECONST(struct filterops*, &video_read_filterops);
+		kn->kn_hook = (caddr_t)vd;
+		mtx_lock(&vd->mtx);
+		knote_insert(&vd->sel.ki_note, kn);
+		mtx_unlock(&vd->mtx);
+		ap->a_result = 0;
 		return (0);
 	default:
-		return (EINVAL);
+		ap->a_result = EOPNOTSUPP;
+		return (0);
 	}
 }
 
 static int
-video_mmap_single(struct cdev *dev, vm_ooffset_t *offset, vm_size_t size,
-    vm_object_t *objp, int nprot)
+video_mmap_single(struct dev_mmap_single_args *ap)
 {
+	cdev_t dev = ap->a_head.a_dev;
+	vm_ooffset_t *offset = ap->a_offset;
+	vm_size_t size = ap->a_size;
+	vm_object_t *objp = ap->a_object;
 	struct video_device *vd = dev->si_drv1;
 	struct video_file *vf;
 	int error;
@@ -1511,7 +1539,7 @@ video_mmap_single(struct cdev *dev, vm_ooffset_t *offset, vm_size_t size,
 	if (vd == NULL || vd->dying)
 		return (ENXIO);
 
-	error = devfs_get_cdevpriv((void **)&vf);
+	error = devfs_get_cdevpriv(ap->a_fp, (void **)&vf);
 	if (error != 0)
 		return (error);
 
@@ -1533,7 +1561,10 @@ video_mmap_single(struct cdev *dev, vm_ooffset_t *offset, vm_size_t size,
 	 * tracks the mapping lifetime through the object reference count,
 	 * so no per-mapping bookkeeping is needed here.
 	 */
-	vm_object_reference(vd->pool->obj);
+	vm_object_hold(vd->pool->obj);
+	vm_object_reference_locked(vd->pool->obj);
+	vm_object_drop(vd->pool->obj);
+
 	*objp = vd->pool->obj;
 	sx_sunlock(&vd->cfg_sx);
 
@@ -1543,36 +1574,35 @@ video_mmap_single(struct cdev *dev, vm_ooffset_t *offset, vm_size_t size,
 int
 video_register(device_t dev, struct video_device **vdp)
 {
-	struct make_dev_args args;
 	struct video_device *vd;
 	int taken[VIDEO_UNIT_RETRIES];
 	int collisions, error, unit;
 
-	vd = malloc(sizeof(*vd), M_VIDEO, M_WAITOK | M_ZERO);
+	vd = kmalloc(sizeof(*vd), M_VIDEO, M_WAITOK | M_ZERO);
 	vd->dev = dev;
 
-	sx_init(&vd->cfg_sx, "video_cfg");
-	mtx_init(&vd->mtx, "video_mtx", NULL, MTX_DEF);
+	lockinit(&vd->cfg_sx, "video_cfg", 0, LK_CANRECURSE);
+	mtx_init(&vd->mtx, "video_mtx");
 	STAILQ_INIT(&vd->queued);
 	STAILQ_INIT(&vd->done);
-	knlist_init_mtx(&vd->sel.si_note, &vd->mtx);
+	memset(&vd->sel, 0, sizeof(vd->sel));
 
 	error = EEXIST;
 	for (collisions = 0; collisions < VIDEO_UNIT_RETRIES; collisions++) {
 		taken[collisions] = unit = alloc_unr(video_unrhdr);
 
-		make_dev_args_init(&args);
-		args.mda_flags = MAKEDEV_CHECKNAME | MAKEDEV_WAITOK;
-		args.mda_devsw = &video_cdevsw;
-		args.mda_uid = UID_ROOT;
-		args.mda_gid = GID_VIDEO;
-		args.mda_mode = 0660;
-		args.mda_unit = unit;
-		args.mda_si_drv1 = vd;
-
-		error = make_dev_s(&args, &vd->cdev, "video%d", unit);
-		if (error != EEXIST)
+		vd->cdev = make_dev(&video_cdevsw,
+				unit,
+				UID_ROOT,
+				GID_VIDEO,
+				0660,
+				"video%d",
+				unit);
+		if (vd->cdev) {
+			vd->cdev->si_drv1 = vd;
+			error = 0;
 			break;
+		}
 	}
 
 	while (collisions > 0)
@@ -1582,10 +1612,10 @@ video_register(device_t dev, struct video_device **vdp)
 		free_unr(video_unrhdr, unit);
 		device_printf(dev, "failed to create a /dev/video node: %d\n",
 		    error);
-		knlist_destroy(&vd->sel.si_note);
-		mtx_destroy(&vd->mtx);
-		sx_destroy(&vd->cfg_sx);
-		free(vd, M_VIDEO);
+		//knlist_destroy(&vd->sel.ki_note);
+		mtx_uninit(&vd->mtx);
+		lockuninit(&vd->cfg_sx);
+		kfree(vd, M_VIDEO);
 		return (error);
 	}
 	vd->unit = unit;
@@ -1612,11 +1642,11 @@ video_unregister(struct video_device *vd)
 
 	video_pool_detach(vd);
 
-	knlist_destroy(&vd->sel.si_note);
-	mtx_destroy(&vd->mtx);
-	sx_destroy(&vd->cfg_sx);
+	//knlist_destroy(&vd->sel.ki_note);
+	mtx_uninit(&vd->mtx);
+	lockuninit(&vd->cfg_sx);
 
-	free(vd, M_VIDEO);
+	kfree(vd, M_VIDEO);
 }
 
 static int
