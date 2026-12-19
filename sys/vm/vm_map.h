@@ -154,6 +154,8 @@ typedef enum {
 
 	VM_SUBSYS_VMPGHASH,
 
+	VM_SUBSYS_VIDEO,
+
 	VM_SUBSYS_LIMIT		/* end of list */
 } vm_subsys_t;
 
