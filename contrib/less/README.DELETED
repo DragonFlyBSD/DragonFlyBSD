@@ -18,10 +18,13 @@ defines.o2
 defines.o9
 defines.wn
 install.sh
+less-osc8-open.sh
 less.hlp
 less.man
 lessecho.man
 lesskey.man
+lessmsg
+lessmsg_int
 lesstest/
 mkhelp.pl
 mkhelp.py
