@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 1984-2024  Mark Nudelman
+ * Copyright (C) 1984-2026  Mark Nudelman
  *
  * You may distribute under the terms of either the GNU General Public
  * License or the Less License, as specified in the README file.
@@ -22,7 +22,8 @@
 
 typedef POSITION BLOCKNUM;
 
-public int ignore_eoi;
+public lbool ignore_eoi = FALSE;
+public lbool read_error = FALSE;
 
 /*
  * Pool of buffers holding the most recently used blocks of the input file.
@@ -123,8 +124,8 @@ extern int autobuf;
 extern int sigs;
 extern int follow_mode;
 extern lbool waiting_for_data;
-extern constant char helpdata[];
-extern constant int size_helpdata;
+extern constant char *help_data;
+extern constant int size_help_data;
 extern IFILE curr_ifile;
 #if LOGFILE
 extern int logfile;
@@ -149,10 +150,7 @@ static int ch_get(void)
 	struct buf *bp;
 	struct bufnode *bn;
 	ssize_t n;
-	lbool read_again;
 	int h;
-	POSITION pos;
-	POSITION len;
 
 	if (thisfile == NULL)
 		return (EOI);
@@ -224,12 +222,28 @@ static int ch_get(void)
 
 	for (;;)
 	{
-		pos = ch_position(ch_block, bp->datasize);
+		lbool read_again;
+		POSITION len;
+		POSITION pos = ch_position(ch_block, bp->datasize);
+		lbool read_pipe_at_eof = FALSE;
 		if ((len = ch_length()) != NULL_POSITION && pos >= len)
+		{
 			/*
-			 * At end of file.
+			 * Apparently at end of file.
+			 * Double-check the file size in case it has changed.
 			 */
-			return (EOI);
+			ch_resize();
+			if ((len = ch_length()) != NULL_POSITION && pos >= len)
+			{
+				if (ch_flags & (CH_CANSEEK|CH_HELPFILE))
+					return (EOI);
+				/* ch_length doesn't work for pipes, so just try to
+				 * read from the pipe to see if more data has appeared.
+				 * This can happen only in limited situations, such as
+				 * a fifo that the writer has closed and reopened. */
+				read_pipe_at_eof = TRUE;
+			}
+		}
 
 		if (pos != ch_fpos)
 		{
@@ -242,7 +256,7 @@ static int ch_get(void)
 				return ('?');
 			if (less_lseek(ch_file, (less_off_t)pos, SEEK_SET) == BAD_LSEEK)
 			{
-				error("seek error", NULL_PARG);
+				error(LM(seek_error), NULL_PARG);
 				clear_eol();
 				return (EOI);
 			}
@@ -261,19 +275,18 @@ static int ch_get(void)
 			ch_have_ungotchar = FALSE;
 		} else if (ch_flags & CH_HELPFILE)
 		{
-			bp->data[bp->datasize] = (unsigned char) helpdata[ch_fpos];
+			bp->data[bp->datasize] = (unsigned char) help_data[ch_fpos];
 			n = 1;
 		} else
 		{
+			if (ch_file < 0)
+				return (EOI);
 			n = iread(ch_file, &bp->data[bp->datasize], LBUFSIZE - bp->datasize);
 		}
 
 		read_again = FALSE;
 		if (n == READ_INTR)
-		{
-			ch_fsize = pos;
 			return (EOI);
-		}
 		if (n == READ_AGAIN)
 		{
 			read_again = TRUE;
@@ -282,13 +295,14 @@ static int ch_get(void)
 		if (n < 0)
 		{
 #if MSDOS_COMPILER==WIN32C
-			if (errno != EPIPE)
+			if (errno == EPIPE)
+				n = 0;
+			else
 #endif
 			{
-				error("read error", NULL_PARG);
-				clear_eol();
+				read_error = TRUE;
+				return (EOI);
 			}
-			n = 0;
 		}
 
 #if LOGFILE
@@ -304,13 +318,30 @@ static int ch_get(void)
 
 		ch_fpos += n;
 		bp->datasize += (size_t) n;
+		if (read_pipe_at_eof)
+			ch_set_eof(); /* update length of pipe */
 
 		if (n == 0)
 		{
 			/* Either end of file or no data available.
 			 * read_again indicates the latter. */
 			if (!read_again)
+			{
 				ch_fsize = pos;
+				if (ch_flags & CH_POPENED)
+				{
+					/*
+					 * ch_file is a pipe from a LESSOPEN child program.
+					 * Since we've read to EOF, the child should have exited.
+					 * Close the pipe now so the child does not remain a
+					 * zombie. This also reports any error status from the
+					 * child if -show-preproc-errors is enabled.
+					 */
+					close_pipe(get_altpipe(curr_ifile));
+					set_altpipe(curr_ifile, NULL);
+					ch_file = -1;
+				}
+			}
 			if (ignore_eoi || read_again)
 			{
 				/* Wait a while, then try again. */
@@ -330,6 +361,9 @@ static int ch_get(void)
 				return (EOI);
 			}
 			if (sigs)
+				return (EOI);
+			if (read_pipe_at_eof)
+				/* No new data; we are still at EOF on the pipe. */
 				return (EOI);
 		}
 
@@ -371,7 +405,7 @@ public void ch_ungetchar(int c)
 	else
 	{
 		if (ch_have_ungotchar)
-			error("ch_ungetchar overrun", NULL_PARG);
+			error(LM(ch_ungetchar_overrun), NULL_PARG);
 		ch_ungotchar = (unsigned char) c;
 		ch_have_ungotchar = TRUE;
 	}
@@ -391,7 +425,7 @@ public void end_logfile(void)
 	if (!tried && ch_fsize == NULL_POSITION)
 	{
 		tried = TRUE;
-		ierror("Finishing logfile", NULL_PARG);
+		ierror(LM(Finishing_logfile), NULL_PARG);
 		while (ch_forw_get() != EOI)
 			if (ABORT_SIGS())
 				break;
@@ -400,6 +434,8 @@ public void end_logfile(void)
 	logfile = -1;
 	free(namelogfile);
 	namelogfile = NULL;
+	putstr("\n");
+	flush();
 }
 
 /*
@@ -412,6 +448,7 @@ public void sync_logfile(void)
 	struct buf *bp;
 	struct bufnode *bn;
 	lbool warned = FALSE;
+	int h;
 	BLOCKNUM block;
 	BLOCKNUM nblocks;
 
@@ -421,7 +458,8 @@ public void sync_logfile(void)
 	for (block = 0;  block < nblocks;  block++)
 	{
 		lbool wrote = FALSE;
-		FOR_BUFS(bn)
+		h = BUFHASH(block);
+		FOR_BUFS_IN_CHAIN(h, bn)
 		{
 			bp = bufnode_buf(bn);
 			if (bp->block == block)
@@ -433,8 +471,7 @@ public void sync_logfile(void)
 		}
 		if (!wrote && !warned)
 		{
-			error("Warning: log file is incomplete",
-				NULL_PARG);
+			error(LM(log_file_is_incomplete), NULL_PARG);
 			warned = TRUE;
 		}
 	}
@@ -593,10 +630,24 @@ public POSITION ch_length(void)
 	if (ignore_eoi)
 		return (NULL_POSITION);
 	if (ch_flags & CH_HELPFILE)
-		return (size_helpdata);
+		return (size_help_data);
 	if (ch_flags & CH_NODATA)
 		return (0);
 	return (ch_fsize);
+}
+
+/*
+ * Update the file size, in case it has changed.
+ */
+public void ch_resize(void)
+{
+	POSITION fsize;
+
+	if (!(ch_flags & CH_CANSEEK))
+		return;
+	fsize = filesize(ch_file);
+	if (fsize != NULL_POSITION)
+		ch_fsize = fsize;
 }
 
 /*
@@ -710,7 +761,7 @@ public void ch_flush(void)
 		ch_flags &= ~CH_CANSEEK;
 	} else
 	{
-		ch_fsize = (ch_flags & CH_HELPFILE) ? size_helpdata : filesize(ch_file);
+		ch_fsize = (ch_flags & CH_HELPFILE) ? size_help_data : filesize(ch_file);
 	}
 
 	if (less_lseek(ch_file, (less_off_t)0, SEEK_SET) == BAD_LSEEK)
@@ -720,7 +771,7 @@ public void ch_flush(void)
 		 * there's a good chance we're at the beginning anyway.
 		 * {{ I think this is bogus reasoning. }}
 		 */
-		error("seek error to 0", NULL_PARG);
+		error(LM(seek_error_to_0), NULL_PARG);
 	}
 }
 
@@ -783,7 +834,7 @@ static void ch_delbufs(void)
 /*
  * Is it possible to seek on a file descriptor?
  */
-public int seekable(int f)
+public lbool seekable(int f)
 {
 #if MSDOS_COMPILER
 	extern int fd0;
@@ -793,7 +844,7 @@ public int seekable(int f)
 		 * In MS-DOS, pipes are seekable.  Check for
 		 * standard input, and pretend it is not seekable.
 		 */
-		return (0);
+		return (FALSE);
 	}
 #endif
 	return (less_lseek(f, (less_off_t)1, SEEK_SET) != BAD_LSEEK);
@@ -848,15 +899,15 @@ public void ch_init(int f, int flags, ssize_t nread)
 	/*
 	 * Figure out the size of the file, if we can.
 	 */
-	ch_fsize = (flags & CH_HELPFILE) ? size_helpdata : filesize(ch_file);
+	ch_fsize = (flags & CH_HELPFILE) ? size_help_data : filesize(ch_file);
 
-	/*
-	 * This is a kludge to workaround a Linux kernel bug: files in some
-	 * pseudo filesystems like /proc and tracefs have a size of 0 according
-	 * to fstat() but have readable data.
-	 */
 	if (ch_fsize == 0 && nread > 0)
 	{
+		/*
+		 * This is a kludge to workaround a Linux kernel bug: files in some
+		 * pseudo filesystems like /proc and tracefs have a size of 0 according
+		 * to fstat() but have readable data.
+		 */
 		ch_flags |= CH_NOTRUSTSIZE;
 	}
 
@@ -889,7 +940,7 @@ public void ch_close(void)
 		 * But don't really close it if it was opened via popen(),
 		 * because pclose() wants to close it.
 		 */
-		if (!(ch_flags & (CH_POPENED|CH_HELPFILE)))
+		if (ch_file >= 0 && !(ch_flags & (CH_POPENED|CH_HELPFILE)))
 			close(ch_file);
 		ch_file = -1;
 	} else

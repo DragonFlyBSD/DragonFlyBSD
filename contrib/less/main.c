@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 1984-2024  Mark Nudelman
+ * Copyright (C) 1984-2026  Mark Nudelman
  *
  * You may distribute under the terms of either the GNU General Public
  * License or the Less License, as specified in the README file.
@@ -17,7 +17,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
-#if defined(MINGW) || defined(_MSC_VER)
+#if defined(__MINGW32__) || defined(_MSC_VER)
 #include <locale.h>
 #include <shellapi.h>
 #endif
@@ -29,18 +29,19 @@ public unsigned less_acp = CP_ACP;
 
 public char *   every_first_cmd = NULL;
 public lbool    new_file;
-public int      is_tty;
+public lbool    is_tty;
 public IFILE    curr_ifile = NULL_IFILE;
 public IFILE    old_ifile = NULL_IFILE;
 public struct scrpos initial_scrpos;
 public POSITION start_attnpos = NULL_POSITION;
 public POSITION end_attnpos = NULL_POSITION;
 public int      wscroll;
-public constant char *progname;
-public int      quitting;
-public int      dohelp;
+static constant char *progname;
+public lbool    quitting = FALSE;
+public lbool    dohelp = FALSE;
 public char *   init_header = NULL;
-static int      secure_allow_features;
+public constant char * no_config = NULL;
+static unsigned int secure_allow_features;
 
 #if LOGFILE
 public int      logfile = -1;
@@ -59,22 +60,27 @@ extern char *   tagoption;
 extern int      jump_sline;
 #endif
 
+#if HAVE_TIME
+public time_type less_start_time;
+#endif
+
 #ifdef WIN32
 static wchar_t consoleTitle[256];
 #endif
 
-public int      one_screen;
-extern int      less_is_more;
-extern int      missing_cap;
+public lbool    one_screen;
+extern lbool    less_is_more;
+extern lbool    missing_cap;
 extern int      know_dumb;
 extern int      quit_if_one_screen;
 extern int      no_init;
 extern int      errmsgs;
 extern int      redraw_on_quit;
-extern int      term_init_done;
-extern int      first_time;
+extern int      term_addrs;
+extern lbool    first_time;
+extern lbool    term_init_ever;
 
-#if MSDOS_COMPILER==WIN32C && (defined(MINGW) || defined(_MSC_VER))
+#if MSDOS_COMPILER==WIN32C && (defined(__MINGW32__) || defined(_MSC_VER))
 /* malloc'ed 0-terminated utf8 of 0-terminated wide ws, or null on errors */
 static char *utf8_from_wide(constant wchar_t *ws)
 {
@@ -143,7 +149,7 @@ static void try_utf8_locale(int *pargc, constant char ***pargv)
 	goto cleanup;
 
 bad_args:
-	error("WARNING: cannot use unicode arguments", NULL_PARG);
+	error(LM(cannot_use_unicode_arguments), NULL_PARG);
 	setlocale(LC_ALL, locale_orig);
 
 cleanup:
@@ -152,25 +158,16 @@ cleanup:
 }
 #endif
 
-static int security_feature_error(constant char *type, size_t len, constant char *name)
-{
-	PARG parg;
-	size_t msglen = len + strlen(type) + 64;
-	char *msg = ecalloc(msglen, sizeof(char));
-	SNPRINTF3(msg, msglen, "LESSSECURE_ALLOW: %s feature name \"%.*s\"", type, (int) len, name);
-	parg.p_string = msg;
-	error("%s", &parg);
-	free(msg);
-	return 0;
-}
-
 /*
- * Return the SF_xxx value of a secure feature given the name of the feature.
+ * Set the secure_allow_features bitmask, which controls
+ * whether certain secure features are allowed.
  */
-static int security_feature(constant char *name, size_t len)
+static void init_secure(void)
 {
-	struct secure_feature { constant char *name; int sf_value; };
-	static struct secure_feature features[] = {
+#if SECURE
+	secure_allow_features = 0;
+#else
+	static struct csl_bitmap_def security_features[] = {
 		{ "edit",     SF_EDIT },
 		{ "examine",  SF_EXAMINE },
 		{ "glob",     SF_GLOB },
@@ -184,32 +181,6 @@ static int security_feature(constant char *name, size_t len)
 		{ "stop",     SF_STOP },
 		{ "tags",     SF_TAGS },
 	};
-	int i;
-	int match = -1;
-
-	for (i = 0;  i < countof(features);  i++)
-	{
-		if (strncmp(features[i].name, name, len) == 0)
-		{
-			if (match >= 0) /* name is ambiguous */
-				return security_feature_error("ambiguous", len, name);
-			match = i;
-		}
-	}
-	if (match < 0)
-		return security_feature_error("invalid", len, name);
-	return features[match].sf_value;
-}
-
-/*
- * Set the secure_allow_features bitmask, which controls
- * whether certain secure features are allowed.
- */
-static void init_secure(void)
-{
-#if SECURE
-	secure_allow_features = 0;
-#else
 	constant char *str = lgetenv("LESSSECURE");
 	if (isnullenv(str))
 		secure_allow_features = ~0; /* allow everything */
@@ -218,19 +189,13 @@ static void init_secure(void)
 
 	str = lgetenv("LESSSECURE_ALLOW");
 	if (!isnullenv(str))
-	{
-		for (;;)
-		{
-			constant char *estr;
-			while (*str == ' ' || *str == ',') ++str; /* skip leading spaces/commas */
-			if (*str == '\0') break;
-			estr = strchr(str, ',');
-			if (estr == NULL) estr = str + strlen(str);
-			while (estr > str && estr[-1] == ' ') --estr; /* trim trailing spaces */
-			secure_allow_features |= security_feature(str, ptr_diff(estr, str));
-			str = estr;
-		}
-	}
+		secure_allow_features = parse_csl_bitmap(str,
+		    security_features, countof(security_features), "LESSSECURE_ALLOW");
+
+	str = lgetenv("LESSSECURE_DISALLOW");
+	if (!isnullenv(str))
+		secure_allow_features &=~ parse_csl_bitmap(str,
+		    security_features, countof(security_features), "LESSSECURE_DISALLOW");
 #endif
 }
 
@@ -241,8 +206,18 @@ int main(int argc, constant char *argv[])
 {
 	IFILE ifile;
 	constant char *s;
+	int i;
+	struct xbuffer xfiles;
+	constant int *files;
+	size_t num_files;
+	size_t f;
+	lbool end_opts = FALSE;
+	lbool posixly_correct;
 
-#if MSDOS_COMPILER==WIN32C && (defined(MINGW) || defined(_MSC_VER))
+	no_config = lgetenv("LESSNOCONFIG");
+	lmsg_init(lgetenv("LESSMSG"));
+
+#if MSDOS_COMPILER==WIN32C && (defined(__MINGW32__) || defined(_MSC_VER))
 	if (GetACP() != CP_UTF8)  /* not using a UTF-8 manifest */
 		try_utf8_locale(&argc, &argv);
 #endif
@@ -257,14 +232,14 @@ int main(int argc, constant char *argv[])
 	init_secure();
 
 #ifdef WIN32
-	if (getenv("HOME") == NULL)
+	if (lgetenv("HOME") == NULL)
 	{
 		/*
 		 * If there is no HOME environment variable,
 		 * try the concatenation of HOMEDRIVE + HOMEPATH.
 		 */
-		char *drive = getenv("HOMEDRIVE");
-		char *path  = getenv("HOMEPATH");
+		constant char *drive = lgetenv("HOMEDRIVE");
+		constant char *path  = lgetenv("HOMEPATH");
 		if (drive != NULL && path != NULL)
 		{
 			char *env = (char *) ecalloc(strlen(drive) + 
@@ -283,7 +258,7 @@ int main(int argc, constant char *argv[])
 	 * Process command line arguments and LESS environment arguments.
 	 * Command line arguments override environment arguments.
 	 */
-	is_tty = isatty(1);
+	is_tty = (isatty(1) != 0);
 	init_mark();
 	init_cmds();
 	init_poll();
@@ -297,24 +272,34 @@ int main(int argc, constant char *argv[])
 	 * If the name of the executable program is "more",
 	 * act like LESS_IS_MORE is set.
 	 */
-	if (strcmp(last_component(progname), "more") == 0)
-		less_is_more = 1;
+	if (strcmp(last_component(progname), "more") == 0 &&
+			isnullenv(lgetenv("LESS_IS_MORE")))
+		less_is_more = TRUE;
 
 	init_prompt();
 
 	init_unsupport();
 	s = lgetenv(less_is_more ? "MORE" : "LESS");
 	if (s != NULL)
-		scan_option(s);
+		scan_option(s, TRUE);
 
 #define isoptstring(s)  (((s)[0] == '-' || (s)[0] == '+') && (s)[1] != '\0')
-	while (argc > 0 && (isoptstring(*argv) || isoptpending()))
+	xbuf_init(&xfiles);
+	/* Don't use lgetenv because POSIXLY_CORRECT is considered to be true
+	 * if it is set to an empty string. */
+	posixly_correct = (getenv("POSIXLY_CORRECT") != NULL);
+	for (i = 0;  i < argc;  i++)
 	{
-		s = *argv++;
-		argc--;
-		if (strcmp(s, "--") == 0)
-			break;
-		scan_option(s);
+		if (strcmp(argv[i], "--") == 0)
+			end_opts = TRUE;
+		else if (!end_opts && (isoptstring(argv[i]) || isoptpending()))
+			scan_option(argv[i], FALSE);
+		else
+		{
+			if (posixly_correct)
+				end_opts = TRUE;
+			xbuf_add_data(&xfiles, &i, sizeof(i));
+		}
 	}
 #undef isoptstring
 
@@ -325,15 +310,16 @@ int main(int argc, constant char *argv[])
 		 * following string, but there was no following string.
 		 */
 		nopendopt();
-		quit(QUIT_OK);
+		quit(QUIT_ERROR);
 	}
 
-	get_term();
+	if (is_tty)
+		get_term();
 	expand_cmd_tables();
 
 #if EDITOR
 	editor = lgetenv("VISUAL");
-	if (editor == NULL || *editor == '\0')
+	if (isnullenv(editor))
 	{
 		editor = lgetenv("EDITOR");
 		if (isnullenv(editor))
@@ -351,7 +337,9 @@ int main(int argc, constant char *argv[])
 	ifile = NULL_IFILE;
 	if (dohelp)
 		ifile = get_ifile(FAKE_HELPFILE, ifile);
-	while (argc-- > 0)
+	files = (constant int *) xfiles.data;
+	num_files = xfiles.end / sizeof(int);
+	for (f = 0;  f < num_files;  f++)
 	{
 #if (MSDOS_COMPILER && MSDOS_COMPILER != DJGPPC)
 		/*
@@ -365,7 +353,7 @@ int main(int argc, constant char *argv[])
 		char *gfilename;
 		char *qfilename;
 		
-		gfilename = lglob(*argv++);
+		gfilename = lglob(argv[files[f]]);
 		init_textlist(&tlist, gfilename);
 		filename = NULL;
 		while ((filename = forw_textlist(&tlist, filename)) != NULL)
@@ -377,10 +365,12 @@ int main(int argc, constant char *argv[])
 		}
 		free(gfilename);
 #else
-		(void) get_ifile(*argv++, ifile);
+		(void) get_ifile(argv[files[f]], ifile);
 		ifile = prev_ifile(NULL_IFILE);
 #endif
 	}
+	xbuf_deinit(&xfiles);
+
 	/*
 	 * Set up terminal, etc.
 	 */
@@ -390,22 +380,26 @@ int main(int argc, constant char *argv[])
 		 * Output is not a tty.
 		 * Just copy the input file(s) to output.
 		 */
-		set_output(1); /* write to stdout */
 		SET_BINARY(1);
-		if (edit_first() == 0)
-		{
-			do {
-				cat_file();
-			} while (edit_next(1) == 0);
-		}
+
+		if (edit_first())
+			quit(QUIT_ERROR);
+
+		set_output(1, TRUE); /* write to stdout */
+		do {
+			cat_file();
+		} while (edit_next(1) == 0);
+
 		quit(QUIT_OK);
 	}
 
 	if (missing_cap && !know_dumb)
-		error("WARNING: terminal is not fully functional", NULL_PARG);
+		error(LM(terminal_is_not_fully_functional), NULL_PARG);
 	open_getchr();
-	raw_mode(1);
-	init_signals(1);
+	init_signals(TRUE);
+#if HAVE_TIME
+	less_start_time = get_time();
+#endif
 
 	/*
 	 * Select the first file to examine.
@@ -421,7 +415,7 @@ int main(int argc, constant char *argv[])
 		 */
 		if (nifile() > 0)
 		{
-			error("No filenames allowed with -t option", NULL_PARG);
+			error(LM(No_filenames_allowed_with_t_option), NULL_PARG);
 			quit(QUIT_ERROR);
 		}
 		findtag(tagoption);
@@ -443,7 +437,7 @@ int main(int argc, constant char *argv[])
 		/*
 		 * See if file fits on one screen to decide whether 
 		 * to send terminal init. But don't need this 
-		 * if -X (no_init) overrides this (see init()).
+		 * if -X (no_init) overrides this (see term_init()).
 		 */
 		if (quit_if_one_screen)
 		{
@@ -467,12 +461,17 @@ int main(int argc, constant char *argv[])
 		 * (file descriptor 2; see flush()).
 		 * Before erasing the screen contents, wait for a keystroke.
 		 */
-		less_printf("Press RETURN to continue ", NULL_PARG);
+		PARG parg;
+		parg.p_string = LM(Press_RETURN_to_continue);
+		less_printf("%s", &parg);
 		get_return();
 		putchr('\n');
 	}
-	set_output(1);
-	init();
+	set_output(1, FALSE);
+#if MSDOS_COMPILER
+	raw_mode(TRUE);
+	term_init();
+#endif
 	commands();
 	quit(QUIT_OK);
 	/*NOTREACHED*/
@@ -498,7 +497,7 @@ public char * save(constant char *s)
 
 public void out_of_memory(void)
 {
-	error("Cannot allocate memory", NULL_PARG);
+	error(LM(Cannot_allocate_memory), NULL_PARG);
 	quit(QUIT_ERROR);
 }
 
@@ -580,26 +579,26 @@ public void quit(int status)
 		status = save_status;
 	else
 		save_status = status;
-	quitting = 1;
+	quitting = TRUE;
 	check_altpipe_error();
 	if (interactive())
 		clear_bot();
-	deinit();
+	term_deinit();
 	flush();
-	if (redraw_on_quit && term_init_done)
+	if (redraw_on_quit && term_addrs)
 	{
 		/*
 		 * The last file text displayed might have been on an 
 		 * alternate screen, which now (since deinit) cannot be seen.
 		 * redraw_on_quit tells us to redraw it on the main screen.
 		 */
-		first_time = 1; /* Don't print "skipping" or tildes */
+		first_time = TRUE; /* Don't print "skipping" or tildes */
 		repaint();
 		flush();
 	}
 	edit((char*)NULL);
 	save_cmdhist();
-	raw_mode(0);
+	raw_mode(FALSE);
 #if MSDOS_COMPILER && MSDOS_COMPILER != DJGPPC
 	/* 
 	 * If we don't close 2, we get some garbage from
@@ -619,7 +618,7 @@ public void quit(int status)
 /*
  * Are all the features in the features mask allowed by security?
  */
-public int secure_allow(int features)
+public lbool secure_allow(unsigned int features)
 {
 	return ((secure_allow_features & features) == features);
 }

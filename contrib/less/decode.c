@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 1984-2024  Mark Nudelman
+ * Copyright (C) 1984-2026  Mark Nudelman
  *
  * You may distribute under the terms of either the GNU General Public
  * License or the Less License, as specified in the README file.
@@ -34,8 +34,11 @@
 #include "lesskey.h"
 
 extern int erase_char, erase2_char, kill_char;
-extern int mousecap;
+extern int emouse;
+extern int mouse_reverse;
+extern int hshift;
 extern int sc_height;
+extern constant char *no_config;
 
 #if USERFILE
 /* "content" is lesskey source, never binary. */
@@ -86,7 +89,11 @@ static unsigned char cmdtable[] =
 	'z',0,                          A_F_WINDOW,
 	'w',0,                          A_B_WINDOW,
 	ESC,' ',0,                      A_FF_SCREEN,
+	ESC,'b',0,                      A_BF_SCREEN,
+	ESC,'j',0,                      A_F_NEWLINE,
+	ESC,'k',0,                      A_B_NEWLINE,
 	'F',0,                          A_F_FOREVER,
+	ESC,'f',0,                      A_F_FOREVER_BELL,
 	ESC,'F',0,                      A_F_UNTIL_HILITE,
 	'R',0,                          A_FREPAINT,
 	'r',0,                          A_REPAINT,
@@ -96,6 +103,11 @@ static unsigned char cmdtable[] =
 	ESC,'U',0,                      A_CLR_SEARCH,
 	'g',0,                          A_GOLINE,
 	SK(SK_HOME),0,                  A_GOLINE,
+	SK(SK_SHIFT_HOME),0,            A_GOLINE|A_EXTRA,           ESC,'{',0,
+	SK(SK_CTL_HOME),0,              A_GOLINE|A_EXTRA,           ESC,'{',0,
+	SK(SK_END),0,                   A_GOEND,
+	SK(SK_SHIFT_END),0,             A_GOEND|A_EXTRA,            ESC,'}',0,
+	SK(SK_CTL_END),0,               A_GOEND|A_EXTRA,            ESC,'}',0,
 	'<',0,                          A_GOLINE,
 	ESC,'<',0,                      A_GOLINE,
 	'p',0,                          A_PERCENT,
@@ -108,6 +120,10 @@ static unsigned char cmdtable[] =
 	SK(SK_LEFT_ARROW),0,            A_LSHIFT,
 	SK(SK_CTL_RIGHT_ARROW),0,       A_RRSHIFT,
 	SK(SK_CTL_LEFT_ARROW),0,        A_LLSHIFT,
+	SK(SK_SHIFT_RIGHT_ARROW),0,     A_RRSHIFT,
+	SK(SK_SHIFT_LEFT_ARROW),0,      A_LLSHIFT,
+	ESC,SK(SK_RIGHT_ARROW),0,       A_RSHIFT_LIMIT,
+	ESC,']',0,                      A_RSHIFT_LIMIT,
 	'{',0,                          A_F_BRACKET|A_EXTRA,        '{','}',0,
 	'}',0,                          A_B_BRACKET|A_EXTRA,        '{','}',0,
 	'(',0,                          A_F_BRACKET|A_EXTRA,        '(',')',0,
@@ -120,7 +136,6 @@ static unsigned char cmdtable[] =
 	ESC,'G',0,                      A_GOEND_BUF,
 	ESC,'>',0,                      A_GOEND,
 	'>',0,                          A_GOEND,
-	SK(SK_END),0,                   A_GOEND,
 	'P',0,                          A_GOPOS,
 
 	'0',0,                          A_DIGIT,
@@ -179,6 +194,43 @@ static unsigned char cmdtable[] =
 	'#',0,                          A_PSHELL,
 	'+',0,                          A_FIRSTCMD,
 
+	SK(SK_PAD_U),0,                 A_B_LINE,
+	SK(SK_PAD_D),0,                 A_F_LINE,
+	SK(SK_PAD_R),0,                 A_RSHIFT,
+	SK(SK_PAD_L),0,                 A_LSHIFT,
+	SK(SK_PAD_UR),0,                A_B_SCREEN,
+	SK(SK_PAD_UL),0,                A_GOLINE,
+	SK(SK_PAD_DR),0,                A_F_SCREEN,
+	SK(SK_PAD_DL),0,                A_GOEND,
+	SK(SK_PAD_STAR),0,              A_NOACTION|A_EXTRA,   '*',0,
+	SK(SK_PAD_SLASH),0,             A_NOACTION|A_EXTRA,   '/',0,
+	SK(SK_PAD_DASH),0,              A_NOACTION|A_EXTRA,   '-',0,
+	SK(SK_PAD_PLUS),0,              A_NOACTION|A_EXTRA,   '+',0,
+	SK(SK_PAD_DOT),0,               A_NOACTION|A_EXTRA,   '.',0,
+	SK(SK_PAD_COMMA),0,             A_NOACTION,
+	SK(SK_PAD_ZERO),0,              A_NOACTION|A_EXTRA,   '0',0,
+	SK(SK_PAD_CENTER),0,            A_NOACTION,
+	SK(SK_CTL_UP_ARROW),0,          A_NOACTION,
+	SK(SK_CTL_DOWN_ARROW),0,        A_NOACTION,
+	SK(SK_SHIFT_UP_ARROW),0,        A_NOACTION,
+	SK(SK_SHIFT_DOWN_ARROW),0,      A_NOACTION,
+	SK(SK_DELETE),0,                A_NOACTION,
+	SK(SK_CTL_DELETE),0,            A_NOACTION,
+	SK(SK_SHIFT_DELETE),0,          A_NOACTION,
+	SK(SK_INSERT),0,                A_NOACTION,
+	SK(SK_BACKTAB),0,               A_NOACTION,
+	SK(SK_BACKSPACE),0,             A_NOACTION,
+	SK(SK_CTL_BACKSPACE),0,         A_NOACTION,
+	SK(SK_SHIFT_PAGE_UP),0,         A_NOACTION,
+	SK(SK_SHIFT_PAGE_DOWN),0,       A_NOACTION,
+	SK(SK_CTL_PAGE_UP),0,           A_NOACTION,
+	SK(SK_CTL_PAGE_DOWN),0,         A_NOACTION,
+	'\b',0,                         A_NOACTION,
+	'\177',0,                       A_NOACTION,
+
+	ESC,'[','2','0','0','~',0,      A_START_PASTE,
+	ESC,'[','2','0','1','~',0,      A_END_PASTE,
+
 	'H',0,                          A_HELP,
 	'h',0,                          A_HELP,
 	SK(SK_F1),0,                    A_HELP,
@@ -220,28 +272,65 @@ static unsigned char edittable[] =
 	ESC,SK(SK_BACKSPACE),0,         EC_W_BACKSPACE, /* ESC BACKSPACE */
 	ESC,'0',0,                      EC_HOME,        /* ESC 0 */
 	SK(SK_HOME),0,                  EC_HOME,        /* HOME */
+	SK(SK_SHIFT_HOME),0,            EC_HOME,        /* SHIFT-HOME */
+	SK(SK_CTL_HOME),0,              EC_HOME,        /* CTRL-HOME */
 	ESC,'$',0,                      EC_END,         /* ESC $ */
 	SK(SK_END),0,                   EC_END,         /* END */
+	SK(SK_SHIFT_END),0,             EC_END,         /* SHIFT-END */
+	SK(SK_CTL_END),0,               EC_END,         /* CTRL-END */
 	ESC,'k',0,                      EC_UP,          /* ESC k */
 	SK(SK_UP_ARROW),0,              EC_UP,          /* UPARROW */
 	ESC,'j',0,                      EC_DOWN,        /* ESC j */
 	SK(SK_DOWN_ARROW),0,            EC_DOWN,        /* DOWNARROW */
 	CONTROL('G'),0,                 EC_ABORT,       /* CTRL-G */
+	SK(SK_PAD_U),0,                 EC_UP,
+	SK(SK_PAD_D),0,                 EC_DOWN,
+	SK(SK_PAD_R),0,                 EC_RIGHT,
+	SK(SK_PAD_L),0,                 EC_LEFT,
+	SK(SK_PAD_UR),0,                A_NOACTION,
+	SK(SK_PAD_UL),0,                EC_HOME,
+	SK(SK_PAD_DR),0,                A_NOACTION,
+	SK(SK_PAD_DL),0,                EC_END,
+	SK(SK_PAD_STAR),0,              A_NOACTION|A_EXTRA,   '*',0,
+	SK(SK_PAD_SLASH),0,             A_NOACTION|A_EXTRA,   '/',0,
+	SK(SK_PAD_DASH),0,              A_NOACTION|A_EXTRA,   '-',0,
+	SK(SK_PAD_PLUS),0,              A_NOACTION|A_EXTRA,   '+',0,
+	SK(SK_PAD_DOT),0,               A_NOACTION|A_EXTRA,   '.',0,
+	SK(SK_PAD_COMMA),0,             A_NOACTION|A_EXTRA,   ',',0,
+	SK(SK_PAD_ZERO),0,              A_NOACTION|A_EXTRA,   '0',0,
+	SK(SK_PAD_CENTER),0,            A_NOACTION,
+	SK(SK_CTL_UP_ARROW),0,          A_NOACTION,
+	SK(SK_CTL_DOWN_ARROW),0,        A_NOACTION,
+	SK(SK_SHIFT_UP_ARROW),0,        A_NOACTION,
+	SK(SK_SHIFT_DOWN_ARROW),0,      A_NOACTION,
+	SK(SK_SHIFT_DELETE),0,          A_NOACTION,
+	SK(SK_PAGE_UP),0,               A_NOACTION,
+	SK(SK_PAGE_DOWN),0,             A_NOACTION,
+	SK(SK_SHIFT_LEFT_ARROW),0,      A_NOACTION,
+	SK(SK_SHIFT_RIGHT_ARROW),0,     A_NOACTION,
+	SK(SK_SHIFT_PAGE_UP),0,         A_NOACTION,
+	SK(SK_SHIFT_PAGE_DOWN),0,       A_NOACTION,
+	SK(SK_CTL_PAGE_UP),0,           A_NOACTION,
+	SK(SK_CTL_PAGE_DOWN),0,         A_NOACTION,
 	ESC,'[','M',0,                  EC_X11MOUSE,    /* X11 mouse report */
 	ESC,'[','<',0,                  EC_X116MOUSE,   /* X11 1006 mouse report */
+	ESC,'[','2','0','0','~',0,      A_START_PASTE,  /* open paste bracket */
+	ESC,'[','2','0','1','~',0,      A_END_PASTE,    /* close paste bracket */
 };
 
-static unsigned char dflt_vartable[] =
+/*
+ * Default environment variables.
+ * Note: "\201" is (A_EXTRA|EV_OK).
+ */
+static char dflt_vartable[] =
 {
-	'L','E','S','S','_','O','S','C','8','_','m','a','n', 0, EV_OK|A_EXTRA,
-		/* echo '%o' | sed -e "s,^man\:\\([^(]*\\)( *\\([^)]*\\)\.*,-man '\\2' '\\1'," -e"t X" -e"s,\.*,-echo Invalid man link," -e"\: X" */
-		'e','c','h','o',' ','\'','%','o','\'',' ','|',' ','s','e','d',' ','-','e',' ','"','s',',','^','m','a','n','\\',':','\\','\\','(','[','^','(',']','*','\\','\\',')','(',' ','*','\\','\\','(','[','^',')',']','*','\\','\\',')','\\','.','*',',','-','m','a','n',' ','\'','\\','\\','2','\'',' ','\'','\\','\\','1','\'',',','"',' ','-','e','"','t',' ','X','"',' ','-','e','"','s',',','\\','.','*',',','-','e','c','h','o',' ','I','n','v','a','l','i','d',' ','m','a','n',' ','l','i','n','k',',','"',' ','-','e','"','\\',':',' ','X','"',
-		0,
-
-	'L','E','S','S','_','O','S','C','8','_','f','i','l','e', 0, EV_OK|A_EXTRA,
-		/* eval `echo '%o' | sed -e "s,^file://\\([^/]*\\)\\(.*\\),_H=\\1;_P=\\2;_E=0," -e"t X" -e"s,.*,_E=1," -e": X"`; if [ "$_E" = 1 ]; then echo -echo Invalid file link; elif [ -z "$_H" -o "$_H" = localhost -o "$_H" = $HOSTNAME ]; then echo ":e $_P"; else echo -echo Cannot open remote file on "$_H"; fi */
-		'e','v','a','l',' ','`','e','c','h','o',' ','\'','%','o','\'',' ','|',' ','s','e','d',' ','-','e',' ','"','s',',','^','f','i','l','e','\\',':','/','/','\\','\\','(','[','^','/',']','*','\\','\\',')','\\','\\','(','\\','.','*','\\','\\',')',',','_','H','=','\\','\\','1',';','_','P','=','\\','\\','2',';','_','E','=','0',',','"',' ','-','e','"','t',' ','X','"',' ','-','e','"','s',',','\\','.','*',',','_','E','=','1',',','"',' ','-','e','"','\\',':',' ','X','"','`',';',' ','i','f',' ','[',' ','"','$','_','E','"',' ','=',' ','1',' ',']',';',' ','t','h','e','n',' ','e','c','h','o',' ','-','e','c','h','o',' ','I','n','v','a','l','i','d',' ','f','i','l','e',' ','l','i','n','k',';',' ','e','l','i','f',' ','[',' ','-','z',' ','"','$','_','H','"',' ','-','o',' ','"','$','_','H','"',' ','=',' ','l','o','c','a','l','h','o','s','t',' ','-','o',' ','"','$','_','H','"',' ','=',' ','$','H','O','S','T','N','A','M','E',' ',']',';',' ','t','h','e','n',' ','e','c','h','o',' ','"','\\',':','e',' ','$','_','P','"',';',' ','e','l','s','e',' ','e','c','h','o',' ','-','e','c','h','o',' ','C','a','n','n','o','t',' ','o','p','e','n',' ','r','e','m','o','t','e',' ','f','i','l','e',' ','o','n',' ','"','$','_','H','"',';',' ','f','i',
-		0,
+	"LESS_OSC8_OPEN_ANY\0\201"
+#ifdef LIBEXECDIR
+		"-" LIBEXECDIR "/less-osc8-open"
+#else
+		"-less-osc8-open"
+#endif
+		"\0"
 };
 
 /*
@@ -262,6 +351,9 @@ static struct tablelist *list_ecmd_tables = NULL;
 static struct tablelist *list_var_tables = NULL;
 static struct tablelist *list_sysvar_tables = NULL;
 
+#if USERFILE
+static struct tablelist * find_stop_table(struct tablelist *t);
+#endif
 
 /*
  * Expand special key abbreviations in a command table.
@@ -280,7 +372,7 @@ static void expand_special_keys(unsigned char *table, size_t len)
 		 * Rewrite each command in the table with any
 		 * special key abbreviations expanded.
 		 */
-		for (to = fm;  *fm != '\0'; )
+		for (to = fm;  fm < table + len && *fm != '\0'; )
 		{
 			if (*fm != SK_SPECIAL_KEY)
 			{
@@ -297,13 +389,27 @@ static void expand_special_keys(unsigned char *table, size_t len)
 			 * output by the special key on this terminal.
 			 */
 			repl = special_key_str(fm[1]);
-			klen = fm[2] & 0377;
+			klen = fm[2];
 			fm += klen;
+			if (klen < 3)
+			{
+				/* Malformed entry; N cannot be less than 3.
+				 * Skip this entry and (for simplicity) the rest of the table. */
+				return;
+			}
 			if (repl == NULL || strlen(repl) > klen)
 				repl = "\377";
+			if (to + strlen(repl) + 1 > table + len)
+			{
+				/* Replacement string won't fit in table.
+				 * This cannot happen unless klen is wrong. */
+				return;
+			}
 			while (*repl != '\0')
 				*to++ = (unsigned char) *repl++; /*{{type-issue}}*/
 		}
+		if (fm + 2 > table + len)
+			return; /* last entry is truncated */
 		*to++ = '\0';
 		/*
 		 * Fill any unused bytes between end of command and 
@@ -312,10 +418,10 @@ static void expand_special_keys(unsigned char *table, size_t len)
 		while (to <= fm)
 			*to++ = A_SKIP;
 		fm++;
-		a = *fm++ & 0377;
+		a = *fm++;
 		if (a & A_EXTRA)
 		{
-			while (*fm++ != '\0')
+			while (fm < table + len && *fm++ != '\0')
 				continue;
 		}
 	}
@@ -345,16 +451,93 @@ public void expand_cmd_tables(void)
 }
 
 /*
+ * Add a command table.
+ */
+static int add_cmd_table(struct tablelist **tlist, unsigned char *buf, size_t len)
+{
+	struct tablelist *t;
+
+	if (len == 0)
+		return (0);
+	/*
+	 * Allocate a tablelist structure, initialize it, 
+	 * and link it into the list of tables.
+	 */
+	if ((t = (struct tablelist *) 
+			calloc(1, sizeof(struct tablelist))) == NULL)
+	{
+		return (-1);
+	}
+	t->t_start = buf;
+	t->t_end = buf + len;
+	t->t_next = NULL;
+	if (*tlist == NULL)
+		*tlist = t;
+	else
+	{
+		struct tablelist *e;
+		for (e = *tlist;  e->t_next != NULL;  e = e->t_next)
+			continue;
+		e->t_next = t;
+	}
+	return (0);
+}
+
+/*
+ * Add a command table.
+ */
+static void add_fcmd_table(unsigned char *buf, size_t len)
+{
+	if (add_cmd_table(&list_fcmd_tables, buf, len) < 0)
+		error(LM(some_commands_disabled), NULL_PARG);
+}
+
+/*
+ * Add an editing command table.
+ */
+static void add_ecmd_table(unsigned char *buf, size_t len)
+{
+	if (add_cmd_table(&list_ecmd_tables, buf, len) < 0)
+		error(LM(some_edit_commands_disabled), NULL_PARG);
+}
+
+/*
+ * Add an environment variable table.
+ */
+static void add_var_table(struct tablelist **tlist, mutable unsigned char *buf, size_t len)
+{
+	struct xbuffer xbuf;
+
+	xbuf_init(&xbuf);
+	expand_evars((mutable char*)buf, len, &xbuf); /*{{unsigned-issue}}*/
+	/* {{ We leak the table in buf. expand_evars scribbled in it so it's useless anyway. }} */
+	if (add_cmd_table(tlist, xbuf.data, xbuf.end) < 0)
+		error(LM(environment_variables_from_lesskey_file_unavailable), NULL_PARG);
+}
+
+static void add_uvar_table(unsigned char *buf, size_t len)
+{
+	add_var_table(&list_var_tables, buf, len);
+}
+
+static void add_sysvar_table(unsigned char *buf, size_t len)
+{
+	add_var_table(&list_sysvar_tables, buf, len);
+}
+
+/*
  * Initialize the command lists.
  */
 public void init_cmds(void)
 {
+	unsigned char *udflt_vartable = (unsigned char *) dflt_vartable;
+
 	/*
 	 * Add the default command tables.
 	 */
 	add_fcmd_table(cmdtable, sizeof(cmdtable));
 	add_ecmd_table(edittable, sizeof(edittable));
-	add_sysvar_table(dflt_vartable, sizeof(dflt_vartable));
+	add_sysvar_table(udflt_vartable, sizeof(dflt_vartable));
 #if USERFILE
 #ifdef BINDIR /* For backwards compatibility */
 	/* Try to add tables in the OLD system lesskey file. */
@@ -394,40 +577,19 @@ public void init_cmds(void)
 	
 	add_content_table(lesskey_content, "LESSKEY_CONTENT_SYSTEM", TRUE);
 	add_content_table(lesskey_content, "LESSKEY_CONTENT", FALSE);
-#endif /* USERFILE */
-}
 
-/*
- * Add a command table.
- */
-static int add_cmd_table(struct tablelist **tlist, unsigned char *buf, size_t len)
-{
-	struct tablelist *t;
-
-	if (len == 0)
-		return (0);
 	/*
-	 * Allocate a tablelist structure, initialize it, 
-	 * and link it into the list of tables.
+	 * If any command table contains a #stop directive, discard all other tables.
 	 */
-	if ((t = (struct tablelist *) 
-			calloc(1, sizeof(struct tablelist))) == NULL)
 	{
-		return (-1);
+		struct tablelist *t = find_stop_table(list_fcmd_tables);
+		if (t != NULL)
+		{
+			t->t_next = NULL;
+			list_fcmd_tables = t;
+		}
 	}
-	t->t_start = buf;
-	t->t_end = buf + len;
-	t->t_next = NULL;
-	if (*tlist == NULL)
-		*tlist = t;
-	else
-	{
-		struct tablelist *e;
-		for (e = *tlist;  e->t_next != NULL;  e = e->t_next)
-			continue;
-		e->t_next = t;
-	}
-	return (0);
+#endif /* USERFILE */
 }
 
 /*
@@ -454,53 +616,13 @@ static void pop_cmd_table(struct tablelist **tlist)
 }
 
 /*
- * Add a command table.
- */
-public void add_fcmd_table(unsigned char *buf, size_t len)
-{
-	if (add_cmd_table(&list_fcmd_tables, buf, len) < 0)
-		error("Warning: some commands disabled", NULL_PARG);
-}
-
-/*
- * Add an editing command table.
- */
-public void add_ecmd_table(unsigned char *buf, size_t len)
-{
-	if (add_cmd_table(&list_ecmd_tables, buf, len) < 0)
-		error("Warning: some edit commands disabled", NULL_PARG);
-}
-
-/*
- * Add an environment variable table.
- */
-static void add_var_table(struct tablelist **tlist, unsigned char *buf, size_t len)
-{
-	struct xbuffer xbuf;
-
-	xbuf_init(&xbuf);
-	expand_evars((char*)buf, len, &xbuf); /*{{unsigned-issue}}*/
-	/* {{ We leak the table in buf. expand_evars scribbled in it so it's useless anyway. }} */
-	if (add_cmd_table(tlist, xbuf.data, xbuf.end) < 0)
-		error("Warning: environment variables from lesskey file unavailable", NULL_PARG);
-}
-
-public void add_uvar_table(unsigned char *buf, size_t len)
-{
-	add_var_table(&list_var_tables, buf, len);
-}
-
-public void add_sysvar_table(unsigned char *buf, size_t len)
-{
-	add_var_table(&list_sysvar_tables, buf, len);
-}
-
-/*
  * Return action for a mouse wheel down event.
  */
 static int mouse_wheel_down(void)
 {
-	return ((mousecap == OPT_ONPLUS) ? A_B_MOUSE : A_F_MOUSE);
+	if (!(emouse & EMOUSE_VSCROLL))
+		return A_NOACTION;
+	return mouse_reverse ? A_B_MOUSE : A_F_MOUSE;
 }
 
 /*
@@ -508,28 +630,90 @@ static int mouse_wheel_down(void)
  */
 static int mouse_wheel_up(void)
 {
-	return ((mousecap == OPT_ONPLUS) ? A_F_MOUSE : A_B_MOUSE);
+	if (!(emouse & EMOUSE_VSCROLL))
+		return A_NOACTION;
+	return mouse_reverse ? A_F_MOUSE : A_B_MOUSE;
+}
+
+/*
+ * Return action for a mouse wheel left event.
+ */
+static int mouse_wheel_left(void)
+{
+	if (!(emouse & EMOUSE_HSCROLL))
+		return A_NOACTION;
+	return mouse_reverse ? A_R_MOUSE : A_L_MOUSE;
+}
+
+/*
+ * Return action for a mouse wheel right event.
+ */
+static int mouse_wheel_right(void)
+{
+	if (!(emouse & EMOUSE_HSCROLL))
+		return A_NOACTION;
+	return mouse_reverse ? A_L_MOUSE : A_R_MOUSE;
 }
 
 /*
  * Return action for the left mouse button trigger.
  */
-static int mouse_button_left(int x, int y)
+static int mouse_button_left(int x, int y, lbool down, lbool drag)
 {
-	/*
-	 * {{ It would be better to return an action and then do this 
-	 *    in commands() but it's nontrivial to pass y to it. }}
-	 */
-#if OSC8_LINK
-	if (osc8_click(y, x))
-		return (A_NOACTION);
-#else
-	(void) x;
-#endif /* OSC8_LINK */
-	if (y < sc_height-1)
+	static int last_drag_x = -1;
+	static int last_drag_y = -1;
+	static int last_click_y = -1;
+
+	if (down && !drag)
 	{
-		setmark('#', y);
-		screen_trashed();
+		last_drag_x = x;
+		last_drag_y = last_click_y = y;
+	}
+	if (drag)
+	{
+		if ((emouse & EMOUSE_HDRAG) && last_drag_x >= 0 && x != last_drag_x) {
+			/* Drag text left/right */
+			pos_rehead(FALSE);
+			if (hshift < x - last_drag_x)
+				hshift = 0;
+			else
+				hshift -= x - last_drag_x;
+			screen_trashed();
+			cmd_exec();
+			last_drag_x = x;
+		}
+		if ((emouse & EMOUSE_VDRAG) && last_drag_y >= 0) {
+			/* Drag text up/down */
+			if (y > last_drag_y)
+			{
+				cmd_exec();
+				backward(y - last_drag_y, FALSE, FALSE, FALSE);
+				last_drag_y = y;
+			} else if (y < last_drag_y)
+			{
+				cmd_exec();
+				forward(last_drag_y - y, FALSE, FALSE, FALSE);
+				last_drag_y = y;
+			}
+		}
+	} else if ((emouse & EMOUSE_LCLICK) && !down)
+	{
+#if OSC8_LINK
+		if (secure_allow(SF_OSC8_OPEN))
+		{
+			cmd_exec();
+			if (osc8_click(y, x))
+				return (A_NOACTION);
+		}
+#else
+		(void) x;
+#endif /* OSC8_LINK */
+		if (y < sc_height-1 && y == last_click_y)
+		{
+			cmd_exec();
+			setmark('#', y, 0);
+			screen_trashed();
+		}
 	}
 	return (A_NOACTION);
 }
@@ -537,16 +721,18 @@ static int mouse_button_left(int x, int y)
 /*
  * Return action for the right mouse button trigger.
  */
-static int mouse_button_right(int x, int y)
+static int mouse_button_right(int x, int y, lbool down, lbool drag)
 {
-	(void) x;
+	(void) x; (void) drag;
 	/*
 	 * {{ unlike mouse_button_left, we could return an action,
 	 *    but keep it near mouse_button_left for readability. }}
 	 */
-	if (y < sc_height-1)
+	if (!(emouse & EMOUSE_RCLICK))
+		return (A_NOACTION);
+	if (!down && y < sc_height-1)
 	{
-		gomark('#');
+		gomark('#', 0);
 		screen_trashed();
 	}
 	return (A_NOACTION);
@@ -575,49 +761,65 @@ static int getcc_int(char *pterm)
 	}
 }
 
+static int x11mouse_button(int btn, int x, int y, lbool down, lbool drag)
+{
+	switch (btn) {
+	case X11MOUSE_BUTTON1:
+		return mouse_button_left(x, y, down, drag);
+	/* is BUTTON2 the rightmost with 2-buttons mouse? */
+	case X11MOUSE_BUTTON2:
+	case X11MOUSE_BUTTON3:
+		return mouse_button_right(x, y, down, drag);
+	}
+	return (A_NOACTION);
+}
+
 /*
  * Read suffix of mouse input and return the action to take.
  * The prefix ("\e[M") has already been read.
  */
-static int x11mouse_action(int skip)
+static int x11mouse_action(lbool skip)
 {
 	static int prev_b = X11MOUSE_BUTTON_REL;
+	int x, y;
 	int b = getcc() - X11MOUSE_OFFSET;
-	int x = getcc() - X11MOUSE_OFFSET-1;
-	int y = getcc() - X11MOUSE_OFFSET-1;
+	lbool drag = ((b & X11MOUSE_DRAG) != 0);
+	b &= ~X11MOUSE_DRAG;
+	x = getcc() - X11MOUSE_OFFSET-1;
+	y = getcc() - X11MOUSE_OFFSET-1;
 	if (skip)
 		return (A_NOACTION);
 	switch (b) {
-	default:
-		prev_b = b;
-		return (A_NOACTION);
 	case X11MOUSE_WHEEL_DOWN:
 		return mouse_wheel_down();
 	case X11MOUSE_WHEEL_UP:
 		return mouse_wheel_up();
-	case X11MOUSE_BUTTON_REL:
-		/* to trigger on button-up, we check the last button-down */
-		switch (prev_b) {
-		case X11MOUSE_BUTTON1:
-			return mouse_button_left(x, y);
-		/* is BUTTON2 the rightmost with 2-buttons mouse? */
-		case X11MOUSE_BUTTON2:
-		case X11MOUSE_BUTTON3:
-			return mouse_button_right(x, y);
-		}
-		return (A_NOACTION);
+	case X11MOUSE_WHEEL_LEFT:
+		return mouse_wheel_left();
+	case X11MOUSE_WHEEL_RIGHT:
+		return mouse_wheel_right();
+	case X11MOUSE_BUTTON1:
+	case X11MOUSE_BUTTON2:
+	case X11MOUSE_BUTTON3:
+		prev_b = b;
+		return x11mouse_button(b, x, y, TRUE, drag);
+	case X11MOUSE_BUTTON_REL: /* button up */
+		return x11mouse_button(prev_b, x, y, FALSE, drag);
 	}
+	return (A_NOACTION);
 }
 
 /*
  * Read suffix of mouse input and return the action to take.
  * The prefix ("\e[<") has already been read.
  */
-static int x116mouse_action(int skip)
+static int x116mouse_action(lbool skip)
 {
 	char ch;
 	int x, y;
 	int b = getcc_int(&ch);
+	lbool drag = ((b & X11MOUSE_DRAG) != 0);
+	b &= ~X11MOUSE_DRAG;
 	if (b < 0 || ch != ';') return (A_NOACTION);
 	x = getcc_int(&ch) - 1;
 	if (x < 0 || ch != ';') return (A_NOACTION);
@@ -630,138 +832,188 @@ static int x116mouse_action(int skip)
 		return mouse_wheel_down();
 	case X11MOUSE_WHEEL_UP:
 		return mouse_wheel_up();
+	case X11MOUSE_WHEEL_LEFT:
+		return mouse_wheel_left();
+	case X11MOUSE_WHEEL_RIGHT:
+		return mouse_wheel_right();
 	case X11MOUSE_BUTTON1:
-		if (ch != 'm') return (A_NOACTION);
-		return mouse_button_left(x, y);
-	default:
-		if (ch != 'm') return (A_NOACTION);
-		/* any other button release */
-		return mouse_button_right(x, y);
+	case X11MOUSE_BUTTON2:
+	case X11MOUSE_BUTTON3: {
+		lbool down = (ch == 'M');
+		lbool up = (ch == 'm');
+		if (up || down)
+			return x11mouse_button(b, x, y, down, drag);
+		break; }
 	}
+	return (A_NOACTION);
 }
 
 /*
- * Search a single command table for the command string in cmd.
+ * Return the largest N such that the first N chars of goal
+ * are equal to the last N chars of str.
  */
-static int cmd_search(constant char *cmd, constant char *table, constant char *endtable, constant char **sp)
+static size_t cmd_match(constant char *goal, constant char *str)
 {
-	constant char *p;
-	constant char *q;
-	int a = A_INVALID;
+	size_t slen = strlen(str);
+	size_t len;
+	for (len = slen;  len > 0;  len--)
+		if (strncmp(str + slen - len, goal, len) == 0)
+			break;
+	return len;
+}
 
-	*sp = NULL;
-	for (p = table, q = cmd;  p < endtable;  p++, q++)
+/*
+ * Skip to next null byte in entry, and return pointer to it.
+ * Return NULL if no null byte is found before end.
+ */
+static constant unsigned char * skip_to_null(constant unsigned char *entry, constant unsigned char *end)
+{
+	for (;;)
 	{
-		if (*p == *q)
-		{
-			/*
-			 * Current characters match.
-			 * If we're at the end of the string, we've found it.
-			 * Return the action code, which is the character
-			 * after the null at the end of the string
-			 * in the command table.
-			 */
-			if (*p == '\0')
-			{
-				a = *++p & 0377;
-				while (a == A_SKIP)
-					a = *++p & 0377;
-				if (a == A_END_LIST)
-				{
-					/*
-					 * We get here only if the original
-					 * cmd string passed in was empty ("").
-					 * I don't think that can happen,
-					 * but just in case ...
-					 */
-					return (A_UINVALID);
-				}
-				/*
-				 * Check for an "extra" string.
-				 */
-				if (a & A_EXTRA)
-				{
-					*sp = ++p;
-					while (*p != '\0')
-						++p;
-					a &= ~A_EXTRA;
-				}
-				if (a == A_X11MOUSE_IN)
-					a = x11mouse_action(0);
-				else if (a == A_X116MOUSE_IN)
-					a = x116mouse_action(0);
-				q = cmd-1;
-			}
-		} else if (*q == '\0')
-		{
-			/*
-			 * Hit the end of the user's command,
-			 * but not the end of the string in the command table.
-			 * The user's command is incomplete.
-			 */
-			if (a == A_INVALID)
-				a = A_PREFIX;
-			q = cmd-1;
-		} else
-		{
-			/*
-			 * Not a match.
-			 * Skip ahead to the next command in the
-			 * command table, and reset the pointer
-			 * to the beginning of the user's command.
-			 */
-			if (*p == '\0' && p[1] == A_END_LIST)
-			{
-				/*
-				 * A_END_LIST is a special marker that tells 
-				 * us to abort the cmd search.
-				 * Negative action means accept this action
-				 * without searching any more cmd tables.
-				 */
-				return -a;
-			}
-			while (*p++ != '\0')
-				continue;
-			while (*p == A_SKIP)
-				p++;
-			if (*p & A_EXTRA)
-				while (*++p != '\0')
-					continue;
-			q = cmd-1;
-		}
+		if (entry >= end)
+			return NULL;
+		if (*entry == '\0')
+			return entry;
+		++entry;
 	}
-	return (a);
 }
 
 /*
- * Decode a command character and return the associated action.
- * The "extra" string, if any, is returned in sp.
+ * Return pointer to next command table entry.
+ * Also return the command length, the action code and the extra string
+ * from the current entry.
+ * Return NULL if the entry is truncated.
  */
-static int cmd_decode(struct tablelist *tlist, constant char *cmd, constant char **sp)
+static constant unsigned char * cmd_next_entry(constant unsigned char *entry, constant unsigned char *end, mutable int *action, mutable constant unsigned char **extra, mutable size_t *cmdlen)
 {
-	struct tablelist *t;
+	int a;
+	constant unsigned char *oentry = entry;
+	entry = skip_to_null(entry, end); /* skip to end of cmd */
+	if (entry == NULL)
+		return NULL;
+	if (cmdlen != NULL)
+		*cmdlen = ptr_diff(entry, oentry);
+	do { /* skip any A_SKIP bytes between cmd and action */
+		if (++entry >= end)
+			return NULL;
+		a = *entry;
+	} while (a == A_SKIP);
+	++entry; /* skip action */
+	if (extra != NULL)
+		*extra = (a & A_EXTRA) ? entry : NULL;
+	if (a & A_EXTRA)
+	{
+		entry = skip_to_null(entry, end); /* skip to end of extra string */
+		if (entry == NULL)
+			return NULL;
+		++entry; /* skip null at end of extra string */
+		a &= ~A_EXTRA;
+	}
+	if (action != NULL)
+		*action = a;
+	return entry;
+}
+
+#if USERFILE
+/*
+ * Does a command table contain a #stop directive?
+ */
+static lbool table_has_stop(struct tablelist *t)
+{
+	constant unsigned char *entry = t->t_start;
+
+	while (entry < t->t_end)
+	{
+		int action;
+		entry = cmd_next_entry(entry, t->t_end, &action, NULL, NULL);
+		if (entry == NULL)
+			break;
+		if (action == A_END_LIST)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/*
+ * Find the first command table with a #stop directive, if any.
+ */
+static struct tablelist * find_stop_table(struct tablelist *t)
+{
+	for (;  t != NULL;  t = t->t_next)
+	{
+		if (table_has_stop(t))
+			return t;
+	}
+	return NULL;
+}
+#endif /* USERFILE */
+
+/*
+ * Search a list of command tables for the command string in cmd.
+ */
+static int cmd_decode(struct tablelist *tlist, constant char *cmd, lbool anchored, constant char **extra)
+{
 	int action = A_INVALID;
+	size_t match_len = 0;
+	constant unsigned char *table = NULL;
+	constant unsigned char *endtable;
 
-	/*
-	 * Search for the cmd thru all the command tables.
-	 * If we find it more than once, take the last one.
-	 */
-	*sp = NULL;
-	for (t = tlist;  t != NULL;  t = t->t_next)
+	if (extra != NULL)
+		*extra = NULL;
+	while (tlist != NULL)
 	{
-		constant char *tsp;
-		int taction = cmd_search(cmd, (char *) t->t_start, (char *) t->t_end, &tsp);
-		if (taction == A_UINVALID)
-			taction = A_INVALID;
-		if (taction != A_INVALID)
+		int taction;
+		constant unsigned char *textra;
+		size_t tcmdlen;
+		size_t tmatch;
+		if (table == NULL)
 		{
-			*sp = tsp;
-			if (taction < 0)
-				return (-taction);
-			action = taction;
+			/* Beginning of table: set start/end pointers. */
+			table = tlist->t_start;
+			endtable = tlist->t_end;
+		}
+		if (anchored)
+			tmatch = (strcmp((constant char *) table, cmd) == 0) ? strlen(cmd) : 0;
+		else
+			tmatch = cmd_match((constant char *) table, cmd);
+		table = cmd_next_entry(table, tlist->t_end, &taction, &textra, &tcmdlen);
+		if (table == NULL)
+		{
+			/* Truncated/malformed entry; ignore this entry and move to next table. */
+			tlist = tlist->t_next;
+			continue;
+		}
+		if (table >= endtable)
+		{
+			/* Last entry in table; process this entry then move to next table. */
+			tlist = tlist->t_next;
+			table = NULL;
+		}
+		if (taction == A_END_LIST)
+			break;
+		if (tmatch >= match_len)
+		{
+			if (tmatch == tcmdlen)
+			{
+				/* (Last chars of) cmd matches this table entry. */
+				action = taction;
+				if (extra != NULL)
+					*extra = (constant char *) textra;
+			} else if (tmatch > 0 && (tmatch > match_len || !anchored))
+			{
+				/* cmd is a prefix of this table entry */
+				action = A_PREFIX;
+				if (extra != NULL)
+					*extra = NULL;
+			}
+			match_len = tmatch;
 		}
 	}
-	return (action);
+	if (action == A_X11MOUSE_IN)
+		action = x11mouse_action(FALSE);
+	else if (action == A_X116MOUSE_IN)
+		action = x116mouse_action(FALSE);
+	return action;
 }
 
 /*
@@ -769,16 +1021,173 @@ static int cmd_decode(struct tablelist *tlist, constant char *cmd, constant char
  */
 public int fcmd_decode(constant char *cmd, constant char **sp)
 {
-	return (cmd_decode(list_fcmd_tables, cmd, sp));
+	return (cmd_decode(list_fcmd_tables, cmd, FALSE, sp));
 }
 
 /*
  * Decode a command from the edittables list.
  */
-public int ecmd_decode(constant char *cmd, constant char **sp)
+static int ecmd_decode(constant char *cmd, constant char **sp)
 {
-	return (cmd_decode(list_ecmd_tables, cmd, sp));
+	return (cmd_decode(list_ecmd_tables, cmd, FALSE, sp));
 }
+
+/*
+ * Parse a comma-separated list.
+ * Call func repeatedly, passing each item in the list.
+ * Stop and return FALSE if func ever returns FALSE,
+ * otherwise parse the entire list and return TRUE.
+ */
+public lbool parse_csl(lbool (*func)(constant char *word, size_t wlen, void *arg), constant char *str, void *arg)
+{
+	for (;;)
+	{
+		constant char *estr;
+		while (*str == ' ' || *str == ',') ++str; /* skip leading spaces/commas */
+		if (*str == '\0') break;
+		estr = strchr(str, ',');
+		if (estr == NULL) estr = str + strlen(str);
+		while (estr > str && estr[-1] == ' ') --estr; /* trim trailing spaces */
+		if (!(*func)(str, ptr_diff(estr, str), arg))
+			return FALSE;
+		str = estr;
+	}
+	return TRUE;
+}
+
+/*
+ * Display error message for parse_csl_bitmap.
+ */
+static int csl_bitmap_error(constant char *pfx, constant char *type, size_t len, constant char *name)
+{
+	PARG parg;
+	size_t msglen = len + strlen(pfx) + strlen(type) + 32;
+	char *msg = ecalloc(msglen, sizeof(char));
+	SNPRINTF4(msg, msglen, "%s: %s name \"%.*s\"", pfx, type, (int) len, name);
+	parg.p_string = msg;
+	error("%s", &parg);
+	free(msg);
+	return 0;
+}
+
+/*
+ * Return the bit value of a csl_bitmap name.
+ */
+static int csl_bitmap_bit(constant char *name, size_t len, struct csl_bitmap_def *defs, int num_defs, constant char *pfx)
+{
+	int i;
+	int match = -1;
+
+	for (i = 0;  i < num_defs;  i++)
+	{
+		if (strncmp(defs[i].bit_name, name, len) == 0)
+		{
+			if (match >= 0) /* name is ambiguous */
+				return csl_bitmap_error(pfx, LM(ambiguous), len, name);
+			match = i;
+		}
+	}
+	if (match < 0)
+		return csl_bitmap_error(pfx, LM(invalid), len, name);
+	return defs[match].bit_value;
+}
+
+/* State for parse_csl_bitmap. */
+struct csl_bitmap_info
+{
+	int bitmap;                  /* bitmap being constructed */
+	struct csl_bitmap_def *def;  /* array of name/value pairs */
+	int num_defs;                /* length of def array */
+	constant char *pfx;          /* prefix for error messages */
+};
+
+/*
+ * Set a bit in a csl_bitmap_info based on a csl_bitmap name.
+ */
+static lbool csl_bitmap_set(constant char *word, size_t wlen, void *arg)
+{
+	struct csl_bitmap_info *info = (struct csl_bitmap_info *) arg;
+	info->bitmap |= csl_bitmap_bit(word, wlen, info->def, info->num_defs, info->pfx);
+	return TRUE;
+}
+
+/*
+ * Parse a comma-separated list of csl_bitmap names and return
+ * the combined bitmap value.
+ */
+public int parse_csl_bitmap(constant char *str, struct csl_bitmap_def *defs, int num_defs, constant char *pfx)
+{
+	struct csl_bitmap_info info;
+	info.bitmap = 0;
+	info.def = defs;
+	info.num_defs = num_defs;
+	info.pfx = pfx;
+	if (!parse_csl(csl_bitmap_set, str, &info))
+		return -1;
+	return info.bitmap;
+}
+
+/*
+ * Should we ignore the setting of an environment variable?
+ */
+static lbool word_no_match(constant char *word, size_t wlen, void *arg)
+{
+	constant char *var = (constant char *) arg;
+	return !(wlen == strlen(var) && strncmp(var, word, wlen) == 0);
+}
+static lbool ignore_env(constant char *var)
+{
+	if (isnullenv(no_config))
+		return FALSE; /* no_config is not set; don't ignore anything */
+	/* no_config is set; ignore any var that does not appear in no_config */
+	return parse_csl(word_no_match, no_config, (void*) var);
+}
+
+#if !GETENV_NONVOLATILE
+
+/*
+ * Cache for environment variables.
+ * We keep them in a cache to ensure that lgetenv always returns
+ * a string with indefinite lifetime. POSIX specifies that a string
+ * returned from getenv may be overwritten by a subsequent getenv.
+ */
+struct env_cache {
+	struct env_cache *ec_next;
+	char *ec_var;
+	char *ec_value;
+};
+
+static struct env_cache *env_cache_list = NULL;
+
+/*
+ * Add an environment variable to the cache.
+ */
+static void addenv_cache(constant char *var, constant char *value)
+{
+	struct env_cache *ec = ecalloc(1, sizeof(struct env_cache));
+
+	ec->ec_var = save(var);
+	ec->ec_value = save(value);
+	ec->ec_next = env_cache_list;
+	env_cache_list = ec;
+}
+
+/*
+ * Find an environment variable in the cache.
+ */
+static constant char * getenv_cache(constant char *var)
+{
+	struct env_cache *ec;
+
+	for (ec = env_cache_list;  ec != NULL;  ec = ec->ec_next)
+	{
+		if (strcmp(var, ec->ec_var) == 0)
+			return ec->ec_value;
+	}
+	return NULL;
+}
+
+#endif /* GETENV_NONVOLATILE */
 
 /*
  * Get the value of an environment variable.
@@ -789,13 +1198,25 @@ public constant char * lgetenv(constant char *var)
 	int a;
 	constant char *s;
 
-	a = cmd_decode(list_var_tables, var, &s);
+	if (ignore_env(var))
+		return (NULL);
+	a = cmd_decode(list_var_tables, var, TRUE, &s);
 	if (a == EV_OK)
 		return (s);
-	s = getenv(var);
-	if (s != NULL && *s != '\0')
+#if !GETENV_NONVOLATILE
+	s = getenv_cache(var);
+	if (!isnullenv(s))
 		return (s);
-	a = cmd_decode(list_sysvar_tables, var, &s);
+#endif
+	s = getenv(var);
+	if (!isnullenv(s))
+	{
+#if !GETENV_NONVOLATILE
+		addenv_cache(var, s);
+#endif
+		return (s);
+	}
+	a = cmd_decode(list_sysvar_tables, var, TRUE, &s);
 	if (a == EV_OK)
 		return (s);
 	return (NULL);
@@ -815,7 +1236,7 @@ public constant char * lgetenv_ext(constant char *var, unsigned char *env_buf, s
 		for (; e < env_buf_len; e++)
 			if (env_buf[e] == '\0')
 				break;
-		if (e >= env_buf_len) break;
+		if (e+1 >= env_buf_len) break;
 		if (env_buf[++e] & A_EXTRA)
 		{
 			for (e = e+1; e < env_buf_len; e++)
@@ -827,7 +1248,7 @@ public constant char * lgetenv_ext(constant char *var, unsigned char *env_buf, s
 		env_end = e;
 	}
 	/* Temporarily add env_buf to var_tables, do the lookup, then remove it. */
-	add_uvar_table(env_buf, env_end);
+	add_cmd_table(&list_var_tables, env_buf, env_end);
 	r = lgetenv(var);
 	pop_cmd_table(&list_var_tables);
 	return r;
@@ -854,24 +1275,6 @@ static size_t gint(unsigned char **sp)
 	n = *(*sp)++;
 	n += *(*sp)++ * KRADIX;
 	return (n);
-}
-
-/*
- * Process an old (pre-v241) lesskey file.
- */
-static int old_lesskey(unsigned char *buf, size_t len)
-{
-	/*
-	 * Old-style lesskey file.
-	 * The file must end with either 
-	 *     ...,cmd,0,action
-	 * or  ...,cmd,0,action|A_EXTRA,string,0
-	 * So the last byte or the second to last byte must be zero.
-	 */
-	if (buf[len-1] != '\0' && buf[len-2] != '\0')
-		return (-1);
-	add_fcmd_table(buf, len);
-	return (0);
 }
 
 /* 
@@ -944,7 +1347,7 @@ public int lesskey(constant char *filename, lbool sysvar)
 	ssize_t n;
 	int f;
 
-	if (!secure_allow(SF_LESSKEY))
+	if (!secure_allow(SF_LESSKEY) || !isnullenv(no_config))
 		return (1);
 	/*
 	 * Try to open the lesskey file.
@@ -990,23 +1393,24 @@ public int lesskey(constant char *filename, lbool sysvar)
 	}
 
 	/*
-	 * Figure out if this is an old-style (before version 241)
-	 * or new-style lesskey file format.
+	 * Verify lesskey file header.
 	 */
 	if (len < 4 || 
 	    buf[0] != C0_LESSKEY_MAGIC || buf[1] != C1_LESSKEY_MAGIC ||
 	    buf[2] != C2_LESSKEY_MAGIC || buf[3] != C3_LESSKEY_MAGIC)
-		return (old_lesskey(buf, (size_t) len));
+		return (-1);
 	return (new_lesskey(buf, (size_t) len, sysvar));
 }
 
 #if HAVE_LESSKEYSRC 
 static int lesskey_text(constant char *filename, lbool sysvar, lbool content)
 {
+	int r;
 	static struct lesskey_tables tables;
-	if (!secure_allow(SF_LESSKEY))
+
+	if (!secure_allow(SF_LESSKEY) || !isnullenv(no_config))
 		return (1);
-	int r = content ? parse_lesskey_content(filename, &tables) : parse_lesskey(filename, &tables);
+	r = content ? parse_lesskey_content(filename, &tables) : parse_lesskey(filename, &tables);
 	if (r != 0)
 		return (r);
 	add_fcmd_table(tables.cmdtable.buf.data, tables.cmdtable.buf.end);
@@ -1028,7 +1432,7 @@ public int lesskey_content(constant char *content, lbool sysvar)
 	return lesskey_text(content, sysvar, TRUE);
 }
 
-void lesskey_parse_error(char *s)
+public void lesskey_parse_error(constant char *s)
 {
 	PARG parg;
 	parg.p_string = s;
@@ -1045,6 +1449,10 @@ static int add_hometable(int (*call_lesskey)(constant char *, lbool), constant c
 	constant char *efilename;
 	int r;
 
+#if LESSTEST
+	if (is_lesstest()) /* Don't use lesskey files in lesstest */
+		return -1;
+#endif
 	if (envname != NULL && (efilename = lgetenv(envname)) != NULL)
 		filename = save(efilename);
 	else if (sysvar) /* def_filename is full path */
@@ -1054,14 +1462,14 @@ static int add_hometable(int (*call_lesskey)(constant char *, lbool), constant c
 		/* Remove first char (normally a dot) unless stored in $HOME. */
 		constant char *xdg = lgetenv("XDG_CONFIG_HOME");
 		if (!isnullenv(xdg))
-			filename = dirfile(xdg, &def_filename[1], 1);
+			filename = dirfile(xdg, &def_filename[1], TRUE);
 		if (filename == NULL)
 		{
 			constant char *home = lgetenv("HOME");
 			if (!isnullenv(home))
 			{
-				char *cfg_dir = dirfile(home, ".config", 0);
-				filename = dirfile(cfg_dir, &def_filename[1], 1);
+				char *cfg_dir = dirfile(home, ".config", FALSE);
+				filename = dirfile(cfg_dir, &def_filename[1], TRUE);
 				free(cfg_dir);
 			}
 		}
@@ -1080,8 +1488,10 @@ static int add_hometable(int (*call_lesskey)(constant char *, lbool), constant c
  */
 static void add_content_table(int (*call_lesskey)(constant char *, lbool), constant char *envname, lbool sysvar)
 {
+	constant char *content;
+
 	(void) call_lesskey; /* not used */
-	constant char *content = lgetenv(envname);
+	content = lgetenv(envname);
 	if (isnullenv(content))
 		return;
 	lesskey_content(content, sysvar);
@@ -1130,9 +1540,9 @@ public int editchar(char c, int flags)
 	} while (action == A_PREFIX && nch < MAX_CMDLEN);
 
 	if (action == EC_X11MOUSE)
-		return (x11mouse_action(1));
+		return (x11mouse_action(TRUE));
 	if (action == EC_X116MOUSE)
-		return (x116mouse_action(1));
+		return (x116mouse_action(TRUE));
 
 	if (flags & ECF_NORIGHTLEFT)
 	{
@@ -1160,7 +1570,6 @@ public int editchar(char c, int flags)
 		}
 	}
 #endif
-#if TAB_COMPLETE_FILENAME
 	if (flags & ECF_NOCOMPLETE) 
 	{
 		/*
@@ -1176,7 +1585,6 @@ public int editchar(char c, int flags)
 			break;
 		}
 	}
-#endif
 	if ((flags & ECF_PEEK) || action == A_INVALID)
 	{
 		/*
