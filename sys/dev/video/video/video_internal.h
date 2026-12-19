@@ -14,17 +14,16 @@
 #include <sys/kernel.h>
 #include <sys/lock.h>
 #include <sys/malloc.h>
-#include <sys/mutex.h>
-#include <sys/sx.h>
+#include <sys/mutex2.h>
 #include <sys/queue.h>
-#include <sys/selinfo.h>
+#include <sys/event.h>
 
 #include <vm/vm.h>
 #include <vm/vm_object.h>
 #include <vm/vm_page.h>
 #include <vm/vm_pager.h>
 
-#include <dev/video/video.h>
+#include <dev/video/video/video.h>
 
 MALLOC_DECLARE(M_VIDEO);
 
@@ -93,7 +92,7 @@ struct video_device {
 	struct cdev		*cdev;
 	int			unit;
 
-	struct sx		cfg_sx;
+	struct lock		cfg_sx;
 	struct mtx		mtx;
 
 	bool			dying;
@@ -110,7 +109,7 @@ struct video_device {
 	struct video_buf_list	done;
 	u_int			readers;	/* copies in flight from pool */
 
-	struct selinfo		sel;
+	struct kqinfo		sel;
 };
 
 

@@ -5,7 +5,8 @@
 #
 
 #include <sys/bus.h>
-#include <dev/video/video.h>
+#include <dev/video/video/video.h>
+#include <sys/libkern.h>
 
 INTERFACE video;
 
