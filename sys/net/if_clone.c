@@ -108,29 +108,37 @@ if_clone_destroy(const char *name)
 	int unit, error;
 
 	ifnet_lock();
-	ifp = ifunit(name);
-	ifnet_unlock();
-	if (ifp == NULL)
-		return (ENXIO);
 
-	if ((ifc = if_clone_lookup(ifp->if_dname)) == NULL)
-		return (EINVAL);
+	ifp = ifunit(name);
+	if (ifp == NULL) {
+		error = ENXIO;
+		goto done;
+	}
+
+	if ((ifc = if_clone_lookup(ifp->if_dname)) == NULL) {
+		error = EINVAL;
+		goto done;
+	}
 
 	unit = ifp->if_dunit;
-	if (unit < ifc->ifc_minifs)
-		return (EINVAL);
+	if (unit < ifc->ifc_minifs) {
+		error = EINVAL;
+		goto done;
+	}
 
-	if (ifc->ifc_destroy == NULL)
-		return (EOPNOTSUPP);
+	if (ifc->ifc_destroy == NULL) {
+		error = EOPNOTSUPP;
+		goto done;
+	}
 
-	ifnet_lock();
 	if_clone_free_unit(ifc, unit);
 	error = ifc->ifc_destroy(ifp);
 	if (error)
 		if_clone_alloc_unit(ifc, &unit);
 	/* else ifc structure is dead */
-	ifnet_unlock();
 
+done:
+	ifnet_unlock();
 	return (error);
 }
 
