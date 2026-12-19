@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 1984-2024  Mark Nudelman
+ * Copyright (C) 1984-2026  Mark Nudelman
  *
  * You may distribute under the terms of either the GNU General Public
  * License or the Less License, as specified in the README file.
@@ -33,7 +33,7 @@ static int compile_pattern2(constant char *pattern, int search_type, PATTERN_TYP
 	{
 		free(comp);
 		if (show_error)
-			error("Invalid pattern", NULL_PARG);
+			error(LM(Invalid_pattern), NULL_PARG);
 		return (-1);
 	}
 	if (*comp_pattern != NULL)
@@ -49,7 +49,7 @@ static int compile_pattern2(constant char *pattern, int search_type, PATTERN_TYP
 	{
 		free(comp);
 		if (show_error)
-			error("Invalid pattern", NULL_PARG);
+			error(LM(Invalid_pattern), NULL_PARG);
 		return (-1);
 	}
 	if (*comp_pattern != NULL)
@@ -81,6 +81,7 @@ static int compile_pattern2(constant char *pattern, int search_type, PATTERN_TYP
 	PCRE2_SIZE erroffset;
 	PARG parg;
 	pcre2_code *comp = pcre2_compile((PCRE2_SPTR)pattern, strlen(pattern),
+			((utf_mode) ? PCRE2_UTF | PCRE2_NO_UTF_CHECK : 0) |
 			(is_caseless ? PCRE2_CASELESS : 0),
 			&errcode, &erroffset, NULL);
 	if (comp == NULL)
@@ -111,7 +112,7 @@ static int compile_pattern2(constant char *pattern, int search_type, PATTERN_TYP
 	if ((comp = regcmp(pattern, 0)) == NULL)
 	{
 		if (show_error)
-			error("Invalid pattern", NULL_PARG);
+			error(LM(Invalid_pattern), NULL_PARG);
 		return (-1);
 	}
 	if (comp_pattern != NULL)
@@ -146,7 +147,11 @@ public int compile_pattern(constant char *pattern, int search_type, int show_err
 {
 	int result;
 
-	if (caseless != OPT_ONPLUS || (re_handles_caseless && !(search_type & SRCH_NO_REGEX)))
+#if RE_HANDLES_CASELESS
+	if (caseless != OPT_ONPLUS || (!(search_type & SRCH_NO_REGEX)))
+#else
+	if (caseless != OPT_ONPLUS)
+#endif
 	{
 		result = compile_pattern2(pattern, search_type, comp_pattern, show_error);
 	} else
@@ -295,7 +300,7 @@ static int match(constant char *pattern, size_t pattern_len, constant char *buf,
  * Set sp[i] and ep[i] to the start and end of the i-th matched subpattern.
  * Subpatterns are defined by parentheses in the regex language.
  */
-static int match_pattern1(PATTERN_TYPE pattern, constant char *tpattern, constant char *line, size_t aline_len, constant char **sp, constant char **ep, int nsp, int notbol, int search_type)
+static lbool match_pattern1(PATTERN_TYPE pattern, constant char *tpattern, constant char *line, size_t aline_len, size_t line_off, constant char **sp, constant char **ep, int nsp, int notbol, int search_type)
 {
 	int matched;
 	int line_len = (int) aline_len; /*{{type-issue}}*/
@@ -304,7 +309,7 @@ static int match_pattern1(PATTERN_TYPE pattern, constant char *tpattern, constan
 	search_type |= SRCH_NO_REGEX;
 #endif
 	if (search_type & SRCH_NO_REGEX)
-		matched = match(tpattern, strlen(tpattern), line, line_len, &sp, &ep, nsp);
+		matched = match(tpattern, strlen(tpattern), line + line_off, line_len - line_off, &sp, &ep, nsp);
 	else
 	{
 #if HAVE_GNU_REGEX
@@ -312,7 +317,7 @@ static int match_pattern1(PATTERN_TYPE pattern, constant char *tpattern, constan
 		struct re_registers search_regs;
 		pattern->not_bol = notbol;
 		pattern->regs_allocated = REGS_UNALLOCATED;
-		matched = re_search(pattern, line, line_len, 0, line_len, &search_regs) >= 0;
+		matched = re_search(pattern, line, line_len, line_off, line_len - line_off, &search_regs) >= 0;
 		if (matched)
 		{
 			*sp++ = line + search_regs.start[0];
@@ -327,8 +332,10 @@ static int match_pattern1(PATTERN_TYPE pattern, constant char *tpattern, constan
 		int flags = (notbol) ? REG_NOTBOL : 0;
 #ifdef REG_STARTEND
 		flags |= REG_STARTEND;
-		rm[0].rm_so = 0;
+		rm[0].rm_so = line_off;
 		rm[0].rm_eo = line_len;
+#else
+		line += line_off;
 #endif
 		matched = !regexec(pattern, line, RM_COUNT, rm, flags);
 		if (matched)
@@ -336,24 +343,19 @@ static int match_pattern1(PATTERN_TYPE pattern, constant char *tpattern, constan
 			int i;
 			int ecount;
 			for (ecount = RM_COUNT;  ecount > 0;  ecount--)
-				if (rm[ecount-1].rm_so >= 0)
+				if (RM_VALID(&rm[ecount-1]))
 					break;
 			if (ecount >= nsp)
 				ecount = nsp-1;
 			for (i = 0;  i < ecount;  i++)
 			{
-				if (rm[i].rm_so < 0)
+				if (!RM_VALID(&rm[i]))
 				{
 					*sp++ = *ep++ = line;
 				} else
 				{
-#ifndef __WATCOMC__
-					*sp++ = line + rm[i].rm_so;
-					*ep++ = line + rm[i].rm_eo;
-#else
-					*sp++ = rm[i].rm_sp;
-					*ep++ = rm[i].rm_ep;
-#endif
+					*sp++ = RM_PTR(&rm[i], line);
+					*ep++ = RM_EPTR(&rm[i], line);
 				}
 			}
 		}
@@ -367,7 +369,7 @@ static int match_pattern1(PATTERN_TYPE pattern, constant char *tpattern, constan
 		int i;
 		int ecount;
 		int mcount = pcre_exec(pattern, NULL, line, line_len,
-			0, flags, ovector, OVECTOR_COUNT);
+			line_off, flags, ovector, OVECTOR_COUNT);
 		matched = (mcount > 0);
 		ecount = nsp-1;
 		if (ecount > mcount) ecount = mcount;
@@ -388,9 +390,9 @@ static int match_pattern1(PATTERN_TYPE pattern, constant char *tpattern, constan
 #if HAVE_PCRE2
 	{
 		int flags = (notbol) ? PCRE2_NOTBOL : 0;
-		pcre2_match_data *md = pcre2_match_data_create(nsp-1, NULL);
+		pcre2_match_data *md = pcre2_match_data_create_from_pattern(pattern, NULL);
 		int mcount = pcre2_match(pattern, (PCRE2_SPTR)line, line_len,
-			0, flags, md, NULL);
+			line_off, flags, md, NULL);
 		matched = (mcount > 0);
 		if (matched)
 		{
@@ -400,7 +402,7 @@ static int match_pattern1(PATTERN_TYPE pattern, constant char *tpattern, constan
 			if (ecount > mcount) ecount = mcount;
 			for (i = 0;  i < ecount*2; )
 			{
-				if (ovector[i] < 0 || ovector[i+1] < 0)
+				if (ovector[i] == PCRE2_UNSET || ovector[i+1] == PCRE2_UNSET)
 				{
 					*sp++ = *ep++ = line;
 					i += 2;
@@ -415,21 +417,21 @@ static int match_pattern1(PATTERN_TYPE pattern, constant char *tpattern, constan
 	}
 #endif
 #if HAVE_RE_COMP
-	matched = (re_exec(line) == 1);
+	matched = (re_exec(line + line_off) == 1);
 	/*
 	 * re_exec doesn't seem to provide a way to get the matched string.
 	 */
 #endif
 #if HAVE_REGCMP
-	matched = ((*ep++ = regex(pattern, line)) != NULL);
+	matched = ((*ep++ = regex(pattern, line + line_off)) != NULL);
 	if (matched)
 		*sp++ = __loc1;
 #endif
 #if HAVE_V8_REGCOMP
 #if HAVE_REGEXEC2
-	matched = regexec2(pattern, line, notbol);
+	matched = regexec2(pattern, line + line_off, notbol);
 #else
-	matched = regexec(pattern, line);
+	matched = regexec(pattern, line + line_off);
 #endif
 	if (matched)
 	{
@@ -441,19 +443,49 @@ static int match_pattern1(PATTERN_TYPE pattern, constant char *tpattern, constan
 	*sp = *ep = NULL;
 	matched = (!(search_type & SRCH_NO_MATCH) && matched) ||
 			((search_type & SRCH_NO_MATCH) && !matched);
-	return (matched);
+	return (matched != 0);
 }
 
-public int match_pattern(PATTERN_TYPE pattern, constant char *tpattern, constant char *line, size_t line_len, constant char **sp, constant char **ep, int nsp, int notbol, int search_type)
+/*
+ * Return TRUE if the match satisfies all conditions in *subsearch.
+ * Update *subsearch to remove any satisfied conditions.
+ */
+static lbool subsearch_ok(constant char **sp, constant char **ep, int *subsearch)
 {
-	int matched = match_pattern1(pattern, tpattern, line, line_len, sp, ep, nsp, notbol, search_type);
 	int i;
+	if (*subsearch == 0)
+		return TRUE;
 	for (i = 1;  i <= NUM_SEARCH_COLORS;  i++)
 	{
-		if ((search_type & SRCH_SUBSEARCH(i)) && ep[i] == sp[i])
-			matched = 0;
+		if (ep[i] != sp[i]) /* i-th subpattern matched */
+		{
+			*subsearch &= ~SRCH_SUBSEARCH(i);
+			if (*subsearch == 0)
+				return TRUE;
+		}
 	}
-	return matched;
+	return FALSE;
+}
+
+public lbool match_pattern(PATTERN_TYPE pattern, constant char *tpattern, constant char *line, size_t line_len, size_t line_off, constant char **sp, constant char **ep, int nsp, int notbol, int search_type)
+{
+	int subsearch = search_type & SRCH_SUBSEARCH_ALL;
+	for (;;)
+	{
+		size_t mlen;
+		lbool matched = match_pattern1(pattern, tpattern, line, line_len, line_off, sp, ep, nsp, notbol, search_type);
+		if (!matched || subsearch_ok(sp, ep, &subsearch))
+			return matched;
+		/* We have a match, but it does not satisfy all SUBSEARCH conditions.
+		 * Continue searching after this match. */
+		mlen = ptr_diff(ep[0], line);
+		if (mlen == 0)
+			/* If the match is empty, we can't progress. */
+			return FALSE;
+		line += mlen;
+		line_len -= mlen;
+		notbol = 1;
+	}
 }
 
 /*

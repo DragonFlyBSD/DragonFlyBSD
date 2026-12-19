@@ -1,13 +1,11 @@
 /*
- * Copyright (C) 1984-2024  Mark Nudelman
+ * Copyright (C) 1984-2026  Mark Nudelman
  *
  * You may distribute under the terms of either the GNU General Public
  * License or the Less License, as specified in the README file.
  *
  * For more information, see the README file.
  */
-
-#define NEWBOT 1
 
 /*
  * Standard include file for "less".
@@ -54,9 +52,6 @@
 #if HAVE_CTYPE_H
 #include <ctype.h>
 #endif
-#if HAVE_WCTYPE_H
-#include <wctype.h>
-#endif
 #if HAVE_LIMITS_H
 #include <limits.h>
 #endif
@@ -85,6 +80,7 @@
 #define muldiv(val,num,den) umuldiv((uintmax)(val), (uintmax)(num), (uintmax)(den))
 
 #include "lang.h"
+#include "lmsg.h"
 
 #if defined UINTMAX_MAX
 typedef uintmax_t uintmax;
@@ -147,13 +143,13 @@ void free();
 #if HAVE_UPPER_LOWER
 #define IS_UPPER(c)     (is_ascii_char(c) && isupper((unsigned char) (c)))
 #define IS_LOWER(c)     (is_ascii_char(c) && islower((unsigned char) (c)))
-#define TO_UPPER(c)     (is_ascii_char(c) ? toupper((unsigned char) (c)) : (c))
-#define TO_LOWER(c)     (is_ascii_char(c) ? tolower((unsigned char) (c)) : (c))
+#define TO_UPPER(c)     (is_ascii_char(c) ? (LWCHAR) toupper((unsigned char) (c)) : (LWCHAR) (c))
+#define TO_LOWER(c)     (is_ascii_char(c) ? (LWCHAR) tolower((unsigned char) (c)) : (LWCHAR) (c))
 #else
 #define IS_UPPER(c)     (is_ascii_char(c) && ASCII_IS_UPPER(c))
 #define IS_LOWER(c)     (is_ascii_char(c) && ASCII_IS_LOWER(c))
-#define TO_UPPER(c)     (is_ascii_char(c) ? ASCII_TO_UPPER(c) : (c))
-#define TO_LOWER(c)     (is_ascii_char(c) ? ASCII_TO_LOWER(c) : (c))
+#define TO_UPPER(c)     (is_ascii_char(c) ? (LWCHAR) ASCII_TO_UPPER(c) : (LWCHAR) (c))
+#define TO_LOWER(c)     (is_ascii_char(c) ? (LWCHAR) ASCII_TO_LOWER(c) : (LWCHAR) (c))
 #endif
 #endif
 
@@ -169,7 +165,7 @@ void free();
 #define IS_DIGIT(c)     ((c) >= '0' && (c) <= '9')
 #endif
 
-#define IS_CSI_START(c) (((LWCHAR)(c)) == ESC || (((LWCHAR)(c)) == CSI))
+#define IS_CSI_START(c) (control_char(c) && (((LWCHAR)(c)) == ESC || (((LWCHAR)(c)) == CSI)))
 
 #define OPT_OFF         0
 #define OPT_ON          1
@@ -218,7 +214,7 @@ void free();
  * Special types and constants.
  */
 typedef unsigned long LWCHAR;
-#if defined(MINGW) || (defined(_MSC_VER) && _MSC_VER >= 1500)
+#if defined(__MINGW32__) || (defined(_MSC_VER) && _MSC_VER >= 1500)
 typedef long long less_off_t;  /* __int64 */
 typedef struct _stat64 less_stat_t;
 #define less_fstat _fstat64
@@ -268,6 +264,11 @@ typedef off_t           LINENUM;
 #endif
 #endif
 
+/* Use iread() to read tty? */
+#if !MSDOS_COMPILER || MSDOS_COMPILER == DJGPPC
+#define LESS_IREAD_TTY 1
+#endif
+
 /*
  * Flags for creat()
  */
@@ -288,15 +289,6 @@ typedef off_t           LINENUM;
 #else
 #define SET_BINARY(f)
 #endif
-#endif
-
-/*
- * Does the shell treat "?" as a metacharacter?
- */
-#if MSDOS_COMPILER || OS2 || _OSK
-#define SHELL_META_QUEST 0
-#else
-#define SHELL_META_QUEST 1
 #endif
 
 #define SPACES_IN_FILENAMES 1
@@ -347,6 +339,12 @@ struct wchar_range_table
 	unsigned int count;
 };
 
+struct csl_bitmap_def
+{
+	constant char *bit_name;
+	int bit_value;
+};
+
 #if HAVE_POLL
 typedef short POLL_EVENTS;
 #endif
@@ -363,6 +361,14 @@ typedef short POLL_EVENTS;
  */
 #define NUM_FRAC_DENOM                  1000000
 #define NUM_LOG_FRAC_DENOM              6
+
+/*
+ * Max expected reasonable duration of a paste.
+ * Increasing this value avoids accidentally reenabling unwanted paste input 
+ * in the middle of a very long paste but risks apparently frozen UI if the 
+ * end bracket is missing.
+ */
+#define MAX_PASTE_IGNORE_SEC            5
 
 /* How quiet should we be? */
 #define NOT_QUIET       0       /* Ring bell at eof and for errors */
@@ -404,12 +410,17 @@ typedef short POLL_EVENTS;
                                 (((t) & ~SRCH_BACK) | SRCH_FORW))
 /* Parsing position in an OSC8 link: "\e]8;PARAMS;URI\e\\" (final "\e\\" may be "\7") */
 typedef enum osc8_state {
+	OSC_START,    /* Waiting for initial \e */
+	OSC_INTRO,    /* Waiting for intro char, usually ']' */
+	OSC_TYPENUM,  /* Reading OS command type */
+	OSC_STRING,   /* Reading OS command string */
+	OSC_STRING_CSI, /* Waiting for backslash after the final ESC. */
+	OSC_END,      /* At end */
+
+	OSC8_PARAMS,  /* In the OSC8 parameters */
+	OSC8_URI,     /* In the OSC8 URI */
+	OSC8_URI_CSI, /* Waiting for backslash after the final ESC. */
 	OSC8_NOT,     /* This is not an OSC8 link */
-	OSC8_PREFIX,  /* In the "\e]8;" */
-	OSC8_PARAMS,  /* In the parameters */
-	OSC8_URI,     /* In the URI */
-	OSC8_ST_ESC,  /* After the final \e */
-	OSC8_END,     /* At end */
 } osc8_state;
 
 /* */
@@ -422,7 +433,8 @@ typedef enum osc8_state {
 #define CC_ERROR        2       /* Char could not be accepted due to error */
 #define CC_PASS         3       /* Char was rejected (internal) */
 
-#define CF_QUIT_ON_ERASE 0001   /* Abort cmd if its entirely erased */
+#define CF_QUIT_ON_ERASE (1<<0) /* Abort cmd if its entirely erased */
+#define CF_OPTION        (1<<1) /* A_OPT_TOGGLE */
 
 /* Special char bit-flags used to tell put_line() to do something special */
 #define AT_NORMAL       (0)
@@ -433,10 +445,10 @@ typedef enum osc8_state {
 #define AT_ANSI         (1 << 4)  /* Content-supplied "ANSI" escape sequence */
 #define AT_BINARY       (1 << 5)  /* LESS*BINFMT representation */
 #define AT_HILITE       (1 << 6)  /* Internal highlights (e.g., for search) */
+#define AT_PLACEHOLDER  (1 << 7)  /* Placeholder for half of double-wide char */
 
 #define AT_COLOR_SHIFT    8
-#define AT_NUM_COLORS     16
-#define AT_COLOR          ((AT_NUM_COLORS-1) << AT_COLOR_SHIFT)
+#define AT_COLOR          ((~(unsigned)0) << AT_COLOR_SHIFT)
 #define AT_COLOR_ATTN     (1 << AT_COLOR_SHIFT)
 #define AT_COLOR_BIN      (2 << AT_COLOR_SHIFT)
 #define AT_COLOR_CTRL     (3 << AT_COLOR_SHIFT)
@@ -447,8 +459,13 @@ typedef enum osc8_state {
 #define AT_COLOR_RSCROLL  (8 << AT_COLOR_SHIFT)
 #define AT_COLOR_HEADER   (9 << AT_COLOR_SHIFT)
 #define AT_COLOR_SEARCH   (10 << AT_COLOR_SHIFT)
-#define AT_COLOR_SUBSEARCH(i) ((10+(i)) << AT_COLOR_SHIFT)
-#define NUM_SEARCH_COLORS (AT_NUM_COLORS-10-1)
+#define AT_COLOR_TILDE    (11 << AT_COLOR_SHIFT)
+#define AT_COLOR_TARGET   (12 << AT_COLOR_SHIFT)
+#define AT_COLOR_OSC8     (13 << AT_COLOR_SHIFT)
+#define AT_COLOR_SS_OFFSET 14  /* largest AT_COLOR_* value + 1 */
+#define NUM_SEARCH_COLORS  5
+#define AT_NUM_COLORS      (AT_COLOR_SS_OFFSET + NUM_SEARCH_COLORS)
+#define AT_COLOR_SUBSEARCH(i) ((AT_COLOR_SS_OFFSET+(i)-1) << AT_COLOR_SHIFT)
 
 typedef enum { CT_NULL, CT_4BIT, CT_6BIT } COLOR_TYPE;
 
@@ -552,6 +569,8 @@ typedef enum {
 #define ESC             CONTROL('[')
 #define ESCS            "\33"
 #define CSI             ((unsigned char)'\233')
+#define VARSEL_15       ((LWCHAR)0xFE0E)  /* VARIATION SELECTOR 15 */
+#define VARSEL_16       ((LWCHAR)0xFE0F)  /* VARIATION SELECTOR 16 */
 
 #if _OSK_MWC32
 #define LSIGNAL(sig,func)       os9_signal(sig,func)
@@ -573,10 +592,11 @@ typedef enum {
 #endif
 #endif
 
-#define S_INTERRUPT     01
-#define S_STOP          02
-#define S_WINCH         04
-#define ABORT_SIGS()    (sigs & (S_INTERRUPT|S_STOP))
+#define S_INTERRUPT     (1<<0)
+#define S_SWINTERRUPT   (1<<1)
+#define S_STOP          (1<<2)
+#define S_WINCH         (1<<3)
+#define ABORT_SIGS()    (sigs & (S_INTERRUPT|S_SWINTERRUPT|S_STOP))
 
 #ifdef EXIT_SUCCESS
 #define QUIT_OK         EXIT_SUCCESS
@@ -621,13 +641,25 @@ typedef enum {
 #endif
 
 /* X11 mouse reporting definitions */
-#define X11MOUSE_BUTTON1    0 /* Left button press */
-#define X11MOUSE_BUTTON2    1 /* Middle button press */
-#define X11MOUSE_BUTTON3    2 /* Right button press */
-#define X11MOUSE_BUTTON_REL 3 /* Button release */
-#define X11MOUSE_WHEEL_UP   0x40 /* Wheel scroll up */
-#define X11MOUSE_WHEEL_DOWN 0x41 /* Wheel scroll down */
-#define X11MOUSE_OFFSET     0x20 /* Added to button & pos bytes to create a char */
+#define X11MOUSE_BUTTON1     0 /* Left button press */
+#define X11MOUSE_BUTTON2     1 /* Middle button press */
+#define X11MOUSE_BUTTON3     2 /* Right button press */
+#define X11MOUSE_BUTTON_REL  3 /* Button release */
+#define X11MOUSE_DRAG        0x20 /* Drag with button down */
+#define X11MOUSE_WHEEL_UP    0x40 /* Wheel scroll up */
+#define X11MOUSE_WHEEL_DOWN  0x41 /* Wheel scroll down */
+#define X11MOUSE_WHEEL_LEFT  0x42 /* Wheel scroll left */
+#define X11MOUSE_WHEEL_RIGHT 0x43 /* Wheel scroll right */
+#define X11MOUSE_OFFSET      0x20 /* Added to button & pos bytes to create a char */
+
+/* Mouse features */
+#define EMOUSE_HSCROLL      (1<<0) /* Horizontal scroll */
+#define EMOUSE_VSCROLL      (1<<1) /* Vertical scroll */
+#define EMOUSE_HDRAG        (1<<2) /* Horizontal drag */
+#define EMOUSE_VDRAG        (1<<3) /* Vertical drag */
+#define EMOUSE_LCLICK       (1<<4) /* Left click */
+#define EMOUSE_RCLICK       (1<<5) /* Right click */
+#define EMOUSE_COUNT        6
 
 /* Security features. */
 #define SF_EDIT             (1<<1)  /* Edit file (v) */
@@ -651,6 +683,7 @@ struct mlist;
 struct loption;
 struct hilite_tree;
 struct ansi_state;
+struct lesskey_tables;
 #include "pattern.h"
 #include "xbuf.h"
 #include "funcs.h"
@@ -667,4 +700,13 @@ POSITION lstrtoposc(constant char*, constant char**, int);
 unsigned long lstrtoulc(constant char*, constant char**, int);
 #if MSDOS_COMPILER==WIN32C
 int pclose(FILE*);
+#endif
+#if !HAVE_STRCHR
+char * strchr(char *s, char c);
+#endif
+#if !HAVE_MEMCPY
+void * memcpy(void *dst, constant void *src, size_t len);
+#endif
+#if !HAVE_STRSTR
+char * strstr(constant char *haystack, constant char *needle);
 #endif
