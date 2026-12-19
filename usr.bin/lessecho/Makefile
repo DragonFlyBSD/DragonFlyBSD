@@ -2,6 +2,8 @@
 
 PROG=	lessecho
 SRCS=	lessecho.c version.c
+MAN=	lessecho.1
+
 CLEANFILES= lessecho.1
 WARNS?=	2
 

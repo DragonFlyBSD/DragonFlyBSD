@@ -5,7 +5,7 @@ SRCS=	main.c \
 	brac.c ch.c charset.c cmdbuf.c \
 	command.c cvt.c decode.c edit.c evar.c filename.c forwback.c \
 	help.c ifile.c input.c jump.c lesskey_parse.c line.c linenum.c \
-	lsystem.c mark.c optfunc.c option.c opttbl.c os.c \
+	lmsg.c lsystem.c mark.c optfunc.c option.c opttbl.c os.c \
 	output.c pattern.c position.c prompt.c screen.c search.c signal.c \
 	tags.c ttyin.c version.c xbuf.c
 
@@ -30,7 +30,9 @@ MLINKS=	less.1 more.1 \
 	less.1 lzless.1 \
 	less.1 zstdless.1
 
-CLEANFILES=	less.1
+MAN=	less.1 lesskey.5
+
+CLEANFILES=	less.1 lesskey.5
 
 WARNS?=	2
 

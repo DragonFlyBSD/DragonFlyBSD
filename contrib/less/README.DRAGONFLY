@@ -4,10 +4,10 @@ LESS
 Original source can be downloaded from:
 https://www.greenwoodsoftware.com/less/
 
-file = less-668.tar.gz
-date = 09 October 2024
-size = 649770
-sha1 = 7f4a99fd98bf63ebc11c5bc85c0a0605376614d4
+file   = less-710.tar.gz
+date   = 17 SEP 2026
+size   = 1017103
+sha256 = d1008fb78dcae1323ddab664bcb352a61f022b1b131bd8018548e021d975ec7a
 
 A list of deleted files is in README.DELETED.
 
@@ -23,4 +23,3 @@ To generate the 'defines.h':
 This source is used in:
 	usr.bin/less
 	usr.bin/lessecho
-	usr.bin/lesskey
