@@ -1376,7 +1376,7 @@ dastart(struct cam_periph *periph, union ccb *start_ccb)
 			    ((ranges +63)/64)*512,
 			    SSD_FULL_SIZE,
 			    sizeof(struct scsi_rw_6),
-			    da_default_timeout*2);
+			    da_default_timeout * 1000);
 
 			start_ccb->ccb_h.ccb_state = DA_CCB_TRIM;
 			LIST_INSERT_HEAD(&softc->pending_ccbs,
