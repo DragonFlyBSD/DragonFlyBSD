@@ -1206,7 +1206,7 @@ ahci_xpt_scsi_disk_io(struct ahci_port *ap, struct ata_port *atx,
 
 		xa->data = csio->data_ptr;
 		xa->datalen = csio->dxfer_len;
-		xa->timeout = ccbh->timeout*50;	/* milliseconds */
+		xa->timeout = ccbh->timeout;	/* milliseconds */
 
 		fis->sector_count = (u_int8_t)(xa->datalen/512);
 		fis->sector_count_exp = (u_int8_t)((xa->datalen/512)>>8);
