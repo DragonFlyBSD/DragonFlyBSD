@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 1984-2024  Mark Nudelman
+ * Copyright (C) 1984-2026  Mark Nudelman
  *
  * You may distribute under the terms of either the GNU General Public
  * License or the Less License, as specified in the README file.
@@ -69,7 +69,11 @@ public int open_tty(void)
 	int fd = -1;
 #if LESSTEST
 	if (is_lesstest())
+	{
 		fd = open_tty_device(ttyin_name);
+		if (fd < 0)
+			fd = 0; /* assume lesstest uses stdin */
+	}
 #endif /*LESSTEST*/
 #if HAVE_TTYNAME
 	if (fd < 0)
@@ -188,13 +192,15 @@ public int getchr(void)
 	do
 	{
 		flush();
-#if MSDOS_COMPILER && MSDOS_COMPILER != DJGPPC
+#if !LESS_IREAD_TTY
 		/*
 		 * In raw read, we don't see ^C so look here for it.
 		 */
 #if MSDOS_COMPILER==WIN32C
+#if 0
 		if (ABORT_SIGS())
 			return (READ_INTR);
+#endif
 		c = WIN32getch();
 #else
 		c = getch();
@@ -202,7 +208,7 @@ public int getchr(void)
 		result = 1;
 		if (c == '\003')
 			return (READ_INTR);
-#else
+#else /* LESS_IREAD_TTY */
 		{
 			unsigned char uc;
 			result = iread(tty, &uc, sizeof(char));
@@ -210,6 +216,14 @@ public int getchr(void)
 		}
 		if (result == READ_INTR)
 			return (READ_INTR);
+		if (result == 0)
+		{
+			/*
+			 * EOF on the tty means there is no more keyboard input.
+			 * Don't loop forever waiting for a byte which cannot arrive.
+			 */
+			quit(QUIT_ERROR);
+		}
 		if (result < 0)
 		{
 			/*
@@ -268,5 +282,5 @@ public int getchr(void)
 			c = '\340';
 	} while (result != 1);
 
-	return (c & 0xFF);
+	return (unsigned char) c;
 }

@@ -1,5 +1,6 @@
+#include <errno.h>
 /*
- * Copyright (C) 1984-2024  Mark Nudelman
+ * Copyright (C) 1984-2026  Mark Nudelman
  *
  * You may distribute under the terms of either the GNU General Public
  * License or the Less License, as specified in the README file.
@@ -15,7 +16,7 @@
  * At some convenient time, the mainline code checks to see if any
  * signals need processing by calling psignal().
  * If we happen to be reading from a file [in iread()] at the time
- * the signal is received, we call intread to interrupt the iread.
+ * the signal is received, we call intio to interrupt the iread.
  */
 
 #include "less.h"
@@ -29,7 +30,6 @@ public int sigs;
 extern int sc_width, sc_height;
 extern int linenums;
 extern int wscroll;
-extern int reading;
 extern int quit_on_intr;
 extern long jump_sline_fraction;
 
@@ -41,7 +41,7 @@ extern long jump_sline_fraction;
 static RETSIGTYPE u_interrupt(int type)
 {
 	(void) type;
-	bell();
+	lbell();
 #if OS2
 	LSIGNAL(SIGINT, SIG_ACK);
 #endif
@@ -59,8 +59,8 @@ static RETSIGTYPE u_interrupt(int type)
 #if HILITE_SEARCH
 	set_filter_pattern(NULL, 0);
 #endif
-	if (reading)
-		intread(); /* May longjmp */
+	polling_ok();
+	intio();
 }
 #endif
 
@@ -74,8 +74,7 @@ static RETSIGTYPE stop(int type)
 	(void) type;
 	LSIGNAL(SIGTSTP, stop);
 	sigs |= S_STOP;
-	if (reading)
-		intread();
+	intio();
 }
 #endif
 
@@ -93,13 +92,21 @@ static RETSIGTYPE stop(int type)
  * "Window" change handler
  */
 	/* ARGSUSED*/
-public RETSIGTYPE winch(int type)
+public RETSIGTYPE lwinch(int type)
 {
 	(void) type;
-	LSIGNAL(SIG_LESSWINDOW, winch);
+	LSIGNAL(SIG_LESSWINDOW, lwinch);
+#if LESSTEST
+	/*
+	 * Ignore window changes during lesstest.
+	 * Changes in the real window are unrelated to the simulated
+	 * screen used by lesstest.
+	 */
+	if (is_lesstest())
+		return;
+#endif
 	sigs |= S_WINCH;
-	if (reading)
-		intread();
+	intio();
 }
 #endif
 
@@ -135,9 +142,30 @@ static RETSIGTYPE terminate(int type)
 }
 
 /*
+ * Handle a SIGUSR signal.
+ */
+#ifdef SIGUSR1
+static void sigusr(constant char *var)
+{
+	constant char *cmd = lgetenv(var);
+	if (isnullenv(cmd))
+		return;
+	ungetsc(cmd);
+	intio();
+}
+
+static RETSIGTYPE sigusr1(int type)
+{
+	(void) type;
+	LSIGNAL(SIGUSR1, sigusr1);
+	sigusr("LESS_SIGUSR1");
+}
+#endif
+
+/*
  * Set up the signal handlers.
  */
-public void init_signals(int on)
+public void init_signals(lbool on)
 {
 	if (on)
 	{
@@ -153,16 +181,22 @@ public void init_signals(int on)
 		(void) LSIGNAL(SIGTSTP, !secure_allow(SF_STOP) ? SIG_IGN : stop);
 #endif
 #ifdef SIGWINCH
-		(void) LSIGNAL(SIGWINCH, winch);
+		(void) LSIGNAL(SIGWINCH, lwinch);
 #endif
 #ifdef SIGWIND
-		(void) LSIGNAL(SIGWIND, winch);
+		(void) LSIGNAL(SIGWIND, lwinch);
 #endif
 #ifdef SIGQUIT
 		(void) LSIGNAL(SIGQUIT, SIG_IGN);
 #endif
 #ifdef SIGTERM
 		(void) LSIGNAL(SIGTERM, terminate);
+#endif
+#ifdef SIGHUP
+		(void) LSIGNAL(SIGHUP, terminate);
+#endif
+#ifdef SIGUSR1
+		(void) LSIGNAL(SIGUSR1, sigusr1);
 #endif
 	} else
 	{
@@ -189,6 +223,12 @@ public void init_signals(int on)
 #ifdef SIGTERM
 		(void) LSIGNAL(SIGTERM, SIG_DFL);
 #endif
+#ifdef SIGHUP
+		(void) LSIGNAL(SIGHUP, SIG_DFL);
+#endif
+#ifdef SIGUSR1
+		(void) LSIGNAL(SIGUSR1, SIG_DFL);
+#endif
 	}
 }
 
@@ -214,9 +254,9 @@ public void psignals(void)
 		LSIGNAL(SIGTTOU, SIG_IGN);
 #endif
 		clear_bot();
-		deinit();
+		term_deinit();
 		flush();
-		raw_mode(0);
+		raw_mode(FALSE);
 #ifdef SIGTTOU
 		LSIGNAL(SIGTTOU, SIG_DFL);
 #endif
@@ -229,8 +269,8 @@ public void psignals(void)
 		 * screen when we get back to the main command loop.
 		 */
 		LSIGNAL(SIGTSTP, stop);
-		raw_mode(1);
-		init();
+		raw_mode(TRUE);
+		term_init();
 		screen_trashed();
 		tsignals |= S_WINCH;
 	}
@@ -244,12 +284,9 @@ public void psignals(void)
 		 */
 		old_width = sc_width;
 		old_height = sc_height;
-		get_term();
+		update_term();
 		if (sc_width != old_width || sc_height != old_height)
-		{
-			wscroll = (sc_height + 1) / 2;
 			screen_size_changed();
-		}
 		screen_trashed();
 	}
 #endif

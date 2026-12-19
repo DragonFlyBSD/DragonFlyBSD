@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 1984-2024  Mark Nudelman
+ * Copyright (C) 1984-2026  Mark Nudelman
  *
  * You may distribute under the terms of either the GNU General Public
  * License or the Less License, as specified in the README file.
@@ -68,6 +68,26 @@ extern int fd0;
 #endif
 #endif
 
+#if HAVE_TERMINFO && !USE_TERMCAP
+#define USE_TERMINFO 1
+#endif
+
+#if USE_TERMINFO
+#include <curses.h>
+#include <term.h>
+#if HAVE_TPARM2
+#define LTPARM2(s,p1,p2) tparm(s, p1, p2)
+#else
+#if HAVE_TPARM8
+#define LTPARM2(s,p1,p2) tparm(s, p1, p2, 0, 0, 0, 0, 0, 0)
+#else
+#if HAVE_TPARM9
+#define LTPARM2(s,p1,p2) tparm(s, p1, p2, 0, 0, 0, 0, 0, 0, 0)
+#else
+#endif
+#endif
+#endif
+#else
 #if HAVE_NCURSESW_TERMCAP_H
 #include <ncursesw/termcap.h>
 #else
@@ -79,8 +99,12 @@ extern int fd0;
 #endif
 #endif
 #endif
+#endif
 #ifdef _OSK
 #include <signal.h>
+#endif
+#ifdef __APPLE__
+#pragma clang diagnostic ignored "-Wincompatible-pointer-types-discards-qualifiers"
 #endif
 #if OS2
 #include <sys/signal.h>
@@ -145,7 +169,7 @@ static HANDLE con_out_ours = INVALID_HANDLE_VALUE; /* our own */
 HANDLE con_out = INVALID_HANDLE_VALUE;             /* current console */
 
 extern int utf_mode;
-extern int quitting;
+extern lbool quitting;
 static void win32_init_term();
 static void win32_deinit_term();
 
@@ -193,13 +217,33 @@ public int vt_enabled = -1;     /* Is virtual terminal processing available? */
 #else
 
 /*
+ * These two variables are sometimes defined in,
+ * and needed by, the termcap library.
+ */
+#if USE_TERMINFO
+#undef HAVE_OSPEED
+#else
+#if MUST_DEFINE_OSPEED
+extern short ospeed;    /* Terminal output baud rate */
+extern char PC;         /* Pad character */
+#endif
+#ifdef _OSK
+short ospeed;
+char PC_, *UP, *BC;
+#endif
+#endif
+
+/*
  * Strings passed to tputs() to do various terminal functions.
  */
 static constant char
+#if HAVE_OSPEED
 	*sc_pad,                /* Pad string */
+#endif
 	*sc_home,               /* Cursor home */
 	*sc_addline,            /* Add line, scroll down following lines */
 	*sc_lower_left,         /* Cursor to last line, first column */
+	*sc_ll,                 /* Raw lower-left cap (but we may use sc_move for sc_lower_left) */
 	*sc_return,             /* Cursor to beginning of current line */
 	*sc_move,               /* General cursor positioning */
 	*sc_clear,              /* Clear screen */
@@ -219,16 +263,30 @@ static constant char
 	*sc_e_keypad,           /* End keypad mode */
 	*sc_s_mousecap,         /* Start mouse capture mode */
 	*sc_e_mousecap,         /* End mouse capture mode */
+	*sc_s_bracketed_paste,  /* Start bracketed paste mode */
+	*sc_e_bracketed_paste,  /* End bracketed paste mode */
+	*sc_suspend,            /* Suspend screen updates */
+	*sc_resume,             /* Resume screen updates */
 	*sc_init,               /* Startup terminal initialization */
 	*sc_deinit;             /* Exit terminal de-initialization */
 
+/* attrbits is the current attribute mode of the terminal
+ * (AT_UNDERLINE, AT_BOLD, AT_STANDOUT, AT_BLINK).
+ * attrmode is the user-defined mode, which may include AT_COLOR values,
+ * and the mapping of the AT_COLOR value may include the 4 attribute bits. */
+static int attrbits = 0;
 static int attrcolor = -1;
+static int termcap_debug;
+static int no_alt_screen;               /* sc_init does not switch to alt screen */
+static int above_mem, below_mem;        /* Memory retained above/below screen */
 #endif
 
-static int init_done = 0;
+/* term_init has been called; terminal is ready for use by less */
+static lbool term_init_done = FALSE;
+public lbool term_init_ever = FALSE;
 
 public int auto_wrap;           /* Terminal does \r\n when write past margin */
-public int ignaw;               /* Terminal ignores \n immediately after wrap */
+public int defer_wrap;          /* After printing char in last column, doesn't wrap until next char */
 public int erase_char;          /* The user's erase char */
 public int erase2_char;         /* The user's other erase char */
 public int kill_char;           /* The user's line-kill char */
@@ -238,56 +296,36 @@ public int bo_s_width, bo_e_width;      /* Printing width of boldface seq */
 public int ul_s_width, ul_e_width;      /* Printing width of underline seq */
 public int so_s_width, so_e_width;      /* Printing width of standout seq */
 public int bl_s_width, bl_e_width;      /* Printing width of blink seq */
-public int above_mem, below_mem;        /* Memory retained above/below screen */
-public int can_goto_line;               /* Can move cursor to any line */
-public int clear_bg;            /* Clear fills with background color */
-public int missing_cap = 0;     /* Some capability is missing */
-public constant char *kent = NULL;       /* Keypad ENTER sequence */
-public lbool term_init_done = FALSE;
-public lbool full_screen = TRUE;
+public lbool can_goto_line;             /* Can move cursor to any line */
+public lbool missing_cap = FALSE;       /* Some capability is missing */
+public constant char *kent = NULL;      /* Keypad ENTER sequence */
+public lbool kent_mapped = FALSE;       /* Keypad ENTER is mapped to a command */
+public lbool term_addrs = FALSE;        /* "ti" has been sent to terminal */
+public lbool full_screen = TRUE;        /* We're using all lines of terminal */
 
-static int attrmode = AT_NORMAL;
-static int termcap_debug = -1;
-static int no_alt_screen;       /* sc_init does not switch to alt screen */
+static int attrmode = AT_NORMAL; /* current attributes (AT_* bits) */
 extern int binattr;
-extern int one_screen;
-
-#if !MSDOS_COMPILER
-static constant char *cheaper(constant char *t1, constant char *t2, constant char *def);
-static void tmodes(constant char *incap, constant char *outcap, constant char **instr,
-    constant char **outstr, constant char *def_instr, constant char *def_outstr, char **spp);
-#endif
-
-/*
- * These two variables are sometimes defined in,
- * and needed by, the termcap library.
- */
-#if MUST_DEFINE_OSPEED
-extern short ospeed;    /* Terminal output baud rate */
-extern char PC;         /* Pad character */
-#endif
-#ifdef _OSK
-short ospeed;
-char PC_, *UP, *BC;
-#endif
+extern lbool one_screen;
+extern int shell_lines;
 
 extern int quiet;               /* If VERY_QUIET, use visual bell for bell */
 extern int no_vbell;
-extern int no_back_scroll;
+extern lbool no_back_scroll;
 extern int no_init;
 extern int no_keypad;
 extern int sigs;
 extern int top_scroll;
 extern int quit_if_one_screen;
 extern int oldbot;
-extern int mousecap;
-extern int is_tty;
+extern int emouse;
+extern lbool is_tty;
 extern int use_color;
+extern int no_paste;
+extern int wscroll;
 #if HILITE_SEARCH
 extern int hilite_search;
 #endif
 #if MSDOS_COMPILER==WIN32C
-extern int wscroll;
 extern HANDLE tty;
 #else
 extern int tty;
@@ -324,17 +362,6 @@ static void set_termio_flags(
 	);
 
 	s->c_oflag |= (0
-#ifdef OXTABS
-		| OXTABS
-#else
-#ifdef TAB3
-		| TAB3
-#else
-#ifdef XTABS
-		| XTABS
-#endif
-#endif
-#endif
 #ifdef OPOST
 		| OPOST
 #endif
@@ -357,6 +384,15 @@ static void set_termio_flags(
 		| ONLRET
 #endif
 	);
+
+	s->c_iflag &= ~(0
+#ifdef ICRNL
+		| ICRNL
+#endif
+#ifdef INLCR
+		| INLCR
+#endif
+	);
 }
 #endif
 
@@ -369,11 +405,11 @@ static void set_termio_flags(
  *      4. \t is NOT expanded into spaces.
  *      5. Signal-causing characters such as ctrl-C (interrupt),
  *         etc. are NOT disabled.
- * It doesn't matter whether an input \n is mapped to \r, or vice versa.
+ *      6. Input \r is not mapped to \n, nor vice versa.
  */
-public void raw_mode(int on)
+public void raw_mode(lbool on)
 {
-	static int curr_on = 0;
+	static lbool curr_on = FALSE;
 
 	if (on == curr_on)
 			return;
@@ -391,7 +427,7 @@ public void raw_mode(int on)
     {
 	struct termios s;
 	static struct termios save_term;
-	static int saved_term = 0;
+	static lbool saved_term = FALSE;
 
 	if (on) 
 	{
@@ -411,7 +447,7 @@ public void raw_mode(int on)
 			if (!saved_term)
 			{
 				save_term = s;
-				saved_term = 1;
+				saved_term = TRUE;
 			}
 #if HAVE_OSPEED
 			switch (cfgetospeed(&s))
@@ -542,7 +578,7 @@ public void raw_mode(int on)
     {
 	struct termio s;
 	static struct termio save_term;
-	static int saved_term = 0;
+	static lbool saved_term = FALSE;
 
 	if (on)
 	{
@@ -557,7 +593,7 @@ public void raw_mode(int on)
 		if (!saved_term)
 		{
 			save_term = s;
-			saved_term = 1;
+			saved_term = TRUE;
 		}
 #if HAVE_OSPEED
 		ospeed = s.c_cflag & CBAUD;
@@ -596,7 +632,7 @@ public void raw_mode(int on)
     {
 	struct sgttyb s;
 	static struct sgttyb save_term;
-	static int saved_term = 0;
+	static lbool saved_term = FALSE;
 
 	if (on)
 	{
@@ -611,7 +647,7 @@ public void raw_mode(int on)
 		if (!saved_term)
 		{
 			save_term = s;
-			saved_term = 1;
+			saved_term = TRUE;
 		}
 #if HAVE_OSPEED
 		ospeed = s.sg_ospeed;
@@ -624,7 +660,7 @@ public void raw_mode(int on)
 		 * Set the modes to the way we want them.
 		 */
 		s.sg_flags |= CBREAK;
-		s.sg_flags &= ~(ECHO|XTABS);
+		s.sg_flags &= ~(ECHO);
 	} else
 	{
 		/*
@@ -639,7 +675,7 @@ public void raw_mode(int on)
     {
 	struct sgbuf s;
 	static struct sgbuf save_term;
-	static int saved_term = 0;
+	static lbool saved_term = FALSE;
 
 	if (on)
 	{
@@ -654,7 +690,7 @@ public void raw_mode(int on)
 		if (!saved_term)
 		{
 			save_term = s;
-			saved_term = 1;
+			saved_term = TRUE;
 		}
 		erase_char = s.sg_bspch;
 		kill_char = s.sg_dlnch;
@@ -706,18 +742,21 @@ public void raw_mode(int on)
 }
 
 #if !MSDOS_COMPILER
+
 /*
  * Some glue to prevent calling termcap functions if tgetent() failed.
  */
-static int hardcopy;
+static lbool hardcopy;
 
-static constant char * ltget_env(constant char *capname)
+static constant char * ltget_env(constant char *tiname, constant char *tcname)
 {
-	char name[64];
+	char envname[64];
+	constant char *s;
 
 	if (termcap_debug)
 	{
 		struct env { struct env *next; char *name; char *value; };
+		constant char *capname = tcname != NULL ? tcname : tiname;
 		static struct env *envs = NULL;
 		struct env *p;
 		for (p = envs;  p != NULL;  p = p->next)
@@ -731,48 +770,81 @@ static constant char * ltget_env(constant char *capname)
 		envs = p;
 		return p->value;
 	}
-	SNPRINTF1(name, sizeof(name), "LESS_TERMCAP_%s", capname);
-	return (lgetenv(name));
+	if (tiname != NULL)
+	{
+		SNPRINTF1(envname, sizeof(envname), "LESS_TERMINFO_%s", tiname);
+		s = lgetenv(envname);
+		if (!isnullenv(s))
+			return s;
+	}
+	if (tcname != NULL)
+	{
+		SNPRINTF1(envname, sizeof(envname), "LESS_TERMCAP_%s", tcname);
+		s = lgetenv(envname);
+		if (!isnullenv(s))
+			return s;
+	}
+	return NULL;
 }
 
-static int ltgetflag(constant char *capname)
+static int ltgetflag(constant char *tiname, constant char *tcname)
 {
 	constant char *s;
 
-	if ((s = ltget_env(capname)) != NULL)
+	if ((s = ltget_env(tiname, tcname)) != NULL)
 		return (*s != '\0' && *s != '0');
 	if (hardcopy)
 		return (0);
-	return (tgetflag(capname));
+#if USE_TERMINFO
+	return tiname == NULL ? 0 : tigetflag(tiname);
+#else
+	return tcname == NULL ? 0 : tgetflag(tcname);
+#endif
 }
 
-static int ltgetnum(constant char *capname)
+static int ltgetnum(constant char *tiname, constant char *tcname)
 {
 	constant char *s;
 
-	if ((s = ltget_env(capname)) != NULL)
+	if ((s = ltget_env(tiname, tcname)) != NULL)
 		return (atoi(s));
 	if (hardcopy)
 		return (-1);
-	return (tgetnum(capname));
+#if USE_TERMINFO
+	return tiname == NULL ? -1 : tigetnum(tiname);
+#else
+	return tcname == NULL ? -1 : tgetnum(tcname);
+#endif
 }
 
-static constant char * ltgetstr(constant char *capname, char **pp)
+static constant char * ltgetstr(constant char *tiname, constant char *tcname, char **pp)
 {
 	constant char *s;
 
-	if ((s = ltget_env(capname)) != NULL)
+	if ((s = ltget_env(tiname, tcname)) != NULL)
 		return (s);
 	if (hardcopy)
 		return (NULL);
-	return (tgetstr(capname, pp));
+#if USE_TERMINFO
+	(void) pp;
+	if (tiname == NULL)
+		return (NULL);
+	s = tigetstr(tiname);
+	if (s == (constant char *)-1)
+		s = NULL;
+	return (s);
+#else
+	if (tcname == NULL)
+		return (NULL);
+	return tgetstr(tcname, pp);
+#endif
 }
 #endif /* MSDOS_COMPILER */
 
 /*
  * Get size of the output screen.
  */
-static void scrsize(void)
+public void scrsize(void)
 {
 	constant char *s;
 	int sys_height;
@@ -787,7 +859,6 @@ static void scrsize(void)
 #else
 #define DEF_SC_HEIGHT   24
 #endif
-
 
 	sys_width = sys_height = 0;
 
@@ -851,7 +922,7 @@ static void scrsize(void)
 #ifdef TIOCGWINSZ
 	{
 		struct winsize w;
-		if (ioctl(2, TIOCGWINSZ, &w) == 0)
+		if (ioctl(2, TIOCGWINSZ, &w) == 0 || ioctl(1, TIOCGWINSZ, &w) == 0)
 		{
 			if (w.ws_row > 0)
 				sys_height = w.ws_row;
@@ -863,7 +934,7 @@ static void scrsize(void)
 #ifdef WIOCGETD
 	{
 		struct uwdata w;
-		if (ioctl(2, WIOCGETD, &w) == 0)
+		if (ioctl(2, WIOCGETD, &w) == 0 || ioctl(1, WIOCGETD, &w) == 0)
 		{
 			if (w.uw_height > 0)
 				sys_height = w.uw_height / w.uw_vs;
@@ -884,7 +955,7 @@ static void scrsize(void)
 	else if ((s = lgetenv("LINES")) != NULL)
 		sc_height = atoi(s);
 #if !MSDOS_COMPILER
-	else if ((n = ltgetnum("li")) > 0)
+	else if ((n = ltgetnum("lines", "li")) > 0)
 		sc_height = n;
 #endif
 	if ((s = lgetenv("LESS_LINES")) != NULL)
@@ -901,7 +972,7 @@ static void scrsize(void)
 	else if ((s = lgetenv("COLUMNS")) != NULL)
 		sc_width = atoi(s);
 #if !MSDOS_COMPILER
-	else if ((n = ltgetnum("co")) > 0)
+	else if ((n = ltgetnum("cols", "co")) > 0)
 		sc_width = n;
 #endif
 	if ((s = lgetenv("LESS_COLUMNS")) != NULL)
@@ -919,6 +990,11 @@ static void scrsize(void)
  */
 public void screen_size_changed(void)
 {
+	constant char *env = lgetenv("LESS_SHELL_LINES");
+	shell_lines = isnullenv(env) ? 1 : atoi(env);
+	if (shell_lines >= sc_height)
+		shell_lines = sc_height - 1;
+	wscroll = (sc_height + 1) / 2;
 	calc_jump_sline();
 	calc_shift_count();
 	calc_match_shift();
@@ -979,9 +1055,16 @@ public constant char * special_key_str(int key)
 	static char k_left[]            = { '\340', PCK_LEFT, 0  };
 	static char k_ctl_right[]       = { '\340', PCK_CTL_RIGHT, 0  };
 	static char k_ctl_left[]        = { '\340', PCK_CTL_LEFT, 0  };
+	static char k_ctl_up[]          = { '\340', PCK_CTL_UP, 0  };
+	static char k_ctl_down[]        = { '\340', PCK_CTL_DOWN, 0  };
+	static char k_shift_right[]     = { '\340', PCK_SHIFT_RIGHT, 0  };
+	static char k_shift_left[]      = { '\340', PCK_SHIFT_LEFT, 0  };
+	static char k_shift_up[]        = { '\340', PCK_SHIFT_UP, 0  };
+	static char k_shift_down[]      = { '\340', PCK_SHIFT_DOWN, 0  };
 	static char k_insert[]          = { '\340', PCK_INSERT, 0  };
 	static char k_delete[]          = { '\340', PCK_DELETE, 0  };
 	static char k_ctl_delete[]      = { '\340', PCK_CTL_DELETE, 0  };
+	static char k_shift_delete[]    = { '\340', PCK_SHIFT_DELETE, 0  };
 	static char k_ctl_backspace[]   = { '\177', 0 };
 	static char k_backspace[]       = { '\b', 0 };
 	static char k_home[]            = { '\340', PCK_HOME, 0 };
@@ -990,7 +1073,15 @@ public constant char * special_key_str(int key)
 	static char k_down[]            = { '\340', PCK_DOWN, 0 };
 	static char k_backtab[]         = { '\340', PCK_SHIFT_TAB, 0 };
 	static char k_pagedown[]        = { '\340', PCK_PAGEDOWN, 0 };
+	static char k_shift_pagedown[]  = { '\340', PCK_SHIFT_PAGEDOWN, 0 };
+	static char k_ctl_pagedown[]    = { '\340', PCK_CTL_PAGEDOWN, 0 };
 	static char k_pageup[]          = { '\340', PCK_PAGEUP, 0 };
+	static char k_shift_pageup[]    = { '\340', PCK_SHIFT_PAGEUP, 0 };
+	static char k_ctl_pageup[]      = { '\340', PCK_CTL_PAGEUP, 0 };
+	static char k_ctl_home[]        = { '\340', PCK_CTL_HOME, 0 };
+	static char k_ctl_end[]         = { '\340', PCK_CTL_END, 0 };
+	static char k_shift_home[]      = { '\340', PCK_SHIFT_HOME, 0 };
+	static char k_shift_end[]       = { '\340', PCK_SHIFT_END, 0 };
 	static char k_f1[]              = { '\340', PCK_F1, 0 };
 #endif
 #if !MSDOS_COMPILER
@@ -1005,31 +1096,34 @@ public constant char * special_key_str(int key)
 	 * the XFree86 environment.
 	 */
 	case SK_RIGHT_ARROW:
-		s = windowid ? ltgetstr("kr", &sp) : k_right;
+		s = windowid ? ltgetstr("kcuf1", "kr", &sp) : k_right;
 		break;
 	case SK_LEFT_ARROW:
-		s = windowid ? ltgetstr("kl", &sp) : k_left;
+		s = windowid ? ltgetstr("kcub1", "kl", &sp) : k_left;
 		break;
 	case SK_UP_ARROW:
-		s = windowid ? ltgetstr("ku", &sp) : k_up;
+		s = windowid ? ltgetstr("kcuu1", "ku", &sp) : k_up;
 		break;
 	case SK_DOWN_ARROW:
-		s = windowid ? ltgetstr("kd", &sp) : k_down;
+		s = windowid ? ltgetstr("kcud1", "kd", &sp) : k_down;
 		break;
 	case SK_PAGE_UP:
-		s = windowid ? ltgetstr("kP", &sp) : k_pageup;
+		s = windowid ? ltgetstr("kpp", "kP", &sp) : k_pageup;
 		break;
 	case SK_PAGE_DOWN:
-		s = windowid ? ltgetstr("kN", &sp) : k_pagedown;
+		s = windowid ? ltgetstr("knp", "kN", &sp) : k_pagedown;
 		break;
 	case SK_HOME:
-		s = windowid ? ltgetstr("kh", &sp) : k_home;
+		s = windowid ? ltgetstr("khome", "kh", &sp) : k_home;
 		break;
 	case SK_END:
-		s = windowid ? ltgetstr("@7", &sp) : k_end;
+		s = windowid ? ltgetstr("kend", "@7", &sp) : k_end;
+		break;
+	case SK_F1:
+		s = windowid ? ltgetstr("kf1", "k1", &sp) : k_f1;
 		break;
 	case SK_DELETE:
-		s = windowid ? ltgetstr("kD", &sp) : k_delete;
+		s = windowid ? ltgetstr("kdch1", "kD", &sp) : k_delete;
 		if (s == NULL)
 		{
 				tbuf[0] = '\177';
@@ -1054,8 +1148,20 @@ public constant char * special_key_str(int key)
 	case SK_PAGE_UP:
 		s = k_pageup;
 		break;
+	case SK_SHIFT_PAGE_UP:
+		s = k_shift_pageup;
+		break;
+	case SK_CTL_PAGE_UP:
+		s = k_ctl_pageup;
+		break;
 	case SK_PAGE_DOWN:
 		s = k_pagedown;
+		break;
+	case SK_SHIFT_PAGE_DOWN:
+		s = k_shift_pagedown;
+		break;
+	case SK_CTL_PAGE_DOWN:
+		s = k_ctl_pagedown;
 		break;
 	case SK_HOME:
 		s = k_home;
@@ -1077,11 +1183,32 @@ public constant char * special_key_str(int key)
 	case SK_CTL_RIGHT_ARROW:
 		s = k_ctl_right;
 		break;
+	case SK_CTL_UP_ARROW:
+		s = k_ctl_up;
+		break;
+	case SK_CTL_DOWN_ARROW:
+		s = k_ctl_down;
+		break;
+	case SK_SHIFT_LEFT_ARROW:
+		s = k_shift_left;
+		break;
+	case SK_SHIFT_RIGHT_ARROW:
+		s = k_shift_right;
+		break;
+	case SK_SHIFT_UP_ARROW:
+		s = k_shift_up;
+		break;
+	case SK_SHIFT_DOWN_ARROW:
+		s = k_shift_down;
+		break;
 	case SK_CTL_BACKSPACE:
 		s = k_ctl_backspace;
 		break;
 	case SK_CTL_DELETE:
 		s = k_ctl_delete;
+		break;
+	case SK_SHIFT_DELETE:
+		s = k_shift_delete;
 		break;
 	case SK_BACKSPACE:
 		s = k_backspace;
@@ -1092,33 +1219,154 @@ public constant char * special_key_str(int key)
 	case SK_BACKTAB:
 		s = k_backtab;
 		break;
+	case SK_SHIFT_HOME:
+		s = k_shift_home;
+		break;
+	case SK_CTL_HOME:
+		s = k_ctl_home;
+		break;
+	case SK_SHIFT_END:
+		s = k_shift_end;
+		break;
+	case SK_CTL_END:
+		s = k_ctl_end;
+		break;
 #else
 	case SK_RIGHT_ARROW:
-		s = ltgetstr("kr", &sp);
+		s = ltgetstr("kcuf1", "kr", &sp);
 		break;
 	case SK_LEFT_ARROW:
-		s = ltgetstr("kl", &sp);
+		s = ltgetstr("kcub1", "kl", &sp);
 		break;
 	case SK_UP_ARROW:
-		s = ltgetstr("ku", &sp);
+		s = ltgetstr("kcuu1", "ku", &sp);
 		break;
 	case SK_DOWN_ARROW:
-		s = ltgetstr("kd", &sp);
+		s = ltgetstr("kcud1", "kd", &sp);
 		break;
 	case SK_PAGE_UP:
-		s = ltgetstr("kP", &sp);
+		s = ltgetstr("kpp", "kP", &sp);
+		break;
+	case SK_SHIFT_PAGE_UP:
+		s = ltgetstr("kPRV", NULL, &sp);
+		break;
+	case SK_CTL_PAGE_UP:
+		s = ltgetstr("kPRV5", NULL, &sp);
 		break;
 	case SK_PAGE_DOWN:
-		s = ltgetstr("kN", &sp);
+		s = ltgetstr("knp", "kN", &sp);
+		break;
+	case SK_SHIFT_PAGE_DOWN:
+		s = ltgetstr("kNXT", NULL, &sp);
+		break;
+	case SK_CTL_PAGE_DOWN:
+		s = ltgetstr("kNXT5", NULL, &sp);
 		break;
 	case SK_HOME:
-		s = ltgetstr("kh", &sp);
+		s = ltgetstr("khome", "kh", &sp);
+		break;
+	case SK_SHIFT_HOME:
+		s = ltgetstr("kHOM", "#2", &sp);
+		break;
+	case SK_CTL_HOME:
+		s = ltgetstr("kHOM5", NULL, &sp);
 		break;
 	case SK_END:
-		s = ltgetstr("@7", &sp);
+		s = ltgetstr("kend", "@7", &sp);
+		break;
+	case SK_SHIFT_END:
+		s = ltgetstr("kEND", "#7", &sp);
+		break;
+	case SK_CTL_END:
+		s = ltgetstr("kEND5", NULL, &sp);
+		break;
+	case SK_INSERT:
+		s = ltgetstr("kich1", "kI", &sp);
+		break;
+	case SK_BACKTAB:
+		s = ltgetstr("kcbt", "kB", &sp);
+		break;
+	case SK_SHIFT_RIGHT_ARROW:
+		s = ltgetstr("kRIT", NULL, &sp);
+		break;
+	case SK_SHIFT_LEFT_ARROW:
+		s = ltgetstr("kLFT", NULL, &sp);
+		break;
+	case SK_SHIFT_UP_ARROW:
+		s = ltgetstr("kUP", NULL, &sp);
+		break;
+	case SK_SHIFT_DOWN_ARROW:
+		s = ltgetstr("kDN", NULL, &sp);
+		break;
+	case SK_CTL_RIGHT_ARROW:
+		s = ltgetstr("kRIT5", NULL, &sp);
+		break;
+	case SK_CTL_LEFT_ARROW:
+		s = ltgetstr("kLFT5", NULL, &sp);
+		break;
+	case SK_CTL_UP_ARROW:
+		s = ltgetstr("kUP5", NULL, &sp);
+		break;
+	case SK_CTL_DOWN_ARROW:
+		s = ltgetstr("kDN5", NULL, &sp);
+		break;
+	case SK_F1:
+		s = ltgetstr("kf1", "k1", &sp);
+		break;
+	case SK_PAD_UL:
+		s = ltgetstr("ka1", "K1", &sp);
+		break;
+	case SK_PAD_U:
+		s = ltgetstr("ka2", NULL, &sp);
+		break;
+	case SK_PAD_UR:
+		s = ltgetstr("ka3", "K3", &sp);
+		break;
+	case SK_PAD_L:
+		s = ltgetstr("kb1", NULL, &sp);
+		break;
+	case SK_PAD_CENTER:
+		s = ltgetstr("kb2", "K2", &sp);
+		break;
+	case SK_PAD_R:
+		s = ltgetstr("kb3", NULL, &sp);
+		break;
+	case SK_PAD_DL:
+		s = ltgetstr("kc1", "K4", &sp);
+		break;
+	case SK_PAD_D:
+		s = ltgetstr("kc2", NULL, &sp);
+		break;
+	case SK_PAD_DR:
+		s = ltgetstr("kc3", "K5", &sp);
+		break;
+	case SK_PAD_STAR:
+		s = ltgetstr("kpMUL", NULL, &sp);
+		break;
+	case SK_PAD_SLASH:
+		s = ltgetstr("kpDIV", NULL, &sp);
+		break;
+	case SK_PAD_DASH:
+		s = ltgetstr("kpSUB", NULL, &sp);
+		break;
+	case SK_PAD_PLUS:
+		s = ltgetstr("kpADD", NULL, &sp);
+		break;
+	case SK_PAD_DOT:
+		s = ltgetstr("kpDOT", NULL, &sp);
+		break;
+	case SK_PAD_COMMA:
+		s = ltgetstr("kpCMA", NULL, &sp);
+		break;
+	case SK_PAD_ZERO:
+		s = ltgetstr("kpZRO", NULL, &sp);
+		break;
+	case SK_PAD_ENTER:
+		s = kent;
+		kent_mapped = TRUE;
 		break;
 	case SK_DELETE:
-		s = ltgetstr("kD", &sp);
+		s = ltgetstr("kdch1", "kD", &sp);
 		if (s == NULL)
 		{
 				tbuf[0] = '\177';
@@ -1126,8 +1374,14 @@ public constant char * special_key_str(int key)
 				s = tbuf;
 		}
 		break;
+	case SK_CTL_DELETE:
+		s = ltgetstr("kDC5", NULL, &sp);
+		break;
+	case SK_SHIFT_DELETE:
+		s = ltgetstr("kDC", NULL, &sp);
+		break;
 	case SK_BACKSPACE:
-		s = ltgetstr("kb", &sp);
+		s = ltgetstr("kbs", "kb", &sp);
 		if (s == NULL)
 		{
 				tbuf[0] = '\b';
@@ -1144,8 +1398,21 @@ public constant char * special_key_str(int key)
 	default:
 		return (NULL);
 	}
+	if (s != NULL && *s == '\0')
+		s = NULL;
 	return (s);
 }
+
+#if !MSDOS_COMPILER
+static constant char *ltgoto(constant char *cap, int col, int line)
+{
+#if USE_TERMINFO
+	return LTPARM2(cap, line, col);
+#else
+	return tgoto(cap, col, line);
+#endif
+}
+#endif /* MSDOS_COMPILER */
 
 #if MSDOS_COMPILER
 public void init_win_colors(void)
@@ -1168,17 +1435,343 @@ public void init_win_colors(void)
 }
 #endif /* MSDOS_COMPILER */
 
+#if !MSDOS_COMPILER
 /*
- * Get terminal capabilities via termcap.
+ * Return the cost of displaying a termcap string.
+ * We use the trick of calling tputs, but as a char printing function
+ * we give it inc_costcount, which just increments "costcount".
+ * This tells us how many chars would be printed by using this string.
+ */
+static int costcount;
+
+/*ARGSUSED*/
+static int inc_costcount(int c)
+{
+	costcount++;
+	return (c);
+}
+
+static int cost(constant char *t)
+{
+	costcount = 0;
+	tputs(t, sc_height, inc_costcount);
+	return (costcount);
+}
+
+/*
+ * Return the "best" of the two given termcap strings.
+ * The best, if both exist, is the one with the lower 
+ * cost (see cost() function).
+ */
+static constant char * cheaper(constant char *t1, constant char *t2, constant char *def)
+{
+	if (*t1 == '\0' && *t2 == '\0')
+	{
+		missing_cap = TRUE;
+		return (def);
+	}
+	if (*t1 == '\0')
+		return (t2);
+	if (*t2 == '\0')
+		return (t1);
+	if (cost(t1) < cost(t2))
+		return (t1);
+	return (t2);
+}
+
+static void tmodes(constant char *inti, constant char *outti, constant char *intc, constant char *outtc, constant char **instr, constant char **outstr, constant char *def_instr, constant char *def_outstr, char **spp)
+{
+	*instr = ltgetstr(inti, intc, spp);
+	if (*instr == NULL)
+	{
+		/* Use defaults. */
+		*instr = def_instr;
+		*outstr = def_outstr;
+		return;
+	}
+
+	*outstr = ltgetstr(outti, outtc, spp);
+	if (*outstr == NULL)
+		/* No specific out capability; use "me". */
+		*outstr = ltgetstr("sgr0", "me", spp);
+	if (*outstr == NULL)
+		/* Don't even have "me"; use a null string. */
+		*outstr = "";
+}
+
+/*
+ * Get terminal capabilities from termcap or terminfo.
+ */
+static void get_term_info(void)
+{
+	constant char *t1;
+	constant char *t2;
+	constant char *term;
+	char *sp;
+	/*
+	 * Some termcap libraries assume termbuf is static
+	 * (accessible after tgetent returns).
+	 */
+#if USE_TERMINFO
+	int err;
+#else
+	static char termbuf[TERMBUF_SIZE];
+#endif
+	static char sbuf[TERMSBUF_SIZE];
+
+#if OS2
+	/*
+	 * Make sure the termcap database is available.
+	 */
+	constant char *cp = lgetenv("TERMCAP");
+	if (isnullenv(cp))
+	{
+		char *termcap;
+		if ((sp = homefile("termcap.dat")) != NULL)
+		{
+			termcap = (char *) ecalloc(strlen(sp)+9, sizeof(char));
+			sprintf(termcap, "TERMCAP=%s", sp);
+			free(sp);
+			putenv(termcap);
+		}
+	}
+#endif
+	/*
+	 * Find out what kind of terminal this is.
+	 */
+	if ((term = lgetenv("TERM")) == NULL && (term = getenv("TERM")) == NULL)
+		term = DEFAULT_TERM;
+	hardcopy = FALSE;
+#if USE_TERMINFO
+	if (setupterm(term, -1, &err) != OK || err != 1)
+		hardcopy = TRUE;
+#else
+	if (tgetent(termbuf, term) != TGETENT_OK)
+		hardcopy = TRUE;
+#endif
+	if (!hardcopy && ltgetflag("hc", "hc"))
+		hardcopy = TRUE;
+
+	auto_wrap = ltgetflag("am", "am");
+	defer_wrap = ltgetflag("xenl", "xn");
+	above_mem = ltgetflag("da", "da");
+	below_mem = ltgetflag("db", "db");
+	no_alt_screen = ltgetflag("nrrmc", "NR");
+
+	/*
+	 * Assumes termcap variable "sg" is the printing width of:
+	 * the standout sequence, the end standout sequence,
+	 * the underline sequence, the end underline sequence,
+	 * the boldface sequence, and the end boldface sequence.
+	 */
+	if ((so_s_width = ltgetnum("xmc", "sg")) < 0)
+		so_s_width = 0;
+	so_e_width = so_s_width;
+
+	bo_s_width = bo_e_width = so_s_width;
+	ul_s_width = ul_e_width = so_s_width;
+	bl_s_width = bl_e_width = so_s_width;
+
+#if HILITE_SEARCH
+	if (so_s_width > 0 || so_e_width > 0)
+		/*
+		 * Disable highlighting by default on magic cookie terminals.
+		 * Turning on highlighting might change the displayed width
+		 * of a line, causing the display to get messed up.
+		 * The user can turn it back on with -g, 
+		 * but she won't like the results.
+		 */
+		hilite_search = 0;
+#endif
+
+	/*
+	 * Get various string-valued capabilities.
+	 */
+	sp = sbuf;
+
+#if HAVE_OSPEED
+	sc_pad = ltgetstr("pad", "pc", &sp);
+	if (sc_pad != NULL)
+		PC = *sc_pad;
+#endif
+
+	sc_s_keypad = ltgetstr("smkx", "ks", &sp);
+	if (sc_s_keypad == NULL)
+		sc_s_keypad = "";
+	sc_e_keypad = ltgetstr("rmkx", "ke", &sp);
+	if (sc_e_keypad == NULL)
+		sc_e_keypad = "";
+	kent = ltgetstr("kent", "@8", &sp);
+
+	sc_s_mousecap = ltgetstr("MOUSE_START", "MOUSE_START", &sp);
+	if (sc_s_mousecap == NULL)
+		sc_s_mousecap = ESCS "[?1000h" ESCS "[?1002h" ESCS "[?1006h";
+	sc_e_mousecap = ltgetstr("MOUSE_END", "MOUSE_END", &sp);
+	if (sc_e_mousecap == NULL)
+		sc_e_mousecap = ESCS "[?1006l" ESCS "[?1002l" ESCS "[?1000l";
+
+	sc_s_bracketed_paste = ltgetstr("BRACKETED_PASTE_START", "BRACKETED_PASTE_START", &sp);
+	if (sc_s_bracketed_paste == NULL)
+		sc_s_bracketed_paste = ESCS"[?2004h";
+	sc_e_bracketed_paste = ltgetstr("BRACKETED_PASTE_END", "BRACKETED_PASTE_END", &sp);
+	if (sc_e_bracketed_paste == NULL)
+		sc_e_bracketed_paste = ESCS"[?2004l";
+
+	sc_suspend = ltgetstr("SUSPEND", "SUSPEND", &sp);
+	if (sc_suspend == NULL)
+		sc_suspend = "";
+	sc_resume = ltgetstr("RESUME", "RESUME", &sp);
+	if (sc_resume == NULL)
+		sc_resume = "";
+
+	sc_init = ltgetstr("smcup", "ti", &sp);
+	if (sc_init == NULL)
+		sc_init = "";
+
+	sc_deinit= ltgetstr("rmcup", "te", &sp);
+	if (sc_deinit == NULL)
+		sc_deinit = "";
+
+	sc_eol_clear = ltgetstr("el", "ce", &sp);
+	if (sc_eol_clear == NULL || *sc_eol_clear == '\0')
+	{
+		missing_cap = TRUE;
+		sc_eol_clear = "";
+	}
+
+	sc_eos_clear = ltgetstr("ed", "cd", &sp);
+	if (below_mem && (sc_eos_clear == NULL || *sc_eos_clear == '\0'))
+	{
+		missing_cap = TRUE;
+		sc_eos_clear = "";
+	}
+
+	sc_clear = ltgetstr("clear", "cl", &sp);
+	if (sc_clear == NULL || *sc_clear == '\0')
+	{
+		missing_cap = TRUE;
+		sc_clear = "\n\n";
+	}
+
+	sc_move = ltgetstr("cup", "cm", &sp);
+	if (sc_move == NULL || *sc_move == '\0')
+	{
+		/*
+		 * This is not an error here, because we don't 
+		 * always need sc_move.
+		 * We need it only if we don't have home or lower-left.
+		 */
+		sc_move = "";
+		can_goto_line = FALSE;
+	} else
+		can_goto_line = TRUE;
+
+	tmodes("smso", "rmso", "so", "se", &sc_s_in, &sc_s_out, "", "", &sp);
+	tmodes("smul", "rmul", "us", "ue", &sc_u_in, &sc_u_out, sc_s_in, sc_s_out, &sp);
+	tmodes("bold", "sgr0", "md", "me", &sc_b_in, &sc_b_out, sc_s_in, sc_s_out, &sp);
+	tmodes("blink", "sgr0", "mb", "me", &sc_bl_in, &sc_bl_out, sc_s_in, sc_s_out, &sp);
+
+	sc_visual_bell = ltgetstr("flash", "vb", &sp);
+	if (sc_visual_bell == NULL)
+		sc_visual_bell = "";
+
+	if (ltgetflag(NULL, "bs"))
+		sc_backspace = "\b";
+	else
+	{
+		sc_backspace = ltgetstr("OTbc", "bc", &sp);
+		if (sc_backspace == NULL || *sc_backspace == '\0')
+			sc_backspace = "\b";
+	}
+
+	/*
+	 * Choose between using "ho" and "cm" ("home" and "cursor move")
+	 * to move the cursor to the upper left corner of the screen.
+	 */
+	t1 = ltgetstr("home", "ho", &sp);
+	if (t1 == NULL)
+		t1 = "";
+	if (*sc_move == '\0')
+		t2 = "";
+	else
+	{
+		strcpy(sp, ltgoto(sc_move, 0, 0));
+		t2 = sp;
+		sp += strlen(sp) + 1;
+	}
+	sc_home = cheaper(t1, t2, "|\b^");
+
+	sc_ll = ltgetstr("ll", "ll", &sp);
+
+	/*
+	 * Get carriage return string.
+	 */
+	sc_return = ltgetstr("cr", "cr", &sp);
+	if (sc_return == NULL)
+		sc_return = "\r";
+
+	/*
+	 * Choose between using "al" or "sr" ("add line" or "scroll reverse")
+	 * to add a line at the top of the screen.
+	 */
+	t1 = ltgetstr("ill", "al", &sp);
+	if (t1 == NULL)
+		t1 = "";
+	t2 = ltgetstr("ri", "sr", &sp);
+	if (t2 == NULL)
+		t2 = "";
+	if (*t1 == '\0' && *t2 == '\0')
+		sc_addline = "";
+	else if (above_mem)
+		sc_addline = t1;
+	else
+		sc_addline = cheaper(t1, t2, "");
+	if (*sc_addline == '\0')
+	{
+		/*
+		 * Force repaint on any backward movement.
+		 */
+		no_back_scroll = TRUE;
+	}
+}
+
+/*
+ * Update terminal capabilities after screen size has changed.
+ */
+static void reget_term_info(void)
+{
+	constant char *t1;
+	constant char *t2;
+	static char sbuf[64];
+
+	/*
+	 * Choose between using "ll" and "cm"  ("lower left" and "cursor move")
+	 * to move the cursor to the lower left corner of the screen.
+	 */
+	t1 = sc_ll;
+	if (t1 == NULL || !full_screen)
+		t1 = "";
+	if (*sc_move == '\0')
+		t2 = "";
+	else
+	{
+		SNPRINTF1(sbuf, sizeof(sbuf), "%s", ltgoto(sc_move, 0, sc_height-1));
+		t2 = sbuf;
+	}
+	sc_lower_left = cheaper(t1, t2, "\r");
+}
+#endif /* !MSDOS_COMPILER */
+
+/*
+ * Get permanent terminal characteristics.
+ * Called once at startup.
  */
 public void get_term(void)
 {
-	termcap_debug = !isnullenv(lgetenv("LESS_TERMCAP_DEBUG"));
 #if MSDOS_COMPILER
 	auto_wrap = 1;
-	ignaw = 0;
-	can_goto_line = 1;
-	clear_bg = 1;
+	defer_wrap = 0;
+	can_goto_line = TRUE;
 	/*
 	 * Set up default colors.
 	 * The xx_s_width and xx_e_width vars are already initialized to 0.
@@ -1216,317 +1809,26 @@ public void get_term(void)
 #endif
 #endif
 	init_win_colors();
-
-	/*
-	 * Get size of the screen.
-	 */
-	scrsize();
-	pos_init();
-
-#else /* !MSDOS_COMPILER */
-{
-	char *sp;
-	constant char *t1;
-	constant char *t2;
-	constant char *term;
-	/*
-	 * Some termcap libraries assume termbuf is static
-	 * (accessible after tgetent returns).
-	 */
-	static char termbuf[TERMBUF_SIZE];
-	static char sbuf[TERMSBUF_SIZE];
-
-#if OS2
-	/*
-	 * Make sure the termcap database is available.
-	 */
-	constant char *cp = lgetenv("TERMCAP");
-	if (isnullenv(cp))
-	{
-		char *termcap;
-		if ((sp = homefile("termcap.dat")) != NULL)
-		{
-			termcap = (char *) ecalloc(strlen(sp)+9, sizeof(char));
-			sprintf(termcap, "TERMCAP=%s", sp);
-			free(sp);
-			putenv(termcap);
-		}
-	}
-#endif
-	/*
-	 * Find out what kind of terminal this is.
-	 */
-	if ((term = lgetenv("TERM")) == NULL)
-		term = DEFAULT_TERM;
-	hardcopy = 0;
-	/* {{ Should probably just pass NULL instead of termbuf. }} */
-	if (tgetent(termbuf, term) != TGETENT_OK)
-		hardcopy = 1;
-	if (ltgetflag("hc"))
-		hardcopy = 1;
-
-	/*
-	 * Get size of the screen.
-	 */
-	scrsize();
-	pos_init();
-
-	auto_wrap = ltgetflag("am");
-	ignaw = ltgetflag("xn");
-	above_mem = ltgetflag("da");
-	below_mem = ltgetflag("db");
-	clear_bg = ltgetflag("ut");
-	no_alt_screen = ltgetflag("NR");
-
-	/*
-	 * Assumes termcap variable "sg" is the printing width of:
-	 * the standout sequence, the end standout sequence,
-	 * the underline sequence, the end underline sequence,
-	 * the boldface sequence, and the end boldface sequence.
-	 */
-	if ((so_s_width = ltgetnum("sg")) < 0)
-		so_s_width = 0;
-	so_e_width = so_s_width;
-
-	bo_s_width = bo_e_width = so_s_width;
-	ul_s_width = ul_e_width = so_s_width;
-	bl_s_width = bl_e_width = so_s_width;
-
-#if HILITE_SEARCH
-	if (so_s_width > 0 || so_e_width > 0)
-		/*
-		 * Disable highlighting by default on magic cookie terminals.
-		 * Turning on highlighting might change the displayed width
-		 * of a line, causing the display to get messed up.
-		 * The user can turn it back on with -g, 
-		 * but she won't like the results.
-		 */
-		hilite_search = 0;
-#endif
-
-	/*
-	 * Get various string-valued capabilities.
-	 */
-	sp = sbuf;
-
-#if HAVE_OSPEED
-	sc_pad = ltgetstr("pc", &sp);
-	if (sc_pad != NULL)
-		PC = *sc_pad;
-#endif
-
-	sc_s_keypad = ltgetstr("ks", &sp);
-	if (sc_s_keypad == NULL)
-		sc_s_keypad = "";
-	sc_e_keypad = ltgetstr("ke", &sp);
-	if (sc_e_keypad == NULL)
-		sc_e_keypad = "";
-	kent = ltgetstr("@8", &sp);
-
-	sc_s_mousecap = ltgetstr("MOUSE_START", &sp);
-	if (sc_s_mousecap == NULL)
-		sc_s_mousecap = ESCS "[?1000h" ESCS "[?1006h";
-	sc_e_mousecap = ltgetstr("MOUSE_END", &sp);
-	if (sc_e_mousecap == NULL)
-		sc_e_mousecap = ESCS "[?1006l" ESCS "[?1000l";
-
-	sc_init = ltgetstr("ti", &sp);
-	if (sc_init == NULL)
-		sc_init = "";
-
-	sc_deinit= ltgetstr("te", &sp);
-	if (sc_deinit == NULL)
-		sc_deinit = "";
-
-	sc_eol_clear = ltgetstr("ce", &sp);
-	if (sc_eol_clear == NULL || *sc_eol_clear == '\0')
-	{
-		missing_cap = 1;
-		sc_eol_clear = "";
-	}
-
-	sc_eos_clear = ltgetstr("cd", &sp);
-	if (below_mem && (sc_eos_clear == NULL || *sc_eos_clear == '\0'))
-	{
-		missing_cap = 1;
-		sc_eos_clear = "";
-	}
-
-	sc_clear = ltgetstr("cl", &sp);
-	if (sc_clear == NULL || *sc_clear == '\0')
-	{
-		missing_cap = 1;
-		sc_clear = "\n\n";
-	}
-
-	sc_move = ltgetstr("cm", &sp);
-	if (sc_move == NULL || *sc_move == '\0')
-	{
-		/*
-		 * This is not an error here, because we don't 
-		 * always need sc_move.
-		 * We need it only if we don't have home or lower-left.
-		 */
-		sc_move = "";
-		can_goto_line = 0;
-	} else
-		can_goto_line = 1;
-
-	tmodes("so", "se", &sc_s_in, &sc_s_out, "", "", &sp);
-	tmodes("us", "ue", &sc_u_in, &sc_u_out, sc_s_in, sc_s_out, &sp);
-	tmodes("md", "me", &sc_b_in, &sc_b_out, sc_s_in, sc_s_out, &sp);
-	tmodes("mb", "me", &sc_bl_in, &sc_bl_out, sc_s_in, sc_s_out, &sp);
-
-	sc_visual_bell = ltgetstr("vb", &sp);
-	if (sc_visual_bell == NULL)
-		sc_visual_bell = "";
-
-	if (ltgetflag("bs"))
-		sc_backspace = "\b";
-	else
-	{
-		sc_backspace = ltgetstr("bc", &sp);
-		if (sc_backspace == NULL || *sc_backspace == '\0')
-			sc_backspace = "\b";
-	}
-
-	/*
-	 * Choose between using "ho" and "cm" ("home" and "cursor move")
-	 * to move the cursor to the upper left corner of the screen.
-	 */
-	t1 = ltgetstr("ho", &sp);
-	if (t1 == NULL)
-		t1 = "";
-	if (*sc_move == '\0')
-		t2 = "";
-	else
-	{
-		strcpy(sp, tgoto(sc_move, 0, 0));
-		t2 = sp;
-		sp += strlen(sp) + 1;
-	}
-	sc_home = cheaper(t1, t2, "|\b^");
-
-	/*
-	 * Choose between using "ll" and "cm"  ("lower left" and "cursor move")
-	 * to move the cursor to the lower left corner of the screen.
-	 */
-	t1 = ltgetstr("ll", &sp);
-	if (t1 == NULL || !full_screen)
-		t1 = "";
-	if (*sc_move == '\0')
-		t2 = "";
-	else
-	{
-		strcpy(sp, tgoto(sc_move, 0, sc_height-1));
-		t2 = sp;
-		sp += strlen(sp) + 1;
-	}
-	sc_lower_left = cheaper(t1, t2, "\r");
-
-	/*
-	 * Get carriage return string.
-	 */
-	sc_return = ltgetstr("cr", &sp);
-	if (sc_return == NULL)
-		sc_return = "\r";
-
-	/*
-	 * Choose between using "al" or "sr" ("add line" or "scroll reverse")
-	 * to add a line at the top of the screen.
-	 */
-	t1 = ltgetstr("al", &sp);
-	if (t1 == NULL)
-		t1 = "";
-	t2 = ltgetstr("sr", &sp);
-	if (t2 == NULL)
-		t2 = "";
-#if OS2
-	if (*t1 == '\0' && *t2 == '\0')
-		sc_addline = "";
-	else
-#endif
-	if (above_mem)
-		sc_addline = t1;
-	else
-		sc_addline = cheaper(t1, t2, "");
-	if (*sc_addline == '\0')
-	{
-		/*
-		 * Force repaint on any backward movement.
-		 */
-		no_back_scroll = 1;
-	}
-}
+#else
+	termcap_debug = !isnullenv(lgetenv("LESS_TERMCAP_DEBUG"));
+	get_term_info();
 #endif /* MSDOS_COMPILER */
+	update_term();
 }
 
+/*
+ * Get terminal characteristics which may change during execution (size, etc).
+ * May be called multiple times.
+ */
+public void update_term(void)
+{
+	/* Get size of the screen. */
+	scrsize();
+	pos_init();
 #if !MSDOS_COMPILER
-/*
- * Return the cost of displaying a termcap string.
- * We use the trick of calling tputs, but as a char printing function
- * we give it inc_costcount, which just increments "costcount".
- * This tells us how many chars would be printed by using this string.
- * {{ Couldn't we just use strlen? }}
- */
-static int costcount;
-
-/*ARGSUSED*/
-static int inc_costcount(int c)
-{
-	costcount++;
-	return (c);
+	reget_term_info();
+#endif
 }
-
-static int cost(constant char *t)
-{
-	costcount = 0;
-	tputs(t, sc_height, inc_costcount);
-	return (costcount);
-}
-
-/*
- * Return the "best" of the two given termcap strings.
- * The best, if both exist, is the one with the lower 
- * cost (see cost() function).
- */
-static constant char * cheaper(constant char *t1, constant char *t2, constant char *def)
-{
-	if (*t1 == '\0' && *t2 == '\0')
-	{
-		missing_cap = 1;
-		return (def);
-	}
-	if (*t1 == '\0')
-		return (t2);
-	if (*t2 == '\0')
-		return (t1);
-	if (cost(t1) < cost(t2))
-		return (t1);
-	return (t2);
-}
-
-static void tmodes(constant char *incap, constant char *outcap, constant char **instr, constant char **outstr, constant char *def_instr, constant char *def_outstr, char **spp)
-{
-	*instr = ltgetstr(incap, spp);
-	if (*instr == NULL)
-	{
-		/* Use defaults. */
-		*instr = def_instr;
-		*outstr = def_outstr;
-		return;
-	}
-
-	*outstr = ltgetstr(outcap, spp);
-	if (*outstr == NULL)
-		/* No specific out capability; use "me". */
-		*outstr = ltgetstr("me", spp);
-	if (*outstr == NULL)
-		/* Don't even have "me"; use a null string. */
-		*outstr = "";
-}
-
-#endif /* MSDOS_COMPILER */
 
 
 /*
@@ -1590,17 +1892,17 @@ static void initcolor(void)
  */
 static void win32_init_vt_term(void)
 {
-	DWORD console_output_mode;
-
 	if (vt_enabled == 0 || (vt_enabled == 1 && con_out == con_out_ours))
-		return;
+		return;  /* already initialized */
 
-	console_output_mode = init_console_output_mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-	vt_enabled = SetConsoleMode(con_out, console_output_mode);
+	/* don't care about the initial mode, and win VT hard-enables am+xn */
+	vt_enabled = SetConsoleMode(con_out, ENABLE_PROCESSED_OUTPUT |
+	                                     ENABLE_VIRTUAL_TERMINAL_PROCESSING |
+	                                     ENABLE_WRAP_AT_EOL_OUTPUT);
 	if (vt_enabled)
 	{
-	    auto_wrap = 0;
-	    ignaw = 1;
+		auto_wrap = 1;
+		defer_wrap = 1;
 	}
 }
 
@@ -1635,6 +1937,14 @@ static void win32_init_term(void)
 			(LPSECURITY_ATTRIBUTES) NULL,
 			CONSOLE_TEXTMODE_BUFFER,
 			(LPVOID) NULL);
+
+		/*
+		 * We don't care about the initial state. We need processed
+		 * output without anything else (no wrap at EOL, no VT,
+		 * no disabled auto-return).
+		 */
+		if (SetConsoleMode(con_out_ours, ENABLE_PROCESSED_OUTPUT))
+			auto_wrap = 0;
 	}
 
 	size.X = scr.srWindow.Right - scr.srWindow.Left + 1;
@@ -1678,7 +1988,6 @@ static void ltputs(constant char *str, int affcnt, int (*f_putc)(int))
 {
 	while (str != NULL && *str != '\0')
 	{
-#if HAVE_STRSTR
 		constant char *obrac = strstr(str, "$<");
 		if (obrac != NULL)
 		{
@@ -1706,7 +2015,6 @@ static void ltputs(constant char *str, int affcnt, int (*f_putc)(int))
 				continue;
 			}
 		}
-#endif
 		/* Pass the rest of the string to tputs and we're done. */
 		do_tputs(str, affcnt, f_putc);
 		break;
@@ -1747,10 +2055,33 @@ public void deinit_mouse(void)
 }
 
 /*
+ * Suspend screen updates.
+ */
+public void suspend_screen(void)
+{
+#if !MSDOS_COMPILER
+	ltputs(sc_suspend, 1, putchr);
+#endif
+}
+
+/*
+ * Resume screen updates.
+ */
+public void resume_screen(void)
+{
+#if !MSDOS_COMPILER
+	ltputs(sc_resume, 1, putchr);
+#endif
+}
+
+/*
  * Initialize terminal
  */
-public void init(void)
+public void term_init(void)
 {
+	if (term_init_done)
+		return;
+	term_init_done = term_init_ever = TRUE;
 	clear_bot_if_needed();
 #if !MSDOS_COMPILER
 	if (!(quit_if_one_screen && one_screen))
@@ -1766,14 +2097,15 @@ public void init(void)
 			 */
 			if (*sc_init != '\0' && *sc_deinit != '\0' && !no_alt_screen)
 				lower_left();
-			term_init_done = 1;
+			term_addrs = TRUE;
 		}
 		if (!no_keypad)
 			ltputs(sc_s_keypad, sc_height, putchr);
-		if (mousecap)
+		if (emouse != 0)
 			init_mouse();
+		if (no_paste)
+			init_bracketed_paste();
 	}
-	init_done = 1;
 	if (top_scroll) 
 	{
 		int i;
@@ -1795,15 +2127,14 @@ public void init(void)
 		if (!no_init)
 		{
 			win32_init_term();
-			term_init_done = 1;
+			term_addrs = TRUE;
 		}
-		if (mousecap)
+		if (emouse != 0)
 			init_mouse();
 
 	}
 	win32_init_vt_term();
 #endif
-	init_done = 1;
 	initcolor();
 	flush();
 #endif
@@ -1812,15 +2143,17 @@ public void init(void)
 /*
  * Deinitialize terminal
  */
-public void deinit(void)
+public void term_deinit(void)
 {
-	if (!init_done)
+	if (!term_init_done)
 		return;
 #if !MSDOS_COMPILER
 	if (!(quit_if_one_screen && one_screen))
 	{
-		if (mousecap)
+		if (emouse != 0)
 			deinit_mouse();
+		if (no_paste)
+			deinit_bracketed_paste();
 		if (!no_keypad)
 			ltputs(sc_e_keypad, sc_height, putchr);
 		if (!no_init)
@@ -1833,7 +2166,7 @@ public void deinit(void)
 	win32_deinit_vt_term();
 	if (!(quit_if_one_screen && one_screen))
 	{
-		if (mousecap)
+		if (emouse != 0)
 			deinit_mouse();
 		if (!no_init)
 			win32_deinit_term();
@@ -1843,21 +2176,19 @@ public void deinit(void)
 	clreol();
 #endif
 #endif
-	init_done = 0;
+	term_init_done = FALSE;
 }
 
 /*
  * Are we interactive (ie. writing to an initialized tty)?
  */
-public int interactive(void)
+public lbool interactive(void)
 {
-	return (is_tty && init_done);
+	return (is_tty && term_init_done);
 }
 
 static void assert_interactive(void)
 {
-	if (interactive()) return;
-	/* abort(); */
 }
 
 /*
@@ -1956,7 +2287,7 @@ public void remove_top(int n)
 
 	if (n >= sc_height - 1)
 	{
-		clear();
+		lclear();
 		home();
 		return;
 	}
@@ -2024,6 +2355,7 @@ static void win32_clear(void)
 	FillConsoleOutputAttribute(con_out, curr_attr, winsz, topleft, &nchars);
 }
 
+#if 0
 /*
  * Remove the n topmost lines and scroll everything below it in the 
  * window upward.
@@ -2088,6 +2420,7 @@ public void win32_scroll_up(int n)
 	SetConsoleCursorPosition(con_out, csbi.dwCursorPosition);
 }
 #endif
+#endif
 
 /*
  * Move cursor to lower left corner of screen.
@@ -2138,32 +2471,10 @@ public void line_left(void)
 
 /*
  * Check if the console size has changed and reset internals 
- * (in lieu of SIGWINCH for WIN32).
+ * (for systems without SIGWINCH).
  */
 public void check_winch(void)
 {
-#if MSDOS_COMPILER==WIN32C
-	CONSOLE_SCREEN_BUFFER_INFO scr;
-	COORD size;
-
-	if (con_out == INVALID_HANDLE_VALUE)
-		return;
- 
-	flush();
-	GetConsoleScreenBufferInfo(con_out, &scr);
-	size.Y = scr.srWindow.Bottom - scr.srWindow.Top + 1;
-	size.X = scr.srWindow.Right - scr.srWindow.Left + 1;
-	if (size.Y != sc_height || size.X != sc_width)
-	{
-		sc_height = size.Y;
-		sc_width = size.X;
-		if (!no_init && con_out_ours == con_out)
-			SetConsoleScreenBufferSize(con_out, size);
-		pos_init();
-		wscroll = (sc_height + 1) / 2;
-		screen_trashed();
-	}
-#endif
 }
 
 /*
@@ -2173,7 +2484,7 @@ public void goto_line(int sindex)
 {
 	assert_interactive();
 #if !MSDOS_COMPILER
-	ltputs(tgoto(sc_move, 0, sindex), 1, putchr);
+	ltputs(ltgoto(sc_move, 0, sindex), 1, putchr);
 #else
 	flush();
 	_settextposition(sindex+1, 1);
@@ -2281,7 +2592,7 @@ public void vbell(void)
 #else
 #if MSDOS_COMPILER==WIN32C
 	/* paint screen with an inverse color */
-	clear();
+	lclear();
 
 	/* leave it displayed for 100 msec. */
 	Sleep(100);
@@ -2298,7 +2609,7 @@ public void vbell(void)
 /*
  * Make a noise.
  */
-static void beep(void)
+static void lbeep(void)
 {
 #if !MSDOS_COMPILER
 	putchr(CONTROL('G'));
@@ -2314,20 +2625,21 @@ static void beep(void)
 /*
  * Ring the terminal bell.
  */
-public void bell(void)
+public void lbell(void)
 {
 	if (quiet == VERY_QUIET)
 		vbell();
 	else
-		beep();
+		lbeep();
 }
 
 /*
  * Clear the screen.
  */
-public void clear(void)
+public void lclear(void)
 {
 	assert_interactive();
+	suspend_screen();
 #if !MSDOS_COMPILER
 	ltputs(sc_clear, sc_height, putchr);
 #else
@@ -2445,10 +2757,34 @@ public void clear_bot(void)
 }
 
 /*
+ * Enable or disable bracketed paste mode.
+ * When enabled, the terminal sends an "open bracket" sequence 
+ * before pasted content and "close bracket" after it.
+ */
+public void init_bracketed_paste(void)
+{
+#if !MSDOS_COMPILER
+	ltputs(sc_s_bracketed_paste, 1, putchr);
+#endif
+}
+
+public void deinit_bracketed_paste(void)
+{
+#if !MSDOS_COMPILER
+	ltputs(sc_e_bracketed_paste, 1, putchr);
+#endif
+}
+
+/*
  * Color string may be "x[y]" where x and y are 4-bit color chars,
  * or "N[.M]" where N and M are decimal integers>
  * Any of x,y,N,M may also be "-" to mean "unchanged".
  */
+
+static lbool is_attr_char(char ch)
+{
+	return (strchr("*~_&dsul", ch) != NULL);
+}
 
 /*
  * Parse a 4-bit color char.
@@ -2483,6 +2819,8 @@ static int parse_color4(char ch)
  */
 static int parse_color6(constant char **ps)
 {
+	if (**ps == '\0')
+		return CV_NOCHANGE;
 	if (**ps == '-')
 	{
 		(*ps)++;
@@ -2515,18 +2853,24 @@ public COLOR_TYPE parse_color(constant char *str, mutable int *p_fg, mutable int
 	if (*str == '+')
 		str++; /* ignore leading + */
 
-	fg = parse_color4(*str);
-	if (fg != CV_ERROR)
+	if (is_attr_char(*str))
 	{
-		if (str[1] == '\0' || strchr("*~_&dsul", str[1]) != NULL)
+		fg = bg = CV_NOCHANGE;
+	} else
+	{
+		fg = parse_color4(*str);
+		if (fg != CV_ERROR)
 		{
-			bg = CV_NOCHANGE;
-			str++; /* skip the fg char */
-		} else
-		{
-			bg = parse_color4(str[1]);
-			if (bg != CV_ERROR)
-				str += 2; /* skip both fg and bg chars */
+			if (str[1] == '\0' || is_attr_char(str[1]))
+			{
+				bg = CV_NOCHANGE;
+				str++; /* skip the fg char */
+			} else
+			{
+				bg = parse_color4(str[1]);
+				if (bg != CV_ERROR)
+					str += 2; /* skip both fg and bg chars */
+			}
 		}
 	}
 	if (fg != CV_ERROR && bg != CV_ERROR)
@@ -2610,13 +2954,25 @@ static void tput_fmt(constant char *fmt, int color, int (*f_putc)(int))
 static void tput_char_cattr(CHAR_ATTR cattr, int (*f_putc)(int))
 {
 	if (cattr & CATTR_UNDERLINE)
+	{
 		ltputs(sc_u_in, 1, f_putc);
+		attrbits |= AT_UNDERLINE;
+	}
 	if (cattr & CATTR_BOLD)
+	{
 		ltputs(sc_b_in, 1, f_putc);
+		attrbits |= AT_BOLD;
+	}
 	if (cattr & CATTR_BLINK)
+	{
 		ltputs(sc_bl_in, 1, f_putc);
+		attrbits |= AT_BLINK;
+	}
 	if (cattr & CATTR_STANDOUT)
+	{
 		ltputs(sc_s_in, 1, f_putc);
+		attrbits |= AT_STANDOUT;
+	}
 }
 
 static void tput_color(constant char *str, int (*f_putc)(int))
@@ -2661,6 +3017,7 @@ static void tput_inmode(constant char *mode_str, int attr, int attr_bit, int (*f
 	if (color_str == NULL || *color_str == '\0' || *color_str == '+')
 	{
 		ltputs(mode_str, 1, f_putc);
+		attrbits |= attr_bit;
 		if (color_str == NULL || *color_str++ != '+')
 			return;
 	}
@@ -2670,9 +3027,10 @@ static void tput_inmode(constant char *mode_str, int attr, int attr_bit, int (*f
 
 static void tput_outmode(constant char *mode_str, int attr_bit, int (*f_putc)(int))
 {
-	if ((attrmode & attr_bit) == 0)
+	if ((attrbits & attr_bit) == 0)
 		return;
 	ltputs(mode_str, 1, f_putc);
+	attrbits &= ~attr_bit;
 }
 
 #else /* MSDOS_COMPILER */
@@ -2838,12 +3196,11 @@ public int apply_at_specials(int attr)
  */
 public void putbs(void)
 {
+#if !MSDOS_COMPILER
 	if (termcap_debug)
 		putstr("<bs>");
 	else
-	{
-#if !MSDOS_COMPILER
-	ltputs(sc_backspace, 1, putchr);
+		ltputs(sc_backspace, 1, putchr);
 #else
 	int row, col;
 
@@ -2872,7 +3229,6 @@ public void putbs(void)
 		return;
 	_settextposition(row, col-1);
 #endif /* MSDOS_COMPILER */
-	}
 }
 
 #if MSDOS_COMPILER==WIN32C
@@ -2890,7 +3246,7 @@ typedef struct XINPUT_RECORD {
 
 typedef struct WIN32_CHAR {
 	struct WIN32_CHAR *wc_next;
-	char wc_ch;
+	int wc_ch;
 } WIN32_CHAR;
 
 static WIN32_CHAR *win32_queue = NULL;
@@ -2898,7 +3254,7 @@ static WIN32_CHAR *win32_queue = NULL;
 /*
  * Is the win32_queue nonempty?
  */
-static int win32_queued_char(void)
+static lbool win32_queued_char(void)
 {
 	return (win32_queue != NULL);
 }
@@ -2906,7 +3262,7 @@ static int win32_queued_char(void)
 /*
  * Push a char onto the back of the win32_queue.
  */
-static void win32_enqueue(char ch)
+public void win32_enqueue(int ch)
 {
 	WIN32_CHAR *wch = (WIN32_CHAR *) ecalloc(1, sizeof(WIN32_CHAR));
 	wch->wc_ch = ch;
@@ -2937,13 +3293,19 @@ public void WIN32ungetch(int ch)
 /*
  * Get a char from the front of the win32_queue.
  */
-static char win32_get_queue(void)
+static int win32_get_queue(void)
 {
 	WIN32_CHAR *wch = win32_queue;
-	char ch = wch->wc_ch;
+	int ch = wch->wc_ch;
 	win32_queue = wch->wc_next;
 	free(wch);
 	return ch;
+}
+
+public void win32_clear_queue(void)
+{
+	while (win32_queued_char())
+		(void) win32_get_queue();
 }
 
 /*
@@ -2953,8 +3315,7 @@ static lbool win32_mouse_event(XINPUT_RECORD *xip)
 {
 	char b;
 
-	if (!mousecap || xip->ir.EventType != MOUSE_EVENT ||
-		xip->ir.Event.MouseEvent.dwEventFlags == MOUSE_MOVED)
+	if (emouse == 0 || xip->ir.EventType != MOUSE_EVENT)
 		return (FALSE);
 
 	/* Generate an X11 mouse sequence from the mouse event. */
@@ -2975,6 +3336,12 @@ static lbool win32_mouse_event(XINPUT_RECORD *xip)
 		break;
 	case MOUSE_WHEELED:
 		b = X11MOUSE_OFFSET + (((int)xip->ir.Event.MouseEvent.dwButtonState < 0) ? X11MOUSE_WHEEL_DOWN : X11MOUSE_WHEEL_UP);
+		break;
+	case MOUSE_MOVED:
+		if (xip->ir.Event.MouseEvent.dwButtonState != 1)
+			return (FALSE);
+		/* Drag with left button down. */
+		b = X11MOUSE_OFFSET + X11MOUSE_DRAG;
 		break;
 	default:
 		return (FALSE);
@@ -3050,20 +3417,35 @@ static lbool win32_scan_code(XINPUT_RECORD *xip)
 	{
 		switch (xip->ir.Event.KeyEvent.wVirtualScanCode)
 		{
-		case PCK_RIGHT: /* right arrow */
-			scan = PCK_CTL_RIGHT;
-			break;
-		case PCK_LEFT: /* left arrow */
-			scan = PCK_CTL_LEFT;
-			break;
-		case PCK_DELETE: /* delete */
-			scan = PCK_CTL_DELETE;
-			break;
+		case PCK_RIGHT:  scan = PCK_CTL_RIGHT;  break;
+		case PCK_LEFT:   scan = PCK_CTL_LEFT;   break;
+		case PCK_UP:     scan = PCK_CTL_UP;     break;
+		case PCK_DOWN:   scan = PCK_CTL_DOWN;   break;
+		case PCK_DELETE: scan = PCK_CTL_DELETE; break;
+		case PCK_HOME:   scan = PCK_CTL_HOME;   break;
+		case PCK_END:    scan = PCK_CTL_END;    break;
+		case PCK_PAGEUP: scan = PCK_CTL_PAGEUP; break;
+		case PCK_PAGEDOWN: scan = PCK_CTL_PAGEDOWN; break;
 		}
 	} else if (xip->ir.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED)
 	{
 		if (xip->ichar == '\t')
 			scan = PCK_SHIFT_TAB;
+		else
+		{
+			switch (xip->ir.Event.KeyEvent.wVirtualScanCode)
+			{
+				case PCK_RIGHT:  scan = PCK_SHIFT_RIGHT;  break;
+				case PCK_LEFT:   scan = PCK_SHIFT_LEFT;   break;
+				case PCK_UP:     scan = PCK_SHIFT_UP;     break;
+				case PCK_DOWN:   scan = PCK_SHIFT_DOWN;   break;
+				case PCK_DELETE: scan = PCK_SHIFT_DELETE; break;
+				case PCK_HOME:   scan = PCK_SHIFT_HOME;   break;
+				case PCK_END:    scan = PCK_SHIFT_END;    break;
+				case PCK_PAGEUP: scan = PCK_SHIFT_PAGEUP; break;
+				case PCK_PAGEDOWN: scan = PCK_SHIFT_PAGEDOWN; break;
+			}
+		}
 	}
 	if (scan < 0 && xip->ichar == 0)
 		scan = xip->ir.Event.KeyEvent.wVirtualScanCode;
@@ -3081,7 +3463,7 @@ static lbool win32_scan_code(XINPUT_RECORD *xip)
 /*
  * Handle a key input event.
  */
-static lbool win32_key_event(XINPUT_RECORD *xip)
+static lbool win32_key_event(XINPUT_RECORD *xip, char *pch)
 {
 	int repeat;
 	char utf8[UTF8_MAX_LENGTH];
@@ -3102,9 +3484,19 @@ static lbool win32_key_event(XINPUT_RECORD *xip)
 		return (FALSE);
 	if (!xip->ir.Event.KeyEvent.bKeyDown)
 		return (FALSE);
-		
-	if (win32_scan_code(xip))
+
+	/*
+	 * If caller wants to see an immediate (unqueued) ASCII char from the
+	 * keyboard, return it now. Otherwise queue the char for WIN32getch to read.
+	 */
+	if (pch != NULL && xip->ichar != '\0' && is_ascii_char(xip->ichar))
+	{
+		*pch = (char) xip->ichar;
 		return (TRUE);
+	}
+
+	if (win32_scan_code(xip))
+		return (pch == NULL);
 
 	repeat = xip->ir.Event.KeyEvent.wRepeatCount;
 	if (repeat > WIN32_MAX_REPEAT)
@@ -3115,19 +3507,31 @@ static lbool win32_key_event(XINPUT_RECORD *xip)
 	{
 		constant char *p;
 		for (p = utf8; p < up; ++p)
-			 win32_enqueue(*p);
+			 win32_enqueue((unsigned char) *p);
 	}
+	return (pch == NULL);
+}
+
+/*
+ * Handle a window input event.
+ */
+static lbool win32_window_event(XINPUT_RECORD *xip)
+{
+	if (xip->ir.EventType != WINDOW_BUFFER_SIZE_EVENT)
+		return (FALSE);
+	sigs |= S_WINCH;
+	win32_enqueue(READ_AGAIN);
 	return (TRUE);
 }
 
 /*
  * Determine whether an input character is waiting to be read.
  */
-public lbool win32_kbhit(void)
+public lbool win32_kbhit2(char *pch)
 {
 	XINPUT_RECORD xip;
 
-	if (win32_queued_char())
+	if (pch == NULL && win32_queued_char())
 		return (TRUE);
 
 	for (;;)
@@ -3146,16 +3550,22 @@ public lbool win32_kbhit(void)
 		ReadConsoleInputW(tty, &xip.ir, 1, &nread);
 		if (nread == 0)
 			return (FALSE);
-		if (win32_mouse_event(&xip) || win32_key_event(&xip))
-			break;
+		if (win32_key_event(&xip, pch))
+			return (TRUE);
+		if (win32_mouse_event(&xip) || win32_window_event(&xip))
+			return (pch == NULL);
 	}
-	return (TRUE);
+}
+
+public lbool win32_kbhit(void)
+{
+	return win32_kbhit2(NULL);
 }
 
 /*
  * Read a character from the keyboard.
  */
-public char WIN32getch(void)
+public int WIN32getch(void)
 {
 	while (!win32_kbhit())
 	{
@@ -3201,7 +3611,7 @@ public void WIN32textout(constant char *text, size_t len)
 		len = MultiByteToWideChar(CP_UTF8, 0, text, len, wtext, countof(wtext));
 		WriteConsoleW(con_out, wtext, len, &written, NULL);
 	} else
-		WriteConsole(con_out, text, len, &written, NULL);
+		WriteConsole(con_out, text, (DWORD) len, &written, NULL);
 #else
 	char buf[2048];
 	if (len >= sizeof(buf))
