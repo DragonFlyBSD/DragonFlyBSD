@@ -1,24 +1,26 @@
-NCURSESDIR=	${.CURDIR}/../../../contrib/ncurses
+.include <bsd.dragonfly.mk>
+
+NCURSESDIR=	${DF.SRCTOP}/contrib/ncurses
+LIBNCURSESDIR=	${DF.SRCTOP}/lib/libncurses
 
 SHLIB_MAJOR=	60
-VERSION_DEF=	${.CURDIR}/../Versions.def
-SYMBOL_MAPS=	${.CURDIR}/../Symbol.base.map
+VERSION_DEF=	${LIBNCURSESDIR}/Versions.def
+SYMBOL_MAPS=	${LIBNCURSESDIR}/Symbol.base.map
 TERMINFO_CAPS=  ${NCURSESDIR}/include/Caps
 
 .if defined(ENABLE_WIDEC)
 CFLAGS+=	-DENABLE_WIDEC
 SW_WIDEC=	1
 SW_TYPE=	cchar_t
-SYMBOL_MAPS+=	${.CURDIR}/../Symbol.wide.map
+SYMBOL_MAPS+=	${LIBNCURSESDIR}/Symbol.wide.map
 .else
 SW_WIDEC=	0
 SW_TYPE=	chtype
 .endif
 
-CFLAGS+=	-I.
 CFLAGS+=	-I${NCURSESDIR}/include
 CFLAGS+=	-I${NCURSESDIR}/ncurses
-CFLAGS+=	-I${.CURDIR}/../include
+CFLAGS+=	-I${LIBNCURSESDIR}/include
 CFLAGS+=	-I${.CURDIR}
 CFLAGS+=	-I${.OBJDIR}
 
@@ -30,7 +32,7 @@ NCURSESTINFODIR=	${NCURSESDIR}/ncurses/tinfo
 NCURSESTRACEDIR=	${NCURSESDIR}/ncurses/trace
 NCURSESWIDEDIR=		${NCURSESDIR}/ncurses/widechar
 
-.PATH:	${NCURSESDIR}/include ${.CURDIR}/../include
+.PATH:	${NCURSESDIR}/include ${LIBNCURSESDIR}/include
 .if defined(ZPANEL)
 .PATH:	${NCURSESDIR}/panel
 .endif
