@@ -3,6 +3,9 @@
 .if empty(NCURSESDIR)
 NCURSESDIR=	${DF.SRCTOP}/contrib/ncurses
 .endif
+.if empty(LIBNCURSESDIR)
+LIBNCURSESDIR=	${DF.SRCTOP}/lib/libncurses
+.endif
 .if empty(TERMINFO_CAPS)
 TERMINFO_CAPS=  ${NCURSESDIR}/include/Caps
 .endif
@@ -14,6 +17,12 @@ ncurses_def.h: ${NCURSESDIR}/include/ncurses_defs
 parametrized.h: ${TERMINFO_CAPS}
 	AWK=awk sh ${NCURSESDIR}/include/MKparametrized.sh \
 	    ${.ALLSRC} > ${.TARGET}
+
+term.h: ${TERMINFO_CAPS}
+	awk -f ${LIBNCURSESDIR}/include/MKterm.h.awk ${.ALLSRC} > ${.TARGET}.new
+	sh ${NCURSESDIR}/include/edit_cfg.sh ${LIBNCURSESDIR}/include/ncurses_cfg.h \
+	    ${.TARGET}.new
+	mv -f ${.TARGET}.new ${.TARGET}
 
 termsort.c: ${TERMINFO_CAPS}
 	sh ${NCURSESDIR}/progs/MKtermsort.sh awk ${.ALLSRC} > ${.TARGET}
