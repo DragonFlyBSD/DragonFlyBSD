@@ -141,6 +141,11 @@ doreti:
 	je	5f
 	testl	$-1,TD_CRITCOUNT(%rbx)	/* can't unpend if in critical sec */
 	jne	5f
+	/* Scheduling an ithread temporarily drops the critical section.
+	 * As in lwkt_maybe_splz(), leave pending work to the outer
+	 * dispatcher if we are already nested too deeply. */
+	cmpl	$2,TD_NEST_COUNT(%rbx)
+	jae	5f
 	incl	TD_CRITCOUNT(%rbx)	/* force all ints to pending */
 doreti_next:
 	cli				/* re-assert cli on loop */
