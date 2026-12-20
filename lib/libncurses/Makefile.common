@@ -24,6 +24,19 @@ term.h: ${TERMINFO_CAPS}
 	    ${.TARGET}.new
 	mv -f ${.TARGET}.new ${.TARGET}
 
+# Derived from vendor's progs/Makefile.in
+transform.h:
+	@echo '#ifndef __TRANSFORM_H'				>  ${.TARGET}
+	@echo '#define __TRANSFORM_H 1'				>> ${.TARGET}
+	@echo '#include <progs.priv.h>'				>> ${.TARGET}
+	@echo 'extern bool same_program(const char *, const char *);' >> ${.TARGET}
+	@echo '#define PROG_CAPTOINFO "captoinfo"'		>> ${.TARGET}
+	@echo '#define PROG_INFOTOCAP "infotocap"'		>> ${.TARGET}
+	@echo '#define PROG_CLEAR     "clear"'			>> ${.TARGET}
+	@echo '#define PROG_RESET     "reset"'			>> ${.TARGET}
+	@echo '#define PROG_INIT      "init"'			>> ${.TARGET}
+	@echo '#endif /* __TRANSFORM_H */'			>> ${.TARGET}
+
 termsort.c: ${TERMINFO_CAPS}
 	sh ${NCURSESDIR}/progs/MKtermsort.sh awk ${.ALLSRC} > ${.TARGET}
 

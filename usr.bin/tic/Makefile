@@ -10,7 +10,6 @@ CFLAGS+=	-DSET_NEED_WCHAR_H=1
 CFLAGS+=	-I${NCURSESDIR}/progs
 CFLAGS+=	-I${NCURSESDIR}/include
 CFLAGS+=	-I${LIBNCURSESDIR}/include
-CFLAGS+=	-I${.CURDIR}
 CFLAGS+=	-I${.OBJDIR}
 
 DPADD=		${LIBNCURSESW}
@@ -22,7 +21,7 @@ CLEANFILES+=	tic.1
 tic.1: ${NCURSESDIR}/man/tic.1m
 	${NCURSES_MAN_EDIT} < ${.ALLSRC} > ${.TARGET}
 
-GENFILES=	ncurses_def.h parametrized.h term.h termsort.c
+GENFILES=	ncurses_def.h parametrized.h term.h transform.h termsort.c
 CLEANFILES+=	${GENFILES}
 
 beforedepend: ${GENFILES}
