@@ -801,4 +801,5 @@ NCURSES_6.0 {
 
 NCURSES_6.2 {
 	_nc_find_user_entry;
+	_nc_read_entry2;
 };

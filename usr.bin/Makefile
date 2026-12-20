@@ -84,6 +84,7 @@ SUBDIR=	alias \
 	iconv \
 	id \
 	indent \
+	infocmp \
 	ioprio \
 	ipcrm \
 	ipcs \

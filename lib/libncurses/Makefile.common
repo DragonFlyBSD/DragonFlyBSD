@@ -1,0 +1,52 @@
+.include <bsd.dragonfly.mk>
+
+.if empty(NCURSESDIR)
+NCURSESDIR=	${DF.SRCTOP}/contrib/ncurses
+.endif
+.if empty(TERMINFO_CAPS)
+TERMINFO_CAPS=  ${NCURSESDIR}/include/Caps
+.endif
+
+ncurses_def.h: ${NCURSESDIR}/include/ncurses_defs
+	AWK=awk sh ${NCURSESDIR}/include/MKncurses_def.sh \
+	    ${.ALLSRC} > ${.TARGET}
+
+parametrized.h: ${TERMINFO_CAPS}
+	AWK=awk sh ${NCURSESDIR}/include/MKparametrized.sh \
+	    ${.ALLSRC} > ${.TARGET}
+
+termsort.c: ${TERMINFO_CAPS}
+	sh ${NCURSESDIR}/progs/MKtermsort.sh awk ${.ALLSRC} > ${.TARGET}
+
+# Rules for generating ncurses man pages from the vendor man(7) sources.
+#
+# The vendor configure script normally generates edit_man.sh and
+# man_alias.sed to rewrite placeholders and section references for the
+# host system.
+#
+# Derived from the configure-generated man_alias.sed
+#
+_NCURSES_MAN_VERSION!=	awk '{ print $$2 }' ${NCURSESDIR}/VERSION
+_NCURSES_MAN_PATCH!=	awk '{ print $$3 }' ${NCURSESDIR}/VERSION
+_NCURSES_MAN_MAJOR=	${_NCURSES_MAN_VERSION:R}
+_NCURSES_MAN_MINOR=	${_NCURSES_MAN_VERSION:E}
+NCURSES_MAN_EDIT=	sed -E \
+	-e 's,@DATADIR@,/usr/share,g' \
+	-e 's,@TERMINFO@,/usr/share/terminfo,g' \
+	-e 's,@TERMINFO_DIRS@,/usr/share/terminfo,g' \
+	-e 's,@NCURSES_MAJOR@,${_NCURSES_MAN_MAJOR},g' \
+	-e 's,@NCURSES_MINOR@,${_NCURSES_MAN_MINOR},g' \
+	-e 's,@NCURSES_PATCH@,${_NCURSES_MAN_PATCH},g' \
+	-e 's,@NCURSES_OSPEED@,short,g' \
+	-e 's,@CAPTOINFO@,captoinfo,g' \
+	-e 's,@CLEAR@,clear,g' \
+	-e 's,@INFOCMP@,infocmp,g' \
+	-e 's,@INFOTOCAP@,infotocap,g' \
+	-e 's,@RESET@,reset,g' \
+	-e 's,@TABS@,tabs,g' \
+	-e 's,@TIC@,tic,g' \
+	-e 's,@TOE@,toe,g' \
+	-e 's,@TPUT@,tput,g' \
+	-e 's,@TSET@,tset,g' \
+	-e 's/^\.TH ([a-z]+) 1M/.TH \1 1/' \
+	-e 's/\\fR\(1M\)/\\fR(1)/g'
