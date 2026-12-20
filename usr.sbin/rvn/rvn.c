@@ -56,6 +56,7 @@
 #include <unistd.h>
 
 #define REPOSITE   "https://www.ravenports.com/repository"
+#define DFMASTER   "https://avalon.dragonflybsd.org/ravenports"
 #define RVN_SBIN   "/raven/sbin"
 #define RVN        RVN_SBIN "/rvn"
 #define CERT_DIR   "/raven/share/certs"
@@ -251,10 +252,19 @@ create_repo_conf(void)
 {
 	/* ${ABI} is expanded by rvn itself, not by us */
 	write_text(REPO_DIR "/raven.conf",
+	    "DFMaster: {\n"
+	    "    url            : " DFMASTER "/${ABI},\n"
+	    "    enabled        : true\n"
+	    "    master         : true\n"
+	    "    signature_type : fingerprints\n"
+	    "    fingerprints   : " FPRINT_DIR "\n"
+	    "    priority       : 20\n"
+	    "}\n"
+	    "\n"
 	    "Raven: {\n"
 	    "    url            : " REPOSITE "/${ABI},\n"
 	    "    enabled        : true\n"
-	    "    master         : true\n"
+	    "    master         : false\n"
 	    "    signature_type : fingerprints\n"
 	    "    fingerprints   : " FPRINT_DIR "\n"
 	    "    priority       : 10\n"
