@@ -10,7 +10,4 @@ SRCS=	common.c cli.c edit_simple.c eloop.c os_unix.c wpa_cli.c wpa_ctrl.c \
 
 MAN=	wpa_cli.8
 
-CFLAGS+= -DCONFIG_CTRL_IFACE
-CFLAGS+= -DCONFIG_CTRL_IFACE_UNIX
-
 .include <bsd.prog.mk>
