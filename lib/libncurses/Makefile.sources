@@ -9,6 +9,8 @@
 # t - specific to -DTRACE
 ##################################
 
+.include "Makefile.common"
+
 GENHDRS_NWP+=	curses.h
 GENHDRS_NWB+=	hashsize.h
 GENHDRS_NWB+=	init_keytry.h
@@ -33,10 +35,6 @@ SRCHDRS=	ncurses_dll.h
 
 # Generators
 # Careful! Some of contrib scripts may invoke make_hash and make_keys internally.
-ncurses_def.h:	MKncurses_def.sh ncurses_defs
-	AWK=awk sh ${NCURSESDIR}/include/MKncurses_def.sh \
-	${NCURSESDIR}/include/ncurses_defs > ${.TARGET}
-
 curses.h: $(TERMINFO_CAPS) curses.head curses.tail MKkey_defs.sh
 	cat ${.CURDIR}/../include/curses.head | \
 	sed -e 's|SET_NEED_WCHAR_H|${SW_WIDEC}|' \
@@ -48,17 +46,9 @@ curses.h: $(TERMINFO_CAPS) curses.head curses.tail MKkey_defs.sh
 	cat ${NCURSESDIR}/include/curses.tail >> ${.TARGET}.new
 	mv -f ${.TARGET}.new ${.TARGET}
 
-term.h: MKterm.h.awk edit_cfg.sh Caps
-	awk -f ${.CURDIR}/../include/MKterm.h.awk ${TERMINFO_CAPS} > ${.TARGET}.new
-	sh ${NCURSESDIR}/include/edit_cfg.sh ${.CURDIR}/../include/ncurses_cfg.h ${.TARGET}.new
-	mv -f ${.TARGET}.new ${.TARGET}
-
 .if defined(ZNCURSES) || defined(ZTIC)
 hashsize.h: MKhashsize.sh Caps
 	sh ${NCURSESDIR}/include/MKhashsize.sh ${TERMINFO_CAPS} > ${.TARGET}
-
-parametrized.h: MKparametrized.sh Caps
-	sh ${NCURSESDIR}/include/MKparametrized.sh ${TERMINFO_CAPS} > ${.TARGET}
 
 init_keytry.h: make_keys keys.list
 	./make_keys keys.list > ${.TARGET}
