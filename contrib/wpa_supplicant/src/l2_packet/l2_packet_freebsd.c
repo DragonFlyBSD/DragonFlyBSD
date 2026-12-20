@@ -8,8 +8,7 @@
  */
 
 #include "includes.h"
-#include <sys/param.h>
-#if defined(__APPLE__) || defined(__GLIBC__) || defined(__DragonFly__)
+#if defined(__APPLE__) || defined(__GLIBC__)
 #include <net/bpf.h>
 #endif /* __APPLE__ */
 #include <pcap.h>
