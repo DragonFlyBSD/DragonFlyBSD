@@ -327,6 +327,8 @@ ieee80211_parent_xmitpkt(struct ieee80211com *ic, struct mbuf *m)
 void
 ieee80211_vap_destroy(struct ieee80211vap *vap)
 {
+	int error __debugvar;
+
 	/*
 	 * WLAN serializer must _not_ be held for if_clone_destroy(),
 	 * since it could dead-lock the domsg to netisrs.
@@ -336,7 +338,8 @@ ieee80211_vap_destroy(struct ieee80211vap *vap)
 	 * Make sure we con't end up in an infinite loop in ieee80211_ifdetach
 	 * when if_clone_destroy fails.
 	 */
-	KKASSERT(if_clone_destroy(vap->iv_ifp->if_xname) == 0);
+	error = if_clone_destroy(vap->iv_ifp->if_xname);
+	KKASSERT(error == 0);
 	wlan_serialize_enter();
 }
 
