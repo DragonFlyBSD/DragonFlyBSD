@@ -74,8 +74,22 @@ make_hash: make_hash.c hashsize.h ncurses_def.h ${HEADERS}
 expanded.c: MKexpanded.sh ${GENHDRS_NWP}
 	${NXENV} sh ${NCURSESSERIALDIR}/MKexpanded.sh "${CC}" -E ${NXCFLAGS:N-W*} > ${.TARGET}
 
-fallback.c: MKfallback.sh
-	sh ${NCURSESTINFODIR}/MKfallback.sh /usr/share/terminfo ${NCURSESDIR}/misc/terminfo.src tic infocmp > ${.TARGET}
+# libtic is a static host library for tic/infocmp tools, so only create a
+# dummy fallback.c for it.
+.if defined(ZTIC)
+fallback.c: MKfallback.sh ${NCURSESDIR}/misc/terminfo.src
+	sh ${NCURSESTINFODIR}/MKfallback.sh /usr/share/terminfo \
+	    ${NCURSESDIR}/misc/terminfo.src tic_dummy infocmp_dummy > ${.TARGET}
+.else
+FALLBACK_ENTRIES?=	cons25 cons25w vt100 vt220 ansi xterm screen dumb
+fallback.c: MKfallback.sh ${NCURSESDIR}/misc/terminfo.src
+	sh ${NCURSESTINFODIR}/MKfallback.sh /usr/share/terminfo \
+	    ${NCURSESDIR}/misc/terminfo.src \
+	    ${.OBJDIR}/../tools/tic.nx ${.OBJDIR}/../tools/infocmp.nx \
+	    ${FALLBACK_ENTRIES} > ${.TARGET}
+# disable -Wincompatible-pointer-types warnings
+FLAGS.fallback.o=	-Wno-incompatible-pointer-types
+.endif
 
 lib_gen.c: MKlib_gen.sh curses.h ncurses_def.h term.h
 	${NXENV} sh ${NCURSESBASEDIR}/MKlib_gen.sh "${CC} -E ${NXCFLAGS:N-W*}" awk generated <curses.h > ${.TARGET}
@@ -85,10 +99,11 @@ lib_keyname.c: MKkeyname.awk keys.list
 
 unctrl.c: MKunctrl.awk
 	echo | awk -f ${NCURSESBASEDIR}/MKunctrl.awk bigstrings=1 > ${.TARGET}
-.endif
+.endif # defined(ZNCURSES) || defined(ZTIC)
 
 # Generated
 SRCS_ALL+=	${GENHDRS_NWP}
+CLEANFILES+=	${GENHDRS_NWP}
 .if defined(ZNCURSES) || defined(ZTIC)
 SRCS_ALL+=	${GENHDRS_NWB} ${GENSRCS_NWB}
 CLEANFILES+=	${GENHDRS_NWB} ${GENSRCS_NWB}
@@ -98,7 +113,7 @@ CLEANFILES+=	make_keys make_hash keys.list
 SRCS_ALL+=	${GENSRCS_NW} ${GENHDRS_NW}
 CLEANFILES+=	${GENSRCS_NW} ${GENHDRS_NW}
 .endif
-CLEANFILES+=	${GENHDRS_NWP} term.h.new curses.h.new
+CLEANFILES+=	term.h.new curses.h.new
 
 # Base
 SRCS_NW+=	define_key.c

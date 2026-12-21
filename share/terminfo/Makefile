@@ -1,7 +1,7 @@
 TINFODIR=	${SHAREDIR}/terminfo
 MISCDIR=	${.CURDIR}/../../contrib/ncurses/misc
 TSOURCE=	${MISCDIR}/terminfo.src
-TICBOOTSTRAP=	${.OBJDIR}/../../lib/libncurses/tic_next/tic_next.nx
+TICBOOTSTRAP=	${.OBJDIR}/../../lib/libncurses/tools/tic.nx
 
 TERMINFO_ENTRIES!=	LC_ALL=C awk -f ${.CURDIR}/entries.awk ${TSOURCE}
 TINFO_SUBDIRS=		${TERMINFO_ENTRIES:H:O:u}
