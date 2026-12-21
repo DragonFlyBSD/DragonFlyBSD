@@ -5,7 +5,6 @@
 # built are visible:
 #
 # [Handled by /usr/src/Makefile.inc1, before this Makefile triggers]
-#    libthread_xu must be built before libpthread.
 #    libprop must be built before libdevattr
 #
 # libcrypt must be built before libfetch, libarchive.
@@ -16,9 +15,7 @@
 # libncurses must be built before libedit.
 # libsbuf must be built before libcam.
 # libpcap must be built before libipfw3.
-# libpthread must be built before librt, and libusb.
 # libutil must be built before libssh.
-# libldns must be built before libssh.
 #
 # Otherwise, the SUBDIR list should be in alphabetical order.
 
@@ -34,8 +31,6 @@ SUBDIR_ORDERED= \
 	libypclnt \
 	libncurses \
 	libsbuf \
-	libthread_xu \
-	libpthread \
 	libfetch \
 	libedit \
 	libcam \
@@ -43,9 +38,7 @@ SUBDIR_ORDERED= \
 	libprop \
 	librt \
 	libusb \
-	libexecinfo \
-	libldns \
-	libssh
+	libexecinfo
 
 SUBDIR=	${SUBDIR_ORDERED} \
 	csu \
@@ -75,21 +68,25 @@ SUBDIR=	${SUBDIR_ORDERED} \
 	libkiconv \
 	libkinfo \
 	libkvm \
+	libldns \
 	libm \
 	libmagic \
 	${_libnetgraph} \
 	libnvmm \
 	libpam \
 	libposix1e \
+	libpthread \
 	librpcsvc \
 	libsdp \
 	${_libsm} \
 	libsmb \
 	${_libsmdb} \
 	${_libsmutil} \
+	libssh \
 	libstdbuf \
 	libtcplay \
 	libtelnet \
+	libthread_xu \
 	libu4bhid \
 	libvgl \
 	libwrap \
