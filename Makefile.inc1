@@ -1117,7 +1117,6 @@ _prebuild_libs+=	lib/libpcap
 _prebuild_libs+=	lib/libcrypt
 _prebuild_libs+=	lib/libncurses
 _prebuild_libs+=	lib/librecrypto lib/libressl
-_prebuild_libs+=	lib/libldns
 _prebuild_libs+=	lib/libsbuf lib/libm
 _prebuild_libs+=	lib/libpam/libpam lib/libypclnt lib/libprop
 
@@ -1128,7 +1127,6 @@ _generic_libs+=		usr.bin/flex/lib
 # Explicit dependencies
 lib/libc__L: lib/csu__L
 lib/libressl__L: lib/librecrypto__L
-lib/libldns__L: lib/librecrypto__L
 
 .for _lib in ${_compiler_libs} ${_startup_libs} ${_prebuild_libs} ${_generic_libs}
 ${_lib}__L: .PHONY
