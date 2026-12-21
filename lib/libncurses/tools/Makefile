@@ -1,8 +1,10 @@
 .include "../Makefile.common"
 .PATH: ${NCURSESDIR}/progs
 
-PROG=	tic
-SRCS=	tic.c dump_entry.c tparm_type.c transform.c
+PROGS=		tic infocmp
+
+SRCS_tic=	tic.c dump_entry.c tparm_type.c transform.c
+SRCS_infocmp=	infocmp.c dump_entry.c
 
 CFLAGS+=	-DENABLE_WIDEC
 CFLAGS+=	-DSET_NCURSES_CH_T=cchar_t
