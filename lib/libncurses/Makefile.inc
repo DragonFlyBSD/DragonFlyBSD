@@ -23,6 +23,7 @@ CFLAGS+=	-I${NCURSESDIR}/ncurses
 CFLAGS+=	-I${LIBNCURSESDIR}/include
 CFLAGS+=	-I${.CURDIR}
 CFLAGS+=	-I${.OBJDIR}
+CFLAGS+=	-I${.OBJDIR}/../gen
 
 WARNS?=	5
 
@@ -37,6 +38,7 @@ NCURSESWIDEDIR=		${NCURSESDIR}/ncurses/widechar
 .PATH:	${NCURSESDIR}/panel
 .endif
 .if defined(ZNCURSES) || defined(ZTIC)
+.PATH:	${.OBJDIR}/../gen
 .PATH:	${NCURSESBASEDIR}
 .PATH:	${NCURSESSERIALDIR}
 .PATH:	${NCURSESTINFODIR}
