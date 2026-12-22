@@ -375,16 +375,20 @@ pkgs:
 	-${CHROOT_CMD} "dsynth init" > /dev/null 2>&1
 	${CHROOT_CMD} "sed -i '' -e 's/\.txz/\.tgz/g' /etc/dsynth/dsynth.ini"
 
-	# (already handled by bootstrap, also chicken-and-egg problem)
-	# echo "NRELEASE - BUILDING AND INSTALLING PKG"
-	# ${CHROOT_CMD} "dsynth -y ${DSYNTH_OPT} build ports-mgmt/pkg"
-	# ${CHROOT_CMD} "dsynth -y ${DSYNTH_OPT} install ports-mgmt/pkg"
-
 	@echo ""
 	@echo "NRELEASE - BUILDING PACKAGES: ${DPORTS_PACKAGES}"
 	@echo ""
 	@sleep 2
 	${CHROOT_CMD} "dsynth -y ${DSYNTH_OPT} build ${DPORTS_PACKAGES}"
+
+	# The "make pkg-bootstrap" above installs pkg(8) from the online
+	# repository for the ABI of this world.  That can fail when an ABI
+	# version just happened and the repository doesn't exist yet.  In that
+	# case, only pkg-static is installed, and we must manually install the
+	# pkg(8) that dsynth has just built; otherwise, "dsynth install" would
+	# fail.
+	${CHROOT_CMD} "[ -x /usr/local/sbin/pkg ] || pkg-static add \
+	    \$$(ls -t /build/synth/live_packages/All/pkg-[0-9]* | head -1)"
 
 	@echo ""
 	@echo "NRELEASE - INSTALLING PACKAGES: ${DPORTS_PACKAGES}"
