@@ -6,22 +6,40 @@ NCURSESDIR=	${DF.SRCTOP}/contrib/ncurses
 .if empty(LIBNCURSESDIR)
 LIBNCURSESDIR=	${DF.SRCTOP}/lib/libncurses
 .endif
-.if empty(TERMINFO_CAPS)
 TERMINFO_CAPS=  ${NCURSESDIR}/include/Caps
-.endif
 
-ncurses_def.h: ${NCURSESDIR}/include/ncurses_defs
+ncurses_def.h:	${NCURSESDIR}/include/ncurses_defs \
+		${NCURSESDIR}/include/MKncurses_def.sh
 	AWK=awk sh ${NCURSESDIR}/include/MKncurses_def.sh \
-	    ${.ALLSRC} > ${.TARGET}
+	    ${NCURSESDIR}/include/ncurses_defs > ${.TARGET}
 
-parametrized.h: ${TERMINFO_CAPS}
+parametrized.h: ${TERMINFO_CAPS} ${NCURSESDIR}/include/MKparametrized.sh
 	AWK=awk sh ${NCURSESDIR}/include/MKparametrized.sh \
-	    ${.ALLSRC} > ${.TARGET}
+	    ${TERMINFO_CAPS} > ${.TARGET}
 
-term.h: ${TERMINFO_CAPS}
-	awk -f ${LIBNCURSESDIR}/include/MKterm.h.awk ${.ALLSRC} > ${.TARGET}.new
-	sh ${NCURSESDIR}/include/edit_cfg.sh ${LIBNCURSESDIR}/include/ncurses_cfg.h \
-	    ${.TARGET}.new
+term.h:		${TERMINFO_CAPS} \
+		${LIBNCURSESDIR}/include/MKterm.h.awk \
+		${LIBNCURSESDIR}/include/ncurses_cfg.h \
+		${NCURSESDIR}/include/edit_cfg.sh
+	awk -f ${LIBNCURSESDIR}/include/MKterm.h.awk \
+	    ${TERMINFO_CAPS} > ${.TARGET}.new
+	sh ${NCURSESDIR}/include/edit_cfg.sh \
+	    ${LIBNCURSESDIR}/include/ncurses_cfg.h ${.TARGET}.new
+	mv -f ${.TARGET}.new ${.TARGET}
+
+curses.h:	${TERMINFO_CAPS} \
+		${LIBNCURSESDIR}/include/curses.head \
+		${NCURSESDIR}/include/curses.tail \
+		${NCURSESDIR}/include/MKkey_defs.sh
+	cat ${LIBNCURSESDIR}/include/curses.head | \
+	    sed -e 's|SET_NEED_WCHAR_H|${SW_WIDEC}|' \
+		-e 's|SET_NCURSES_CH_T|${SW_TYPE}|' > ${.TARGET}.new
+	AWK=awk sh ${NCURSESDIR}/include/MKkey_defs.sh \
+	    ${TERMINFO_CAPS} >> ${.TARGET}.new
+.if defined(ENABLE_WIDEC)
+	cat ${NCURSESDIR}/include/curses.wide >> ${.TARGET}.new
+.endif
+	cat ${NCURSESDIR}/include/curses.tail >> ${.TARGET}.new
 	mv -f ${.TARGET}.new ${.TARGET}
 
 # Derived from vendor's progs/Makefile.in

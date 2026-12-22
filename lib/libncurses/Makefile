@@ -1,4 +1,5 @@
-SUBDIR=	libtic \
+SUBDIR=	gen \
+	libtic \
 	tools \
 	libncurses \
 	libpanel \

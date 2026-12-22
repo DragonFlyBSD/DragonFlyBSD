@@ -17,7 +17,7 @@ CFLAGS+=	-I${.OBJDIR}
 LDADD+=		../libtic/libtic.na
 DPADD+=		../libtic/libtic.na
 
-GENFILES=	ncurses_def.h parametrized.h transform.h termsort.c
+GENFILES=	transform.h termsort.c
 CLEANFILES+=	${GENFILES}
 
 beforedepend: ${GENFILES}

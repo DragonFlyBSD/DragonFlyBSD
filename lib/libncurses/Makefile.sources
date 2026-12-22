@@ -12,20 +12,17 @@
 .include "Makefile.common"
 
 GENHDRS_NWP+=	curses.h
-GENHDRS_NWB+=	hashsize.h
-GENHDRS_NWB+=	init_keytry.h
-GENHDRS_NWP+=	ncurses_def.h
-GENHDRS_NWB+=	parametrized.h
-GENHDRS_NWP+=	term.h
 
-GENSRCS_NWB+=	codes.c
-GENSRCS_NWB+=	comp_captab.c
 GENSRCS_NW+=	expanded.c
-GENSRCS_NWB+=	fallback.c
 GENSRCS_NW+=	lib_gen.c
-GENSRCS_NWB+=	lib_keyname.c
-GENSRCS_NWB+=	names.c
-GENSRCS_NWB+=	unctrl.c
+GENSRCS_NWB+=	fallback.c
+
+# Generated once in "gen" directory and shared by all libraries.
+GENSRCS_SHARED+=	codes.c
+GENSRCS_SHARED+=	comp_captab.c
+GENSRCS_SHARED+=	lib_keyname.c
+GENSRCS_SHARED+=	names.c
+GENSRCS_SHARED+=	unctrl.c
 
 # Headers to install
 .if defined(ZNCURSES) || defined(ZTIC)
@@ -34,45 +31,10 @@ SRCHDRS=	ncurses_dll.h
 .endif
 
 # Generators
-# Careful! Some of contrib scripts may invoke make_hash and make_keys internally.
-curses.h: $(TERMINFO_CAPS) curses.head curses.tail MKkey_defs.sh
-	cat ${.CURDIR}/../include/curses.head | \
-	sed -e 's|SET_NEED_WCHAR_H|${SW_WIDEC}|' \
-	    -e 's|SET_NCURSES_CH_T|${SW_TYPE}|' > ${.TARGET}.new
-	AWK=awk sh ${NCURSESDIR}/include/MKkey_defs.sh $(TERMINFO_CAPS) >> ${.TARGET}.new
-.if defined(ENABLE_WIDEC)
-	cat ${NCURSESDIR}/include/curses.wide >> ${.TARGET}.new
-.endif
-	cat ${NCURSESDIR}/include/curses.tail >> ${.TARGET}.new
-	mv -f ${.TARGET}.new ${.TARGET}
-
 .if defined(ZNCURSES) || defined(ZTIC)
-hashsize.h: MKhashsize.sh Caps
-	sh ${NCURSESDIR}/include/MKhashsize.sh ${TERMINFO_CAPS} > ${.TARGET}
-
-init_keytry.h: make_keys keys.list
-	./make_keys keys.list > ${.TARGET}
-
-make_keys: make_keys.c names.c ncurses_def.h ${VERSION_MAP} ${HEADERS}
-	${NXCC} ${NXCFLAGS:N-flto:N-W*} -static ${NCURSESTINFODIR}/make_keys.c ${NXLDLIBS} -o ${.TARGET}
-
-keys.list: MKkeys_list.sh Caps
-	sh ${NCURSESTINFODIR}/MKkeys_list.sh ${TERMINFO_CAPS} | LC_ALL=C sort > ${.TARGET}
-
-names.c: MKnames.awk Caps
-	awk -f ${NCURSESTINFODIR}/MKnames.awk bigstrings=1 ${TERMINFO_CAPS} > ${.TARGET}
-
-codes.c: MKcodes.awk Caps
-	awk -f ${NCURSESTINFODIR}/MKcodes.awk bigstrings=1 ${TERMINFO_CAPS} > ${.TARGET}
-
-comp_captab.c: make_hash MKcaptab.sh MKcaptab.awk Caps
-	sh -e ${NCURSESTINFODIR}/MKcaptab.sh awk 1 ${NCURSESTINFODIR}/MKcaptab.awk ${TERMINFO_CAPS} > ${.TARGET}
-
-make_hash: make_hash.c hashsize.h ncurses_def.h ${HEADERS}
-	${NXCC} ${NXCFLAGS:N-flto:N-W*} -static -DMAIN_PROGRAM ${NCURSESTINFODIR}/make_hash.c ${NXLDLIBS} -o ${.TARGET}
-
-expanded.c: MKexpanded.sh ${GENHDRS_NWP}
-	${NXENV} sh ${NCURSESSERIALDIR}/MKexpanded.sh "${CC}" -E ${NXCFLAGS:N-W*} > ${.TARGET}
+expanded.c: MKexpanded.sh ${GENHDRS_NWP} ncurses_def.h term.h
+	sh ${NCURSESSERIALDIR}/MKexpanded.sh \
+	    "${CC}" -E ${CFLAGS:N-W*:N-O*} > ${.TARGET}
 
 # libtic is a static host library for tic/infocmp tools, so only create a
 # dummy fallback.c for it.
@@ -92,28 +54,22 @@ FLAGS.fallback.o=	-Wno-incompatible-pointer-types
 .endif
 
 lib_gen.c: MKlib_gen.sh curses.h ncurses_def.h term.h
-	${NXENV} sh ${NCURSESBASEDIR}/MKlib_gen.sh "${CC} -E ${NXCFLAGS:N-W*}" awk generated <curses.h > ${.TARGET}
-
-lib_keyname.c: MKkeyname.awk keys.list
-	awk -f ${NCURSESBASEDIR}/MKkeyname.awk bigstrings=1 keys.list > ${.TARGET}
-
-unctrl.c: MKunctrl.awk
-	echo | awk -f ${NCURSESBASEDIR}/MKunctrl.awk bigstrings=1 > ${.TARGET}
+	sh ${NCURSESBASEDIR}/MKlib_gen.sh "${CC} -E ${CFLAGS:N-W*:N-O*}" \
+	    awk generated < curses.h > ${.TARGET}
 .endif # defined(ZNCURSES) || defined(ZTIC)
 
 # Generated
 SRCS_ALL+=	${GENHDRS_NWP}
 CLEANFILES+=	${GENHDRS_NWP}
 .if defined(ZNCURSES) || defined(ZTIC)
-SRCS_ALL+=	${GENHDRS_NWB} ${GENSRCS_NWB}
-CLEANFILES+=	${GENHDRS_NWB} ${GENSRCS_NWB}
-CLEANFILES+=	make_keys make_hash keys.list
+SRCS_ALL+=	${GENSRCS_SHARED} ${GENSRCS_NWB}
+CLEANFILES+=	${GENSRCS_NWB}
 .endif
 .if defined(ZNCURSES)
-SRCS_ALL+=	${GENSRCS_NW} ${GENHDRS_NW}
-CLEANFILES+=	${GENSRCS_NW} ${GENHDRS_NW}
+SRCS_ALL+=	${GENSRCS_NW}
+CLEANFILES+=	${GENSRCS_NW}
 .endif
-CLEANFILES+=	term.h.new curses.h.new
+CLEANFILES+=	curses.h.new
 
 # Base
 SRCS_NW+=	define_key.c
