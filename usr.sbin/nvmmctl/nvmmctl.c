@@ -41,7 +41,8 @@
 #include <util.h>
 #include <nvmm.h>
 
-__dead2 static void usage(void);
+static void usage(void) __dead2;
+static void nvmm_init_failure(const char *) __dead2;
 static void nvmm_identify(char **);
 static void nvmm_list(char **);
 
@@ -108,12 +109,21 @@ usage(void)
 	"\16" "HDC"		"\21" "HWP"
 
 static void
+nvmm_init_failure(const char *func)
+{
+	if (errno == ENOENT) {
+		errx(EXIT_FAILURE, "nvmm device not found");
+	}
+	err(EXIT_FAILURE, "%s failed", func);
+}
+
+static void
 nvmm_identify(char **argv __unused)
 {
 	char buf[256], ram[4+1];
 
 	if (nvmm_init() == -1)
-		err(EXIT_FAILURE, "nvmm_init failed");
+		nvmm_init_failure("nvmm_init");
 	if (nvmm_capability(&cap) == -1)
 		err(EXIT_FAILURE, "nvmm_capability failed");
 
@@ -147,7 +157,7 @@ nvmm_list(char **argv __unused)
 	int ret;
 
 	if (nvmm_root_init() == -1)
-		err(EXIT_FAILURE, "nvmm_root_init failed");
+		nvmm_init_failure("nvmm_root_init");
 	if (nvmm_capability(&cap) == -1)
 		err(EXIT_FAILURE, "nvmm_capability failed");
 
