@@ -105,9 +105,14 @@ evdev_open(struct dev_open_args *ap)
 	int ret;
 
 	/*
-	 * Disallow access to disk volumes if RESTRICTEDROOT
+	 * Disallow access to input devices if RESTRICTEDROOT.
+	 *
+	 * Specify __SYSCAP_NOROOTTEST so that non-root users are still
+	 * allowed in by the device node's permissions (e.g. a user in
+	 * the group owning /dev/input/eventN), like syscons does.
+	 * Without it caps_priv_check() requires uid 0 for every open.
 	 */
-	if (caps_priv_check_self(SYSCAP_RESTRICTEDROOT))
+	if (caps_priv_check(ap->a_cred, SYSCAP_RESTRICTEDROOT | __SYSCAP_NOROOTTEST))
 		return (EPERM);
 
 	if (evdev == NULL)
