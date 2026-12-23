@@ -46,8 +46,8 @@
  * way of knowing if the WDT is permanently disabled (either by the BIOS
  * or in hardware).
  *
- * The WDT is programmed through I/O registers in the ACPI I/O space.
- * Intel swears it's always at offset 0x60, so we use that.
+ * Legacy parts use PMBASE + 0x60.  Newer PCHs expose TCOBASE
+ * through the SMBus PCI function.
  *
  * For details about the ICH WDT, see Intel Application Note AP-725
  * (document no. 292273-001).  The WDT is also described in the individual
@@ -59,24 +59,22 @@
  */
 
 #include <sys/param.h>
-#include <sys/eventhandler.h>
 #include <sys/kernel.h>
 #include <sys/module.h>
 #include <sys/systm.h>
 #include <sys/bus.h>
-#include <machine/bus.h>
 #include <sys/rman.h>
-#include <machine/resource.h>
-#include <sys/watchdog.h>
+#include <sys/resource.h>
+#include <sys/wdog.h>
+#include <sys/spinlock2.h>
 
-#include <isa/isavar.h>
-#include <dev/pci/pcivar.h>
+#include <bus/isa/isavar.h>
+#include <bus/pci/pcivar.h>
+#include <bus/pci/x86_64/pci_cfgreg.h>
 
-#include <dev/ichwd/ichwd.h>
+#include "ichwd.h"
 
-#include <x86/pci_cfgreg.h>
-#include <dev/pci/pcivar.h>
-#include <dev/pci/pci_private.h>
+static devclass_t ichwd_devclass;
 
 static struct ichwd_device ichwd_devices[] = {
 	{ DEVICEID_82801AA,  "Intel 82801AA watchdog timer",	1, 1 },
@@ -292,10 +290,11 @@ static struct ichwd_device ichwd_devices[] = {
 };
 
 static struct ichwd_device ichwd_smb_devices[] = {
+	{ 0xa123, "Sunrise Point-H watchdog timer", 10, 4 },
+	{ 0xa2a3, "Kaby Lake-H watchdog timer", 10, 4 },
+	{ 0xa3a3, "Comet Lake-V watchdog timer", 10, 4 },
 	{ DEVICEID_LEWISBURG_SMB, "Lewisburg watchdog timer",		10, 4 },
 	{ DEVICEID_LEWISBURG_SMB_SSKU, "Lewisburg watchdog timer",	10, 4 },
-	{ DEVICEID_CANNON_SMB,    "Cannon Lake watchdog timer",		10, 4, PMC_HIDDEN},
-	{ DEVICEID_COMET_SMB,     "Comet Lake watchdog timer",		10, 4, PMC_HIDDEN},
 	{ DEVICEID_SRPTLP_SMB,    "Sunrise Point-LP watchdog timer",	10, 4 },
 	{ DEVICEID_C3000,         "Intel Atom C3000 watchdog timer",	10, 4 },
 	{ 0, NULL, 0, 0 },
@@ -512,10 +511,7 @@ ichwd_clear_noreboot(struct ichwd_softc *sc)
 			rc = EIO;
 		break;
 	default:
-		ichwd_verbose_printf(sc->device,
-		    "Unknown TCO Version: %d, can't set NO_REBOOT.\n",
-		    sc->tco_version);
-		break;
+		return (ENXIO);
 	}
 
 	if (rc)
@@ -525,203 +521,102 @@ ichwd_clear_noreboot(struct ichwd_softc *sc)
 	return (rc);
 }
 
-/*
- * Watchdog event handler - called by the framework to enable or disable
- * the watchdog or change the initial timeout value.
- */
+/* Called with the driver lock held, including on resume. */
 static void
-ichwd_event(void *arg, unsigned int cmd, int *error)
+ichwd_update(struct ichwd_softc *sc)
 {
-	struct ichwd_softc *sc = arg;
-	unsigned int timeout;
+	unsigned int ticks;
 
-	/* convert from power-of-two-ns to WDT ticks */
-	cmd &= WD_INTERVAL;
-	
-	if (sc->tco_version == 3) {
-		timeout = ((uint64_t)1 << cmd) / ICHWD_TCO_V3_TICK;
-	} else {
-		timeout = ((uint64_t)1 << cmd) / ICHWD_TICK;
-	}
-	
-	if (cmd) {
-		if (!sc->active)
-			ichwd_tmr_enable(sc);
-		if (timeout != sc->timeout)
-			ichwd_tmr_set(sc, timeout);
-		ichwd_tmr_reload(sc);
-		*error = 0;
-	} else {
+	if (sc->period == 0 || sc->suspended) {
 		if (sc->active)
 			ichwd_tmr_disable(sc);
+		return;
 	}
+	ticks = howmany(sc->period * 1000, sc->tick_ms);
+	if (!sc->active || ticks != sc->timeout)
+		ichwd_tmr_set(sc, ticks);
+	ichwd_tmr_reload(sc);
+	if (!sc->active)
+		ichwd_tmr_enable(sc);
 }
 
+static int
+ichwd_watchdog(void *arg, int period)
+{
+	struct ichwd_softc *sc = arg;
+
+	period = min(max(period, 0), sc->wdog.period_max);
+	spin_lock(&sc->lock);
+	sc->period = period;
+	ichwd_update(sc);
+	spin_unlock(&sc->lock);
+	return (period);
+}
+
+/* On DragonFly the ISA bus may be attached via ACPI. */
 static device_t
-ichwd_find_ich_lpc_bridge(device_t isa, struct ichwd_device **id_p)
+ichwd_find_ich_lpc_bridge(struct ichwd_device **id_p)
 {
 	struct ichwd_device *id;
-	device_t isab;
-	uint16_t devid;
+	device_t ich;
 
-	/* Check whether parent ISA bridge looks familiar. */
-	isab = device_get_parent(isa);
-	if (!is_pci_device(isab))
-		return (NULL);
-	if (pci_get_vendor(isab) != VENDORID_INTEL)
-		return (NULL);
-	devid = pci_get_device(isab);
 	for (id = ichwd_devices; id->desc != NULL; ++id) {
-		if (devid == id->device) {
-			if (id_p != NULL)
-				*id_p = id;
-			return (isab);
+		ich = pci_find_device(VENDORID_INTEL, id->device);
+		if (ich != NULL) {
+			*id_p = id;
+			return (ich);
 		}
 	}
-
 	return (NULL);
 }
 
 static device_t
-ichwd_find_smb_dev(device_t isa, struct ichwd_device **id_p)
+ichwd_find_smb_dev(struct ichwd_device **id_p)
 {
 	struct ichwd_device *id;
-	device_t isab, smb;
-	uint16_t devid;
+	device_t smb;
 
-	/*
-	 * Check if SMBus controller provides TCO configuration.
-	 * The controller's device and function are fixed and we expect
-	 * it to be on the same bus as ISA bridge.
-	 */
-	isab = device_get_parent(isa);
-	smb = pci_find_dbsf(pci_get_domain(isab), pci_get_bus(isab), 31, 4);
-	if (smb == NULL)
+	smb = pci_find_bsf(0, 31, 4);
+	if (smb == NULL || pci_get_vendor(smb) != VENDORID_INTEL)
 		return (NULL);
-	if (pci_get_vendor(smb) != VENDORID_INTEL)
-		return (NULL);
-	devid = pci_get_device(smb);
 	for (id = ichwd_smb_devices; id->desc != NULL; ++id) {
-		if (devid == id->device) {
-			if (id_p != NULL)
-				*id_p = id;
+		if (pci_get_device(smb) == id->device) {
+			*id_p = id;
 			return (smb);
 		}
 	}
-
 	return (NULL);
 }
 
-/*
- * Look for an ICH LPC interface bridge.  If one is found, register an
- * ichwd device.  There can be only one.
- */
 static void
 ichwd_identify(driver_t *driver, device_t parent)
 {
-	struct ichwd_device *id_p;
-	device_t ich, smb;
-	device_t dev;
-	uint64_t base_address64;
-	uint32_t base_address;
-	uint32_t ctl;
-	int rc;
+	struct ichwd_device *id;
+	device_t dev, ich;
+	uint32_t base;
 
-	ich = ichwd_find_ich_lpc_bridge(parent, &id_p);
-	if (ich == NULL) {
-		smb = ichwd_find_smb_dev(parent, &id_p);
-		if (smb == NULL)
-			return;
-	}
-
-	KASSERT(id_p->tco_version >= 1,
-	    ("unexpected TCO version %d", id_p->tco_version));
-	KASSERT(id_p->tco_version != 4 || smb != NULL,
-	    ("could not find PCI SMBus device for TCOv4"));
-	KASSERT(id_p->tco_version >= 4 || ich != NULL,
-	    ("could not find PCI LPC bridge device for TCOv1-3"));
-
-	/* good, add child to bus */
-	if ((dev = device_find_child(parent, driver->name, 0)) == NULL)
-		dev = BUS_ADD_CHILD(parent, 0, driver->name, 0);
-
-	if (dev == NULL)
+	if (resource_disabled("ichwd", 0) ||
+	    device_find_child(parent, driver->name, -1) != NULL)
+		return;
+	ich = ichwd_find_ich_lpc_bridge(&id);
+	if (ich == NULL && ichwd_find_smb_dev(&id) == NULL)
 		return;
 
-	switch (id_p->tco_version) {
-	case 1:
-		break;
+	dev = BUS_ADD_CHILD(parent, parent, 0, driver->name, 0);
+	if (dev == NULL)
+		return;
+	device_set_desc_copy(dev, id->desc);
+
+	switch (id->tco_version) {
 	case 2:
-		/* get RCBA (root complex base address) */
-		base_address = pci_read_config(ich, ICH_RCBA, 4);
-		rc = bus_set_resource(ich, SYS_RES_MEMORY, 0,
-		    (base_address & 0xffffc000) + ICH_GCS_OFFSET,
-		    ICH_GCS_SIZE);
-		if (rc)
-			ichwd_verbose_printf(dev,
-			    "Can not set TCO v%d memory resource for RCBA\n",
-			    id_p->tco_version);
+		base = pci_read_config(ich, ICH_RCBA, 4) & 0xffffc000;
+		bus_set_resource(ich, SYS_RES_MEMORY, 0, base + ICH_GCS_OFFSET,
+		    ICH_GCS_SIZE, -1);
 		break;
 	case 3:
-		/* get PBASE (Power Management Controller base address) */
-		base_address = pci_read_config(ich, ICH_PBASE, 4);
-		rc = bus_set_resource(ich, SYS_RES_MEMORY, 0,
-		    (base_address & 0xfffffe00) + ICH_PMC_OFFSET,
-		    ICH_PMC_SIZE);
-		if (rc)
-			ichwd_verbose_printf(dev,
-			    "Can not set TCO v%d memory resource for PBASE\n",
-			    id_p->tco_version);
-		break;
-	case 4:
-		/* Get TCO base address. */
-		ctl = pci_read_config(smb, ICH_TCOCTL, 4);
-		if ((ctl & ICH_TCOCTL_TCO_BASE_EN) == 0) {
-			ichwd_verbose_printf(dev,
-			    "TCO v%d decoding is not enabled\n",
-			    id_p->tco_version);
-			break;
-		}
-		base_address = pci_read_config(smb, ICH_TCOBASE, 4);
-		rc = bus_set_resource(dev, SYS_RES_IOPORT, 0,
-		    base_address & ICH_TCOBASE_ADDRMASK, ICH_TCOBASE_SIZE);
-		if (rc != 0) {
-			ichwd_verbose_printf(dev,
-			    "Can not set TCO v%d I/O resource (err = %d)\n",
-			    id_p->tco_version, rc);
-		}
-
-		/*
-		 * Unhide Primary to Sideband Bridge (P2SB) PCI device, so that
-		 * we can discover the base address of Private Configuration
-		 * Space via the bridge's BAR.
-		 * Then hide back the bridge.
-		 */
-		pci_cfgregwrite(0, 0, 31, 1, 0xe1, 0, 1);
-		base_address64 = pci_cfgregread(0, 0, 31, 1, SBREG_BAR + 4, 4);
-		base_address64 <<= 32;
-		base_address64 |= pci_cfgregread(0, 0, 31, 1, SBREG_BAR, 4);
-		base_address64 &= ~0xfull;
-		pci_cfgregwrite(0, 0, 31, 1, 0xe1, 1, 1);
-
-		/*
-		 * No Reboot bit is in General Control register, offset 0xc,
-		 * within the SMBus target port, ID 0xc6.
-		 */
-		base_address64 += PCR_REG_OFF(SMB_PORT_ID, SMB_GC_REG);
-		rc = bus_set_resource(dev, SYS_RES_MEMORY, 1, base_address64,
-		    SMB_GC_SIZE);
-		if (rc != 0) {
-			ichwd_verbose_printf(dev,
-			    "Can not set TCO v%d PCR I/O resource (err = %d)\n",
-			    id_p->tco_version, rc);
-		}
-
-		break;
-	default:
-		ichwd_verbose_printf(dev,
-		    "Can not set unknown TCO v%d memory resource for unknown base address\n",
-		    id_p->tco_version);
+		base = pci_read_config(ich, ICH_PBASE, 4) & 0xfffffe00;
+		bus_set_resource(ich, SYS_RES_MEMORY, 0, base + ICH_PMC_OFFSET,
+		    ICH_PMC_SIZE, -1);
 		break;
 	}
 }
@@ -729,110 +624,84 @@ ichwd_identify(driver_t *driver, device_t parent)
 static int
 ichwd_probe(device_t dev)
 {
-	struct ichwd_device *id_p;
+	struct ichwd_device *id;
 
-	/* Do not claim some ISA PnP device by accident. */
 	if (isa_get_logicalid(dev) != 0)
 		return (ENXIO);
+	if (ichwd_find_ich_lpc_bridge(&id) == NULL &&
+	    ichwd_find_smb_dev(&id) == NULL)
+		return (ENXIO);
+	device_set_desc_copy(dev, id->desc);
+	return (0);
+}
 
-	if (ichwd_find_ich_lpc_bridge(device_get_parent(dev), &id_p) == NULL &&
-	    ichwd_find_smb_dev(device_get_parent(dev), &id_p) == NULL)
+/* TCO v4 controls NO_REBOOT through the P2SB sideband bridge. */
+static int
+ichwd_pcr_attach(struct ichwd_softc *sc, device_t smb)
+{
+	uint64_t base;
+	uint32_t low, high;
+	int port;
+	bool hidden;
+
+	hidden = pci_cfgregread(0, 31, 1, 0, 2) == 0xffff;
+	if (hidden)
+		pci_cfgregwrite(0, 31, 1, P2SB_HIDE, 0, 1);
+	low = pci_cfgregread(0, 31, 1, SBREG_BAR, 4);
+	high = pci_cfgregread(0, 31, 1, SBREG_BAR + 4, 4);
+	if (hidden)
+		pci_cfgregwrite(0, 31, 1, P2SB_HIDE, 1, 1);
+	if (low == 0xffffffff || (low & 1) || high == 0xffffffff)
+		return (ENXIO);
+	base = ((uint64_t)high << 32) | (low & ~0xfU);
+	if (base == 0)
 		return (ENXIO);
 
-	device_set_desc_copy(dev, id_p->desc);
+	port = pci_get_device(smb) == DEVICEID_C3000 ? DNV_SMB_PORT_ID :
+	    SMB_PORT_ID;
+	base += PCR_REG_OFF(port, SMB_GC_REG);
+	sc->gc_rid = 1;
+	sc->gc_res = bus_alloc_resource(sc->device, SYS_RES_MEMORY, &sc->gc_rid,
+	    base, base + SMB_GC_SIZE - 1, SMB_GC_SIZE, RF_ACTIVE);
+	if (sc->gc_res == NULL)
+		return (ENXIO);
 	return (0);
 }
 
 static int
 ichwd_smb_attach(device_t dev)
 {
-	struct ichwd_softc *sc;
-	struct ichwd_device *id_p;
-	device_t isab, pmdev;
+	struct ichwd_softc *sc = device_get_softc(dev);
+	struct ichwd_device *id;
 	device_t smb;
-	uint32_t acpi_base;
+	uint32_t base, ctl;
 
-	sc = device_get_softc(dev);
-	smb = ichwd_find_smb_dev(device_get_parent(dev), &id_p);
+	smb = ichwd_find_smb_dev(&id);
 	if (smb == NULL)
 		return (ENXIO);
-
-	sc->ich_version = id_p->ich_version;
-	sc->tco_version = id_p->tco_version;
-
-	/* Allocate TCO control I/O register space. */
-	sc->tco_rid = 0;
-	sc->tco_res = bus_alloc_resource_any(dev, SYS_RES_IOPORT, &sc->tco_rid,
-	    RF_ACTIVE | RF_SHAREABLE);
+	sc->tco_version = id->tco_version;
+	ctl = pci_read_config(smb, ICH_TCOCTL, 4);
+	base = pci_read_config(smb, ICH_TCOBASE, 4);
+	if (ctl == 0xffffffff || !(ctl & ICH_TCOCTL_TCO_BASE_EN) ||
+	    base == 0xffffffff || !(base & 1) || !(base & ICH_TCOBASE_ADDRMASK))
+		return (ENXIO);
+	base &= ICH_TCOBASE_ADDRMASK;
+	sc->tco_res = bus_alloc_resource(dev, SYS_RES_IOPORT, &sc->tco_rid,
+	    base, base + ICH_TCOBASE_SIZE - 1, ICH_TCOBASE_SIZE, RF_ACTIVE);
 	if (sc->tco_res == NULL) {
 		device_printf(dev, "unable to reserve TCO registers\n");
 		return (ENXIO);
 	}
-
-	/*
-	 * Allocate General Control I/O register in PCH
-	 * Private Configuration Space (PCR).
-	 */
-	sc->gc_rid = 1;
-	sc->gc_res = bus_alloc_resource_any(dev, SYS_RES_MEMORY, &sc->gc_rid,
-	    RF_ACTIVE | RF_SHAREABLE);
-	if (sc->gc_res == NULL) {
-		device_printf(dev, "unable to reserve hidden P2SB registers\n");
-		return (ENXIO);
-	}
-
-	/* Get ACPI base address. */
-	isab = device_get_parent(device_get_parent(dev));
-	pmdev = pci_find_dbsf(pci_get_domain(isab), pci_get_bus(isab), 31, 2);
-	if (pmdev == NULL) {
-		if (id_p->quirks & PMC_HIDDEN) {
-			/*
-			 * Since the PMC is hidden, we take the default value for the
-			 * given device, which happens to be the same for the ones we
-			 * support.
-			 */
-			acpi_base = ACPI_DEFAULT_CANNON;
-		} else {
-			device_printf(dev, "unable to find Power Management device\n");
-			return (ENXIO);
-		}
-	} else {
-		acpi_base = pci_read_config(pmdev, ICH_PMBASE, 4) & 0xffffff00;
-		if (acpi_base == 0) {
-			device_printf(dev, "ACPI base address is not set\n");
-			return (ENXIO);
-		}
-	}
-
-	/* Allocate SMI control I/O register space. */
-	sc->smi_rid = 2;
-	sc->smi_res = bus_alloc_resource(dev, SYS_RES_IOPORT, &sc->smi_rid,
-	    acpi_base + SMI_BASE, acpi_base + SMI_BASE + SMI_LEN - 1, SMI_LEN,
-	    RF_ACTIVE | RF_SHAREABLE);
-	if (sc->smi_res == NULL) {
-		device_printf(dev, "unable to reserve SMI registers\n");
-		return (ENXIO);
-	}
-
-	return (0);
+	return ichwd_pcr_attach(sc, smb);
 }
 
 static int
-ichwd_lpc_attach(device_t dev)
+ichwd_lpc_attach(device_t dev, device_t ich, struct ichwd_device *id_p)
 {
 	struct ichwd_softc *sc;
-	struct ichwd_device *id_p;
-	device_t ich;
-	unsigned int pmbase = 0;
+	unsigned int pmbase;
 
 	sc = device_get_softc(dev);
-
-	ich = ichwd_find_ich_lpc_bridge(device_get_parent(dev), &id_p);
-	if (ich == NULL)
-		return (ENXIO);
-
-	sc->ich = ich;
-	sc->ich_version = id_p->ich_version;
 	sc->tco_version = id_p->tco_version;
 
 	/* get ACPI base address */
@@ -874,96 +743,100 @@ ichwd_lpc_attach(device_t dev)
 	return (0);
 }
 
+static void
+ichwd_release(struct ichwd_softc *sc)
+{
+	device_t dev = sc->device;
+
+	if (sc->tco_res)
+		bus_release_resource(dev, SYS_RES_IOPORT, sc->tco_rid, sc->tco_res);
+	if (sc->smi_res)
+		bus_release_resource(dev, SYS_RES_IOPORT, sc->smi_rid, sc->smi_res);
+	if (sc->gcs_res)
+		bus_release_resource(sc->ich, SYS_RES_MEMORY, sc->gcs_rid,
+		    sc->gcs_res);
+	if (sc->gc_res)
+		bus_release_resource(dev, SYS_RES_MEMORY, sc->gc_rid, sc->gc_res);
+}
+
 static int
 ichwd_attach(device_t dev)
 {
-	struct ichwd_softc *sc;
+	struct ichwd_softc *sc = device_get_softc(dev);
+	struct ichwd_device *id;
+	unsigned int max_ticks;
+	int error;
 
-	sc = device_get_softc(dev);
 	sc->device = dev;
-
-	if (ichwd_lpc_attach(dev) != 0 && ichwd_smb_attach(dev) != 0)
-		goto fail;
-
-	if (ichwd_clear_noreboot(sc) != 0)
-		goto fail;
-
-	/*
-	 * Determine if we are coming up after a watchdog-induced reset.  Some
-	 * BIOSes may clear this bit at bootup, preventing us from reporting
-	 * this case on such systems.  We clear this bit in ichwd_sts_reset().
-	 */
-	if ((ichwd_read_tco_2(sc, TCO2_STS) & TCO_SECOND_TO_STS) != 0)
-		device_printf(dev,
-		    "resuming after hardware watchdog timeout\n");
-
-	/* reset the watchdog status registers */
+	sc->ich = ichwd_find_ich_lpc_bridge(&id);
+	if (sc->ich)
+		error = ichwd_lpc_attach(dev, sc->ich, id);
+	else
+		error = ichwd_smb_attach(dev);
+	if (error || ichwd_clear_noreboot(sc) != 0) {
+		ichwd_release(sc);
+		return (ENXIO);
+	}
+	if (ichwd_read_tco_2(sc, TCO2_STS) & TCO_SECOND_TO_STS)
+		device_printf(dev, "resuming after hardware watchdog timeout\n");
 	ichwd_sts_reset(sc);
-
-	/* make sure the WDT starts out inactive */
 	ichwd_tmr_disable(sc);
+	if (sc->smi_res) {
+		sc->smi_enabled = ichwd_smi_is_enabled(sc);
+		ichwd_smi_disable(sc);
+	}
 
-	/* register the watchdog event handler */
-	sc->ev_tag = EVENTHANDLER_REGISTER(watchdog_list, ichwd_event, sc, 0);
-
-	/* disable the SMI handler */
-	sc->smi_enabled = ichwd_smi_is_enabled(sc);
-	ichwd_smi_disable(sc);
-
+	spin_init(&sc->lock, "ichwd");
+	sc->tick_ms = sc->tco_version == 3 ? 1000 : 600;
+	max_ticks = sc->tco_version == 1 ? TCO_RLD1_TMR_MAX : TCO_RLD2_TMR_MAX;
+	sc->wdog.name = "Intel ICH";
+	sc->wdog.wdog_fn = ichwd_watchdog;
+	sc->wdog.arg = sc;
+	sc->wdog.period_max = max_ticks * sc->tick_ms / 1000;
+	wdog_register(&sc->wdog);
 	return (0);
- fail:
-	sc = device_get_softc(dev);
-	if (sc->tco_res != NULL)
-		bus_release_resource(dev, SYS_RES_IOPORT,
-		    sc->tco_rid, sc->tco_res);
-	if (sc->smi_res != NULL)
-		bus_release_resource(dev, SYS_RES_IOPORT,
-		    sc->smi_rid, sc->smi_res);
-	if (sc->gcs_res != NULL)
-		bus_release_resource(sc->ich, SYS_RES_MEMORY,
-		    sc->gcs_rid, sc->gcs_res);
-	if (sc->gc_res != NULL)
-		bus_release_resource(dev, SYS_RES_MEMORY,
-		    sc->gc_rid, sc->gc_res);
-
-	return (ENXIO);
 }
 
 static int
 ichwd_detach(device_t dev)
 {
-	struct ichwd_softc *sc;
+	struct ichwd_softc *sc = device_get_softc(dev);
 
-	sc = device_get_softc(dev);
-
-	/* halt the watchdog timer */
-	if (sc->active)
-		ichwd_tmr_disable(sc);
-
-	/* enable the SMI handler */
-	if (sc->smi_enabled != 0)
+	wdog_unregister(&sc->wdog);
+	ichwd_tmr_disable(sc);
+	if (sc->smi_enabled)
 		ichwd_smi_enable(sc);
-
-	/* deregister event handler */
-	if (sc->ev_tag != NULL)
-		EVENTHANDLER_DEREGISTER(watchdog_list, sc->ev_tag);
-	sc->ev_tag = NULL;
-
-	/* reset the watchdog status registers */
 	ichwd_sts_reset(sc);
+	ichwd_release(sc);
+	spin_uninit(&sc->lock);
+	return (0);
+}
 
-	/* deallocate I/O register space */
-	bus_release_resource(dev, SYS_RES_IOPORT, sc->tco_rid, sc->tco_res);
-	bus_release_resource(dev, SYS_RES_IOPORT, sc->smi_rid, sc->smi_res);
+static int
+ichwd_suspend(device_t dev)
+{
+	struct ichwd_softc *sc = device_get_softc(dev);
 
-	/* deallocate memory resource */
-	if (sc->gcs_res)
-		bus_release_resource(sc->ich, SYS_RES_MEMORY, sc->gcs_rid,
-		    sc->gcs_res);
-	if (sc->gc_res)
-		bus_release_resource(dev, SYS_RES_MEMORY, sc->gc_rid,
-		    sc->gc_res);
+	spin_lock(&sc->lock);
+	sc->suspended = true;
+	ichwd_update(sc);
+	spin_unlock(&sc->lock);
+	return (0);
+}
 
+static int
+ichwd_resume(device_t dev)
+{
+	struct ichwd_softc *sc = device_get_softc(dev);
+
+	if (ichwd_clear_noreboot(sc))
+		return (ENXIO);
+	if (sc->smi_res)
+		ichwd_smi_disable(sc);
+	spin_lock(&sc->lock);
+	sc->suspended = false;
+	ichwd_update(sc);
+	spin_unlock(&sc->lock);
 	return (0);
 }
 
@@ -973,7 +846,9 @@ static device_method_t ichwd_methods[] = {
 	DEVMETHOD(device_attach, ichwd_attach),
 	DEVMETHOD(device_detach, ichwd_detach),
 	DEVMETHOD(device_shutdown, ichwd_detach),
-	{0,0}
+	DEVMETHOD(device_suspend, ichwd_suspend),
+	DEVMETHOD(device_resume, ichwd_resume),
+	DEVMETHOD_END
 };
 
 static driver_t ichwd_driver = {
@@ -982,4 +857,5 @@ static driver_t ichwd_driver = {
 	sizeof(struct ichwd_softc),
 };
 
-DRIVER_MODULE(ichwd, isa, ichwd_driver, NULL, NULL);
+DRIVER_MODULE(ichwd, isa, ichwd_driver, ichwd_devclass, NULL, NULL);
+MODULE_VERSION(ichwd, 1);
