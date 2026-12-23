@@ -264,7 +264,7 @@ linker_file_register_modules(linker_file_t lf)
 {
     struct mod_metadata **start, **stop, **mdp;
     const moduledata_t *moddata;
-    int		    first_error, error;
+    int first_error, error;
 
     KLD_DPF(FILE, ("linker_file_register_modules: registering modules in %s\n",
 		   lf->filename));
@@ -311,7 +311,7 @@ linker_load_file(const char *filename, linker_file_t *result)
 {
     linker_class_t lc;
     linker_file_t lf;
-    int foundfile, error = 0;
+    int foundfile, error;
 
     /* Refuse to load modules if securelevel raised */
     if (securelevel > 0 || kernel_mem_readonly)
@@ -319,14 +319,16 @@ linker_load_file(const char *filename, linker_file_t *result)
 
     lf = linker_find_file_by_name(filename);
     if (lf) {
-	KLD_DPF(FILE, ("linker_load_file: file %s is already loaded, incrementing refs\n", filename));
+	KLD_DPF(FILE, ("linker_load_file: file %s is already loaded, "
+		       "incrementing refs\n", filename));
 	*result = lf;
 	lf->refs++;
-	goto out;
+	return 0;
     }
 
     lf = NULL;
     foundfile = 0;
+    error = 0;
     TAILQ_FOREACH(lc, &classes, link) {
 	KLD_DPF(FILE, ("linker_load_file: trying to load %s as %s\n",
 		       filename, lc->desc));
@@ -341,8 +343,8 @@ linker_load_file(const char *filename, linker_file_t *result)
 	if (lf) {
 	    error = linker_file_register_modules(lf);
 	    if (error == EEXIST) {
-		    linker_file_unload(lf /* , LINKER_UNLOAD_FORCE */);
-		    return (error);
+		linker_file_unload(lf);
+		return (error);
 	    }
 
 	    if (!TAILQ_EMPTY(&lf->modules))
@@ -375,7 +377,7 @@ linker_load_file(const char *filename, linker_file_t *result)
 	     * printout a message before to fail.
 	     */
 	    if (error == ENOSYS)
-		    kprintf("linker_load_file: Unsupported file type\n");
+		kprintf("linker_load_file: Unsupported file type\n");
 
 	    /*
 	     * Format not recognized or otherwise unloadable.
@@ -385,12 +387,11 @@ linker_load_file(const char *filename, linker_file_t *result)
 	     * special case.
 	     */
 	    if (error != EEXIST)
-		    error = ENOEXEC;
+		error = ENOEXEC;
     } else {
 	error = ENOENT;		/* Nothing found */
     }
 
-out:
     return error;
 }
 
@@ -506,9 +507,9 @@ linker_file_unload(linker_file_t file)
 
     /* Easy case of just dropping a reference. */
     if (file->refs > 1) {
-	    file->refs--;
-	    lockmgr(&llf_lock, LK_RELEASE);
-	    return (0);
+	file->refs--;
+	lockmgr(&llf_lock, LK_RELEASE);
+	return (0);
     }
 
     KLD_DPF(FILE, ("linker_file_unload: file is unloading, informing modules\n"));
@@ -526,7 +527,6 @@ linker_file_unload(linker_file_t file)
 	if ((error = module_unload(mod)) != 0) {
 	    KLD_DPF(FILE, ("linker_file_unload: module %p vetoes unload\n",
 			   mod));
-	    lockmgr(&llf_lock, LK_RELEASE);
 	    goto out;
 	}
 	next = module_getfnext(mod);
@@ -575,9 +575,8 @@ linker_file_unload(linker_file_t file)
 
     kfree(file, M_LINKER);
 
-    lockmgr(&llf_lock, LK_RELEASE);
-
 out:
+    lockmgr(&llf_lock, LK_RELEASE);
     return error;
 }
 
@@ -1129,7 +1128,6 @@ linker_reference_module(const char *modname, struct mod_depend *verinfo,
     linker_file_t *result)
 {
     modlist_t mod;
-    int error;
 
     lockmgr(&llf_lock, LK_SHARED);
     if ((mod = modlist_lookup2(modname, verinfo)) != NULL) {
@@ -1140,11 +1138,8 @@ linker_reference_module(const char *modname, struct mod_depend *verinfo,
     }
 
     lockmgr(&llf_lock, LK_RELEASE);
-    /*lockmgr(&kld_lock, LK_EXCLUSIVE);*/
-    error = linker_load_module(NULL, modname, NULL, verinfo, result);
-    /*lockmgr(&kld_lock, LK_RELEASE);*/
 
-    return (error);
+    return linker_load_module(NULL, modname, NULL, verinfo, result);
 }
 
 int
@@ -1152,7 +1147,6 @@ linker_release_module(const char *modname, struct mod_depend *verinfo,
     linker_file_t lf)
 {
     modlist_t mod;
-    int error;
 
     lockmgr(&llf_lock, LK_SHARED);
     if (lf == NULL) {
@@ -1164,15 +1158,13 @@ linker_release_module(const char *modname, struct mod_depend *verinfo,
             return (ESRCH);
         }
         lf = mod->container;
-    } else
+    } else {
         KASSERT(modname == NULL && verinfo == NULL,
             ("linker_release_module: both file and name"));
+    }
     lockmgr(&llf_lock, LK_RELEASE);
-    /*lockmgr(&kld_lock, LK_EXCLUSIVE);*/
-    error = linker_file_unload(lf);
-    /*lockmgr(&kld_lock, LK_RELEASE);*/
 
-    return (error);
+    return linker_file_unload(lf);
 }
 
 static modlist_t
@@ -1323,7 +1315,7 @@ restart:
 		    if (modlist_lookup(modname, nver) != NULL) {
 			kprintf("module %s already present!\n", modname);
 			TAILQ_REMOVE(&loaded_files, lf, loaded);
-			linker_file_unload(lf /* , LINKER_UNLOAD_FORCE */ );
+			linker_file_unload(lf);
 			/* we changed tailq next ptr */
 			goto restart;
 		    }
@@ -1348,7 +1340,7 @@ restart:
     while ((lf = TAILQ_FIRST(&loaded_files)) != NULL) {
 	TAILQ_REMOVE(&loaded_files, lf, loaded);
 	kprintf("KLD file %s is missing dependencies\n", lf->filename);
-	linker_file_unload(lf /* , LINKER_UNLOAD_FORCE */ );
+	linker_file_unload(lf);
     }
 
     /*
@@ -1386,7 +1378,7 @@ restart:
 	    TAILQ_REMOVE(&depended_files, lf, loaded);
 	    kprintf("KLD file %s - could not finalize loading\n",
 		    lf->filename);
-	    linker_file_unload(lf /* , LINKER_UNLOAD_FORCE */);
+	    linker_file_unload(lf);
 	    continue;
 	}
 	linker_file_register_modules(lf);
@@ -1596,15 +1588,15 @@ linker_load_module(const char *kldname, const char *modname,
      * provide different versions of the same modules.
      */
     filename = linker_basename(pathname);
-    if (linker_find_file_by_name(filename))
+    if (linker_find_file_by_name(filename)) {
 	error = EEXIST;
-    else
+    } else {
 	do {
 	    error = linker_load_file(pathname, &lfdep);
 	    if (error)
 		break;
 	    if (modname && verinfo && modlist_lookup2(modname, verinfo) == NULL) {
-		linker_file_unload(lfdep /* , LINKER_UNLOAD_FORCE */ );
+		linker_file_unload(lfdep);
 		error = ENOENT;
 		break;
 	    }
@@ -1614,6 +1606,7 @@ linker_load_module(const char *kldname, const char *modname,
 	    if (lfpp)
 		*lfpp = lfdep;
 	} while (0);
+    }
     kfree(pathname, M_LINKER);
     return (error);
 }
