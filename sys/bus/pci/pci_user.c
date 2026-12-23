@@ -77,9 +77,9 @@ pci_open(struct dev_open_args *ap)
 	int oflags = ap->a_oflags;
 
 	/*
-	 * Disallow access to disk volumes if RESTRICTEDROOT
+	 * Disallow access to /dev/pci if RESTRICTEDROOT
 	 */
-	if (caps_priv_check_self(SYSCAP_RESTRICTEDROOT))
+	if (caps_priv_check(ap->a_cred, SYSCAP_RESTRICTEDROOT | __SYSCAP_NOROOTTEST))
 		return (EPERM);
 
 	if (oflags & FWRITE) {
