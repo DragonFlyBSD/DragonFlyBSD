@@ -73,8 +73,9 @@
 #define	fxsave(addr)		__asm __volatile("fxsave64 %0" : "=m" (*(addr)))
 #define	ldmxcsr(csr)		__asm __volatile("ldmxcsr %0" : : "m" (csr))
 
-#define	start_emulating()	load_cr0(rcr0() | CR0_TS)
-#define	stop_emulating()	clts()
+/* Use CR0_TS to force traps when FPU access is disabled. */
+#define	fpu_enable()		clts()
+#define	fpu_disable()		load_cr0(rcr0() | CR0_TS)
 
 #ifndef CPU_DISABLE_AVX
 static inline void
@@ -107,8 +108,6 @@ xsave(void *addr, uint64_t mask)
 }
 #endif /* !CPU_DISABLE_AVX */
 
-static	void	fpu_clean_state(void);
-
 static struct krate badfprate = { 1 };
 
 __read_mostly uint32_t npx_mxcsr_mask = 0xFFBF;	/* this is the default */
@@ -128,11 +127,11 @@ void npxprobemask(void)
 	static union savefpu dummy __aligned(64);
 
 	crit_enter();
-	stop_emulating();
+	fpu_enable();
 	load_cr4(rcr4() | CR4_OSFXSR);
 	fxsave(&dummy);
 	npx_mxcsr_mask = ((uint32_t *)&dummy)[7];
-	start_emulating();
+	fpu_disable();
 	crit_exit();
 }
 
@@ -153,12 +152,12 @@ npxinit(void)
 	 */
 	npxsave(&dummy);
 	crit_enter();
-	stop_emulating();
+	fpu_enable();
 	fldcw(&control);
 	ldmxcsr(mxcsr);
 	fpusave(curthread->td_savefpu, npx_xcr0_mask);
 	mdcpu->gd_npxthread = NULL;
-	start_emulating();
+	fpu_disable();
 	crit_exit();
 }
 
@@ -224,7 +223,7 @@ npxdna(void)
 	 * and then restore the garbage rather then the originally saved
 	 * fpstate.
 	 */
-	stop_emulating();
+	fpu_enable();
 
 	/*
 	 * Record new context early in case frstor causes an IRQ13.
@@ -266,7 +265,7 @@ npxdna(void)
 void
 npxdna_quick(thread_t newtd)
 {
-	stop_emulating();
+	fpu_enable();
 	mdcpu->gd_npxthread = newtd;
 	if ((newtd->td_savefpu->sv_xmm.sv_env.en_mxcsr & ~npx_mxcsr_mask) &&
 	    cpu_fxsr) {
@@ -307,12 +306,12 @@ npxsave(union savefpu *addr)
 
 	md = mdcpu;
 	crit_enter();
-	stop_emulating();
+	fpu_enable();
 	fpusave(addr, npx_xcr0_mask);
 	md->gd_npxthread = NULL;
 	fninit();
 	fpurstor(&md->gd_zerofpu, npx_xcr0_mask);	/* security wipe */
-	start_emulating();
+	fpu_disable();
 	crit_exit();
 }
 
