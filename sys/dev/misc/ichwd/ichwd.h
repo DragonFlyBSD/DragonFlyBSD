@@ -380,6 +380,7 @@ struct ichwd_softc {
 #define	TCO_TMR_HALT		0x0800		/* clear to enable WDT */
 #define	TCO_NMI2SMI_EN		0x0200		/* convert NMIs to SMIs */
 #define	TCO_CNT_PRESERVE	TCO_NMI2SMI_EN	/* preserve these bits */
+#define	TCO_NO_REBOOT		0x0001		/* TCO v6 */
 #define	TCO_NMI_NOW		0x0100		/* trigger an NMI */
 
 /* control bits for TCO2_CNT */

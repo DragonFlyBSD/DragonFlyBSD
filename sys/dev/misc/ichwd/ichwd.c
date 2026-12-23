@@ -297,6 +297,31 @@ static struct ichwd_device ichwd_smb_devices[] = {
 	{ DEVICEID_LEWISBURG_SMB_SSKU, "Lewisburg watchdog timer",	10, 4 },
 	{ DEVICEID_SRPTLP_SMB,    "Sunrise Point-LP watchdog timer",	10, 4 },
 	{ DEVICEID_C3000,         "Intel Atom C3000 watchdog timer",	10, 4 },
+
+	{ 0x18df, "Cedar Fork watchdog timer", 10, 6 },
+	{ 0x1bc9, "Emmitsburg watchdog timer", 10, 6 },
+	{ DEVICEID_CANNON_SMB, "Cannon Lake-H watchdog timer", 10, 6 },
+	{ 0x9da3, "Cannon Lake-LP watchdog timer", 10, 6 },
+	{ 0x34a3, "Ice Lake-LP watchdog timer", 10, 6 },
+	{ 0x38a3, "Ice Lake-N watchdog timer", 10, 6 },
+	{ 0x02a3, "Comet Lake watchdog timer", 10, 6 },
+	{ DEVICEID_COMET_SMB, "Comet Lake-H watchdog timer", 10, 6 },
+	{ 0x4b23, "Elkhart Lake watchdog timer", 10, 6 },
+	{ 0xa0a3, "Tiger Lake-LP watchdog timer", 10, 6 },
+	{ 0x43a3, "Tiger Lake-H watchdog timer", 10, 6 },
+	{ 0x4da3, "Jasper Lake watchdog timer", 10, 6 },
+	{ 0x7aa3, "Alder Lake-S watchdog timer", 10, 6 },
+	{ 0x51a3, "Alder Lake-P watchdog timer", 10, 6 },
+	{ 0x54a3, "Alder Lake-M watchdog timer", 10, 6 },
+	{ 0x7a23, "Raptor Lake-S watchdog timer", 10, 6 },
+	{ 0x7e22, "Meteor Lake-P watchdog timer", 10, 6 },
+	{ 0xae22, "Meteor Lake SoC-S watchdog timer", 10, 6 },
+	{ 0x7f23, "Meteor Lake PCH-S watchdog timer", 10, 6 },
+	{ 0x7722, "Arrow Lake-H watchdog timer", 10, 6 },
+	{ 0xe322, "Panther Lake-H watchdog timer", 10, 6 },
+	{ 0xe422, "Panther Lake-P watchdog timer", 10, 6 },
+	{ 0x4d22, "Wildcat Lake-U watchdog timer", 10, 6 },
+	{ 0x6e23, "Nova Lake-S watchdog timer", 10, 6 },
 	{ 0, NULL, 0, 0 },
 };
 
@@ -391,35 +416,29 @@ ichwd_sts_reset(struct ichwd_softc *sc)
 		ichwd_write_tco_2(sc, TCO2_STS, TCO_BOOT_STS);
 }
 
-/*
- * Enable the watchdog timer by clearing the TCO_TMR_HALT bit in the
- * TCO1_CNT register.  This is complicated by the need to preserve bit 9
- * of that same register, and the requirement that all other bits must be
- * written back as zero.
- */
-static __inline void
-ichwd_tmr_enable(struct ichwd_softc *sc)
+/* Never write a sampled NMI_NOW bit back to the control register. */
+static uint16_t
+ichwd_control(struct ichwd_softc *sc)
 {
-	uint16_t cnt;
+	uint16_t cnt = ichwd_read_tco_2(sc, TCO1_CNT);
 
-	cnt = ichwd_read_tco_2(sc, TCO1_CNT) & TCO_CNT_PRESERVE;
-	ichwd_write_tco_2(sc, TCO1_CNT, cnt & ~TCO_TMR_HALT);
-	sc->active = 1;
-	ichwd_verbose_printf(sc->device, "timer enabled\n");
+	if (sc->tco_version == 6)
+		return (cnt & ~TCO_NMI_NOW);
+	return (cnt & TCO_CNT_PRESERVE);
 }
 
-/*
- * Disable the watchdog timer.  See above for details.
- */
-static __inline void
+static void
+ichwd_tmr_enable(struct ichwd_softc *sc)
+{
+	ichwd_write_tco_2(sc, TCO1_CNT, ichwd_control(sc) & ~TCO_TMR_HALT);
+	sc->active = 1;
+}
+
+static void
 ichwd_tmr_disable(struct ichwd_softc *sc)
 {
-	uint16_t cnt;
-
-	cnt = ichwd_read_tco_2(sc, TCO1_CNT) & TCO_CNT_PRESERVE;
-	ichwd_write_tco_2(sc, TCO1_CNT, cnt | TCO_TMR_HALT);
+	ichwd_write_tco_2(sc, TCO1_CNT, ichwd_control(sc) | TCO_TMR_HALT);
 	sc->active = 0;
-	ichwd_verbose_printf(sc->device, "timer disabled\n");
 }
 
 /*
@@ -510,6 +529,14 @@ ichwd_clear_noreboot(struct ichwd_softc *sc)
 		if (status & SMB_GC_NO_REBOOT)
 			rc = EIO;
 		break;
+	case 6:
+		status = ichwd_control(sc);
+		if (status & TCO_NO_REBOOT) {
+			ichwd_write_tco_2(sc, TCO1_CNT, status & ~TCO_NO_REBOOT);
+			if (ichwd_control(sc) & TCO_NO_REBOOT)
+				rc = EIO;
+		}
+		break;
 	default:
 		return (ENXIO);
 	}
@@ -596,7 +623,7 @@ ichwd_identify(driver_t *driver, device_t parent)
 	uint32_t base;
 
 	if (resource_disabled("ichwd", 0) ||
-	    device_find_child(parent, driver->name, -1) != NULL)
+	    devclass_get_device(ichwd_devclass, 0) != NULL)
 		return;
 	ich = ichwd_find_ich_lpc_bridge(&id);
 	if (ich == NULL && ichwd_find_smb_dev(&id) == NULL)
@@ -626,7 +653,7 @@ ichwd_probe(device_t dev)
 {
 	struct ichwd_device *id;
 
-	if (isa_get_logicalid(dev) != 0)
+	if (device_get_unit(dev) != 0 || isa_get_logicalid(dev) != 0)
 		return (ENXIO);
 	if (ichwd_find_ich_lpc_bridge(&id) == NULL &&
 	    ichwd_find_smb_dev(&id) == NULL)
@@ -641,20 +668,22 @@ ichwd_pcr_attach(struct ichwd_softc *sc, device_t smb)
 {
 	uint64_t base;
 	uint32_t low, high;
+	uint16_t vendor;
 	int port;
 	bool hidden;
 
 	hidden = pci_cfgregread(0, 31, 1, 0, 2) == 0xffff;
 	if (hidden)
 		pci_cfgregwrite(0, 31, 1, P2SB_HIDE, 0, 1);
+	vendor = pci_cfgregread(0, 31, 1, 0, 2);
 	low = pci_cfgregread(0, 31, 1, SBREG_BAR, 4);
 	high = pci_cfgregread(0, 31, 1, SBREG_BAR + 4, 4);
 	if (hidden)
 		pci_cfgregwrite(0, 31, 1, P2SB_HIDE, 1, 1);
-	if (low == 0xffffffff || (low & 1) || high == 0xffffffff)
+	if (vendor != VENDORID_INTEL || (low & 1) || high == 0xffffffff)
 		return (ENXIO);
 	base = ((uint64_t)high << 32) | (low & ~0xfU);
-	if (base == 0)
+	if (base == 0 || (base & 0xffffff) != 0)
 		return (ENXIO);
 
 	port = pci_get_device(smb) == DEVICEID_C3000 ? DNV_SMB_PORT_ID :
@@ -683,16 +712,27 @@ ichwd_smb_attach(device_t dev)
 	ctl = pci_read_config(smb, ICH_TCOCTL, 4);
 	base = pci_read_config(smb, ICH_TCOBASE, 4);
 	if (ctl == 0xffffffff || !(ctl & ICH_TCOCTL_TCO_BASE_EN) ||
-	    base == 0xffffffff || !(base & 1) || !(base & ICH_TCOBASE_ADDRMASK))
+	    base == 0xffffffff || !(base & 1))
 		return (ENXIO);
 	base &= ICH_TCOBASE_ADDRMASK;
+	if (base == 0)
+		return (ENXIO);
 	sc->tco_res = bus_alloc_resource(dev, SYS_RES_IOPORT, &sc->tco_rid,
 	    base, base + ICH_TCOBASE_SIZE - 1, ICH_TCOBASE_SIZE, RF_ACTIVE);
 	if (sc->tco_res == NULL) {
 		device_printf(dev, "unable to reserve TCO registers\n");
 		return (ENXIO);
 	}
-	return ichwd_pcr_attach(sc, smb);
+	if (ichwd_read_tco_2(sc, TCO1_CNT) == 0xffff)
+		return (ENXIO);
+	/* Do not take over an SMBus timer already running under firmware. */
+	if (!(ichwd_read_tco_2(sc, TCO1_CNT) & TCO_TMR_HALT)) {
+		device_printf(dev, "TCO timer already running\n");
+		return (EBUSY);
+	}
+	if (sc->tco_version == 4)
+		return ichwd_pcr_attach(sc, smb);
+	return (0);
 }
 
 static int
@@ -773,9 +813,11 @@ ichwd_attach(device_t dev)
 		error = ichwd_lpc_attach(dev, sc->ich, id);
 	else
 		error = ichwd_smb_attach(dev);
-	if (error || ichwd_clear_noreboot(sc) != 0) {
+	if (!error)
+		error = ichwd_clear_noreboot(sc);
+	if (error) {
 		ichwd_release(sc);
-		return (ENXIO);
+		return (error);
 	}
 	if (ichwd_read_tco_2(sc, TCO2_STS) & TCO_SECOND_TO_STS)
 		device_printf(dev, "resuming after hardware watchdog timeout\n");
@@ -793,6 +835,8 @@ ichwd_attach(device_t dev)
 	sc->wdog.wdog_fn = ichwd_watchdog;
 	sc->wdog.arg = sc;
 	sc->wdog.period_max = max_ticks * sc->tick_ms / 1000;
+	device_printf(dev, "TCO v%d at 0x%jx\n", sc->tco_version,
+	    (uintmax_t)rman_get_start(sc->tco_res));
 	wdog_register(&sc->wdog);
 	return (0);
 }
