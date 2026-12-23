@@ -344,9 +344,23 @@ linker_load_file(const char *filename, linker_file_t *result)
 		    linker_file_unload(lf /* , LINKER_UNLOAD_FORCE */);
 		    return (error);
 	    }
+
+	    if (!TAILQ_EMPTY(&lf->modules))
+		lf->flags |= LINKER_FILE_MODULES;
 	    linker_file_register_sysctls(lf);
 	    linker_file_sysinit(lf);
 	    lf->flags |= LINKER_FILE_LINKED;
+	    /*
+	     * If all of the modules in this file failed to load,
+	     * unload the file and return an error of ENOEXEC.
+	     */
+	    if ((lf->flags & LINKER_FILE_MODULES) != 0 &&
+		TAILQ_EMPTY(&lf->modules))
+	    {
+		linker_file_unload(lf);
+		return (ENOEXEC);
+	    }
+
 	    *result = lf;
 	    return (0);
 	}
@@ -1376,6 +1390,8 @@ restart:
 	    continue;
 	}
 	linker_file_register_modules(lf);
+	if (!TAILQ_EMPTY(&lf->modules))
+	    lf->flags |= LINKER_FILE_MODULES;
 	if (linker_file_lookup_set(lf, "sysinit_set", &si_start, &si_stop, NULL) == 0)
 	    sysinit_add(si_start, si_stop);
 	linker_file_register_sysctls(lf);
@@ -1385,6 +1401,38 @@ restart:
 }
 
 SYSINIT(preload, SI_BOOT2_KLD, SI_ORDER_MIDDLE, linker_preload, 0);
+
+/*
+ * Handle preloaded files that failed to load all of their modules.
+ */
+static void
+linker_preload_finish(void *arg __unused)
+{
+    linker_file_t lf, nlf;
+
+    lockmgr(&llf_lock, LK_EXCLUSIVE);
+    TAILQ_FOREACH_MUTABLE(lf, &linker_files, link, nlf) {
+	/*
+	 * If all of the modules in this file failed to load, unload
+	 * the file.
+	 */
+	if ((lf->flags & LINKER_FILE_MODULES) != 0 &&
+	    TAILQ_EMPTY(&lf->modules))
+	{
+	    linker_file_unload(lf);
+	    continue;
+	}
+    }
+    lockmgr(&llf_lock, LK_RELEASE);
+}
+
+/*
+ * Attempt to run after all DECLARE_MODULE SYSINITs.  Unfortunately they can be
+ * scheduled at any subsystem and order, so run this as late as possible.  init
+ * becomes runnable in SI_SUB_KTHREAD_INIT, so go slightly before that.
+ */
+SYSINIT(preload_finish, SI_SUB_KTHREAD_INIT - 100, SI_ORDER_MIDDLE,
+    linker_preload_finish, 0);
 
 /*
  * Search for a not-loaded module by name.
