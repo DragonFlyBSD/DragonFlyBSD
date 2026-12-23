@@ -473,6 +473,9 @@ x86_curthread_restore_dbregs(void)
 #define x86_save_fpu(a, m)		fpu_area_save(a, m, true)
 #define x86_restore_fpu(a, m)		fpu_area_restore(a, m, true)
 #elif defined(__DragonFly__)
+#include <machine/npx.h>
+#define x86_xsave_features		npx_xcr0_mask
+#define x86_fpu_mxcsr_mask		npx_mxcsr_mask
 #define x86_curthread_save_fpu()	kernel_fpu_begin()
 #define x86_curthread_restore_fpu()	kernel_fpu_end()
 #define x86_save_fpu(a, m)				\
@@ -482,7 +485,7 @@ x86_curthread_restore_dbregs(void)
 	})
 #define x86_restore_fpu(a, m)				\
 	({						\
-		__asm volatile("clts" ::: "memory");	\
+		clts();					\
 		fpurstor((union savefpu *)(a), m);	\
 	})
 #endif
@@ -515,12 +518,6 @@ x86_set_xcr(uint32_t xcr, uint64_t val)
 		: "memory"
 	);
 }
-
-#if defined(__DragonFly__)
-#include <machine/npx.h>
-#define x86_xsave_features	npx_xcr0_mask
-#define x86_fpu_mxcsr_mask	npx_mxcsr_mask
-#endif
 
 #endif /* ASM_NVMM */
 
