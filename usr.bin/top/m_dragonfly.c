@@ -496,7 +496,7 @@ static void
 fixup_pctcpu(struct kinfo_proc *fixit, uint64_t d)
 {
 	struct kinfo_proc *pp;
-	uint64_t ticks;
+	uint64_t ticks, prev_ticks;
 	int i;
 
 	if (prev_nproc == 0 || d == 0)
@@ -526,9 +526,11 @@ fixup_pctcpu(struct kinfo_proc *fixit, uint64_t d)
 	if (i == prev_nproc || pp == NULL)
 		return;
 
-	ticks = LP(fixit, iticks) - LP(pp, iticks);
-	ticks += LP(fixit, sticks) - LP(pp, sticks);
-	ticks += LP(fixit, uticks) - LP(pp, uticks);
+	ticks = proc_cputime_us(fixit);
+	prev_ticks = proc_cputime_us(pp);
+	if (ticks < prev_ticks)
+		ticks = prev_ticks;
+	ticks -= prev_ticks;
 	if (ticks > d * 1000)
 		ticks = d * 1000;
 	LP(fixit, pctcpu) = (ticks * (uint64_t)fscale) / d;
