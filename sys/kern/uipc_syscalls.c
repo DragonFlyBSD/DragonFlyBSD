@@ -1767,6 +1767,8 @@ retry_lookup:
 		 * the EOF, or the passed in nbytes.
 		 */
 		xfsize = vp->v_filesize - off;
+		if (xfsize <= 0)
+			break;
 		if (xfsize > PAGE_SIZE)
 			xfsize = PAGE_SIZE;
 		pgoff = (vm_offset_t)(off & PAGE_MASK);
