@@ -464,6 +464,34 @@ get_system_info(struct system_info *si)
 
 static struct handle handle;
 
+/*
+ * Return the user and system time of a rusage in microseconds.
+ */
+static uint64_t
+rusage_us(const struct rusage *ru)
+{
+	return ((uint64_t)(ru->ru_utime.tv_sec + ru->ru_stime.tv_sec) *
+	    1000000 + ru->ru_utime.tv_usec + ru->ru_stime.tv_usec);
+}
+
+/*
+ * Return the CPU time in microseconds.  For a process row (tid is -1),
+ * add the exited lwps from p_ru; a zombie's p_ru already includes the
+ * last lwp.  Ticks include interrupt time to match ps(1).
+ */
+static uint64_t
+proc_cputime_us(const struct kinfo_proc *pp)
+{
+	uint64_t us;
+
+	us = LP(pp, uticks) + LP(pp, sticks) + LP(pp, iticks);
+	if (LP(pp, tid) != -1)
+		return (us);
+	if (PP(pp, stat) == SZOMB)
+		return (rusage_us(&PP(pp, ru)));
+	return (us + rusage_us(&PP(pp, ru)));
+}
+
 static void
 fixup_pctcpu(struct kinfo_proc *fixit, uint64_t d)
 {
@@ -731,12 +759,8 @@ format_next_process(caddr_t xhandle, char *(*get_userid) (int))
 		snprintf(cmdfield, sizeof cmdfield, "%s", comm);
 	}
 
-	/*
-	 * Convert the process's runtime from microseconds to seconds.  This
-	 * time includes the interrupt time to be in compliance with ps output.
-	 */
-	cputime = (LP(pp, uticks) + LP(pp, sticks) + LP(pp, iticks)) / 1000000;
-	ccputime = cputime + PP(pp, cru).ru_stime.tv_sec + PP(pp, cru).ru_utime.tv_sec;
+	cputime = proc_cputime_us(pp) / 1000000;
+	ccputime = (proc_cputime_us(pp) + rusage_us(&PP(pp, cru))) / 1000000;
 	format_time(cputime, cputime_fmt, sizeof(cputime_fmt));
 	format_time(ccputime, ccputime_fmt, sizeof(ccputime_fmt));
 
@@ -858,14 +882,13 @@ static unsigned char sorted_state[] =
   if (lresult = (long) LP(p2, pctcpu) - (long) LP(p1, pctcpu), \
      (result = lresult > 0 ? 1 : lresult < 0 ? -1 : 0) == 0)
 
-#define CPTICKS(p)	(LP(p, uticks) + LP(p, sticks) + LP(p, iticks))
+#define CPTICKS(p)	proc_cputime_us(p)
 
 #define ORDERKEY_CPTICKS \
   if ((result = CPTICKS(p2) > CPTICKS(p1) ? 1 : \
 		CPTICKS(p2) < CPTICKS(p1) ? -1 : 0) == 0)
 
-#define CTIME(p)	(((LP(p, uticks) + LP(p, sticks) + LP(p, iticks))/1000000) + \
-  PP(p, cru).ru_stime.tv_sec + PP(p, cru).ru_utime.tv_sec)
+#define CTIME(p)	((proc_cputime_us(p) + rusage_us(&PP(p, cru))) / 1000000)
 
 #define ORDERKEY_CTIME \
    if ((result = CTIME(p2) > CTIME(p1) ? 1 : \

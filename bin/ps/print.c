@@ -498,6 +498,7 @@ cputime(const KINFO *k, const struct varent *vent)
 	long secs;
 	long psecs;	/* "parts" of a second. first micro, then centi */
 	u_int64_t timeus;
+	u_int64_t ruus;
 	char obuff[128];
 	static char decimal_point = '\0';
 
@@ -505,12 +506,22 @@ cputime(const KINFO *k, const struct varent *vent)
 		decimal_point = localeconv()->decimal_point[0];
 
 	/*
-	 * This counts time spent handling interrupts.  We could
-	 * fix this, but it is not 100% trivial (and interrupt
-	 * time fractions only work on the sparc anyway).	XXX
+	 * Time includes interrupt time.  For a process row (tid is -1),
+	 * add the CPU time of exited lwps from p_ru; a zombie's p_ru
+	 * already includes the last lwp.
 	 */
 	timeus = KI_LWP(k, uticks) + KI_LWP(k, sticks) +
 		KI_LWP(k, iticks);
+	if (KI_LWP(k, tid) == -1) {
+		ruus = (u_int64_t)KI_PROC(k, ru).ru_utime.tv_sec * 1000000 +
+		    KI_PROC(k, ru).ru_utime.tv_usec +
+		    (u_int64_t)KI_PROC(k, ru).ru_stime.tv_sec * 1000000 +
+		    KI_PROC(k, ru).ru_stime.tv_usec;
+		if (KI_PROC(k, stat) == SZOMB)
+			timeus = ruus;
+		else
+			timeus += ruus;
+	}
 	secs = timeus / 1000000;
 	psecs = timeus % 1000000;
 	if (sumrusage) {
