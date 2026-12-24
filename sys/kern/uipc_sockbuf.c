@@ -594,6 +594,7 @@ sbcreatecontrol(const void *p, size_t size, int type, int level)
 		return (NULL);
 	m->m_len = CMSG_SPACE(size);
 	cp = mtod(m, struct cmsghdr *);
+	bzero(cp, CMSG_SPACE(size));
 	if (p != NULL)
 		memcpy(CMSG_DATA(cp), p, size);
 	cp->cmsg_len = CMSG_LEN(size);
