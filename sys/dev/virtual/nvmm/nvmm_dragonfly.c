@@ -413,11 +413,14 @@ nvmm_modevent(module_t mod __unused, int type, void *data __unused)
 		break;
 
 	case MOD_UNLOAD:
-		if (dev == NULL)
+		if (nvmm_impl == NULL)
 			return 0;
+
 		error = nvmm_detach();
-		if (error == 0)
+		if (error == 0 && dev != NULL) {
 			destroy_dev(dev);
+			dev = NULL;
+		}
 		break;
 
 	case MOD_SHUTDOWN:
