@@ -627,7 +627,8 @@ installworld: installcheck
 	    ${DESTDIR}/etc/upgrade/
 	cd ${.CURDIR}; ${IMAKE} -DWORLDINSTALL os-release
 .if !defined(NO_INITRD)
-	cd ${.CURDIR}; ${IMAKE} -DWORLDINSTALL initrd
+	# A second Makefile.inc1 would derive the host tool paths from the target CPU.
+	cd ${.CURDIR}/initrd; ${IMAKEENV} make -DWORLDINSTALL install
 .endif
 	sync
 	@echo "--------------------------------------------------------------"

@@ -8,3 +8,8 @@ all: .PHONY .MAKE
 	${LN} -fs ${.CURDIR:H:H}/sys/sys/${header} ${STAGE}/obj/sys/${header}
 .endfor
 	${MAKE} -C ${STAGE}/obj -f ${.CURDIR}/mk/host.mk all
+
+# Keep makefs's target UFS declarations out of the other host tools.
+image-tools: .PHONY .MAKE all
+	mkdir -p ${STAGE}/makefs
+	${MAKE} -C ${STAGE}/makefs -f ${.CURDIR}/mk/makefs.mk all

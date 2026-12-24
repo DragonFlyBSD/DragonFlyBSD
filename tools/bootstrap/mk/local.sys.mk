@@ -54,3 +54,10 @@ _bootstrap_dir:=	${.CURDIR:S,^${.PARSEDIR:H:H:H}/,,}
 .if defined(WORLDBUILD) && ${_bootstrap_dir} == "initrd"
 .MAKEFLAGS: -m ${.PARSEDIR}
 .endif
+
+# Record schg at install time instead of setting it on the host afterwards.
+.if defined(METALOG) && \
+    (${_bootstrap_dir} == "usr.bin/chpass" || ${_bootstrap_dir} == "usr.bin/passwd")
+NOFSCHG=	yes
+INSTALLFLAGS+=	-fschg
+.endif

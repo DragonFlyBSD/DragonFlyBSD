@@ -4,6 +4,14 @@ TARGET_ARCH?=	${MACHINE_ARCH}
 .error Unsupported TARGET_ARCH=${TARGET_ARCH} in this tree
 .endif
 
+.if make(installworld) && !defined(NO_INITRD)
+_stage_initrd=	yes
+NO_INITRD=	yes
+.endif
+.if make(installworld)
+NO_BACKUP=	yes
+.endif
+
 # Keep the upstream buildworld graph and select host tools before BMAKE
 # parses its ordered and parallel bootstrap lists.
 .include "${.CURDIR}/Makefile.inc1"
@@ -52,3 +60,10 @@ _includes _libraries _depend everything _initrd buildkernel: .MAKE
 
 # Do not search host headers or archives when building target programs.
 CROSSENV+=	CPPFLAGS= LDFLAGS=
+
+.if make(installworld) || make(installkernel) || make(distribution) || make(reinstallkernel)
+.include "install.mk"
+STRICTTMPPATH:=	${.CURDIR}/tools/bootstrap/image:${STRICTTMPPATH}
+.endif
+
+.include "image.mk"
