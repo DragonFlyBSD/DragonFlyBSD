@@ -1420,6 +1420,14 @@ dontblock:
 	 */
 	while (m && m->m_type == MT_CONTROL && error == 0) {
 		if (flags & MSG_PEEK) {
+			const struct cmsghdr *cm = mtod(m, struct cmsghdr *);
+
+			if (cm->cmsg_level == SOL_SOCKET &&
+			    cm->cmsg_type == SCM_RIGHTS) {
+				orig_resid = 0;
+				m = m->m_next;
+				continue;
+			}
 			if (controlp)
 				*controlp = m_copym(m, 0, m->m_len, M_NOWAIT);
 			m = m->m_next;	/* XXX race */
