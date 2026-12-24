@@ -294,7 +294,14 @@ schedcpu_resource(struct proc *p, void *data __unused)
 		return(0);
 	}
 
-	ttime = 0;
+	/*
+	 * Include the CPU time of exited lwps from p_ru; the CPU time
+	 * of the live lwps is added below.
+	 */
+	ttime = (u_int64_t)p->p_ru.ru_utime.tv_sec * 1000000 +
+		p->p_ru.ru_utime.tv_usec;
+	ttime += (u_int64_t)p->p_ru.ru_stime.tv_sec * 1000000 +
+		p->p_ru.ru_stime.tv_usec;
 	FOREACH_LWP_IN_PROC(lp, p) {
 		/*
 		 * We may have caught an lp in the middle of being
