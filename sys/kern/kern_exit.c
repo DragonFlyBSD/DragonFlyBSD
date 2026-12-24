@@ -741,6 +741,13 @@ lwp_exit(int masterexit, void *waddr)
 		tsleep(lp, 0, "lwpexit", 1);
 
 	/* Hand down resource usage to our proc */
+	if (masterexit == 0) {
+		struct timeval up, sp;
+
+		calcru(lp, &up, &sp);
+		timevaladd(&lp->lwp_ru.ru_utime, &up);
+		timevaladd(&lp->lwp_ru.ru_stime, &sp);
+	}
 	ruadd(&p->p_ru, &lp->lwp_ru);
 
 	/*
