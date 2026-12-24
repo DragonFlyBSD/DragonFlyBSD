@@ -1,0 +1,1 @@
+/* Host builds use public libc entry points. */
