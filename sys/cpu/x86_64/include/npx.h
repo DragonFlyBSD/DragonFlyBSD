@@ -234,6 +234,10 @@ union	savefpu {
 
 #ifdef _KERNEL
 
+/* Use CR0_TS to force traps when FPU access is disabled. */
+#define	fpu_enable()		clts()
+#define	fpu_disable()		load_cr0(rcr0() | CR0_TS)
+
 struct proc;
 struct trapframe;
 
@@ -246,6 +250,7 @@ void	npxinit (void);
 void	npxsave (union savefpu *addr);
 void	fpusave (union savefpu *addr, uint64_t mask);
 void	fpurstor (union savefpu *addr, uint64_t mask);
-#endif
+
+#endif /* !_KERNEL */
 
 #endif /* !_CPU_NPX_H_ */

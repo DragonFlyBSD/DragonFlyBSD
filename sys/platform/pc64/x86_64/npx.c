@@ -73,10 +73,6 @@
 #define	fxsave(addr)		__asm __volatile("fxsave64 %0" : "=m" (*(addr)))
 #define	ldmxcsr(csr)		__asm __volatile("ldmxcsr %0" : : "m" (csr))
 
-/* Use CR0_TS to force traps when FPU access is disabled. */
-#define	fpu_enable()		clts()
-#define	fpu_disable()		load_cr0(rcr0() | CR0_TS)
-
 #ifndef CPU_DISABLE_AVX
 static inline void
 xrstor(const void *addr, uint64_t mask)

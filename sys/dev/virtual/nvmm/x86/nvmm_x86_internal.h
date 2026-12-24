@@ -481,11 +481,11 @@ x86_curthread_restore_dbregs(void)
 #define x86_save_fpu(a, m)				\
 	({						\
 		fpusave((union savefpu *)(a), m);	\
-		load_cr0(rcr0() | CR0_TS);		\
+		fpu_disable();				\
 	})
 #define x86_restore_fpu(a, m)				\
 	({						\
-		clts();					\
+		fpu_enable();				\
 		fpurstor((union savefpu *)(a), m);	\
 	})
 #endif
