@@ -63,7 +63,7 @@ RESCUE_DIR="/rescue"
 BOOT_DIR="/boot"
 
 # Maximum size (number of MB) allowed for the initrd image
-INITRD_SIZE_MAX="15"  # MB
+INITRD_SIZE_MAX="20"  # MB
 
 # When run from the buildworld/installworld environment do not require that
 # things like uniq, kldload, mount, newfs, etc be in the cross-tools.
