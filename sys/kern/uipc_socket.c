@@ -1950,9 +1950,7 @@ done:
 }
 
 /*
- * Shut a socket down.  Note that we do not get a frontend lock as we
- * want to be able to shut the socket down even if another thread is
- * blocked in a read(), thus waking it up.
+ * Shut a socket down.
  */
 int
 soshutdown(struct socket *so, int how)
@@ -1960,11 +1958,8 @@ soshutdown(struct socket *so, int how)
 	if (!(how == SHUT_RD || how == SHUT_WR || how == SHUT_RDWR))
 		return (EINVAL);
 
-	if (how != SHUT_WR) {
-		/*ssb_lock(&so->so_rcv, M_WAITOK);*/
+	if (how != SHUT_WR)
 		sorflush(so);
-		/*ssb_unlock(&so->so_rcv);*/
-	}
 	if (how != SHUT_RD)
 		return (so_pru_shutdown(so));
 	return (0);
@@ -1981,6 +1976,12 @@ sorflush(struct socket *so)
 
 	lwkt_gettoken(&ssb->ssb_token);
 	socantrcvmore(so);
+	/*
+	 * Take the receive lock after socantrcvmore() has woken readers.
+	 * A reader can wait for more data with the lock held (MSG_WAITALL),
+	 * so we must wake it before waiting for the lock.
+	 */
+	ssb_lock(ssb, M_WAITOK);
 	asb = *ssb;
 
 	/*
@@ -1997,6 +1998,7 @@ sorflush(struct socket *so)
 		(*pr->pr_domain->dom_dispose)(asb.ssb_mb);
 	ssb_release(&asb, so);
 
+	ssb_unlock(ssb);
 	lwkt_reltoken(&ssb->ssb_token);
 }
 
