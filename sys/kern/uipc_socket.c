@@ -1489,8 +1489,18 @@ dontblock:
 			uio->uio_resid = resid;
 			error = uiomove(mtod(m, caddr_t) + moff, len, uio);
 			resid = uio->uio_resid;
-			if (error)
+			if (error) {
+				/*
+				 * The address mbuf has already been removed
+				 * from the record, so drop the remaining
+				 * mbufs.  PR_ADDR requires an address mbuf
+				 * at the head of each record.
+				 */
+				if ((pr->pr_flags & PR_ADDR) &&
+				    (flags & MSG_PEEK) == 0)
+					sbdroprecord(&so->so_rcv.sb);
 				goto release;
+			}
 		} else {
 			resid -= (size_t)len;
 		}
