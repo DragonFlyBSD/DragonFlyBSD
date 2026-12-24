@@ -187,15 +187,17 @@ ASM_FUNCTION(vmx_resume_rip)
 	retq
 ASM_END(vmx_resume_rip)
 
-ASM_FUNCTION(vmx_insn_failvalid)
+ASM_FUNCTION(vmx_insn_fail)
+	jc	.Lvmx_failinvalid
+
+.Lvmx_failvalid:
 	leaq	.Lvmx_validstr(%rip),%rdi
 	call	panic
-ASM_END(vmx_insn_failvalid)
 
-ASM_FUNCTION(vmx_insn_failinvalid)
+.Lvmx_failinvalid:
 	leaq	.Lvmx_invalidstr(%rip),%rdi
 	call	panic
-ASM_END(vmx_insn_failinvalid)
+ASM_END(vmx_insn_fail)
 
 	.section ".rodata"
 

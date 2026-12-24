@@ -49,8 +49,7 @@ vmx_vmxon(paddr_t *pa)
 {
 	__asm volatile (
 		"vmxon		%[pa];"
-		"jz		vmx_insn_failvalid;"
-		"jc		vmx_insn_failinvalid;"
+		"jna		vmx_insn_fail;"
 		:
 		: [pa] "m" (*pa)
 		: "memory", "cc"
@@ -62,8 +61,7 @@ vmx_vmxoff(void)
 {
 	__asm volatile (
 		"vmxoff;"
-		"jz		vmx_insn_failvalid;"
-		"jc		vmx_insn_failinvalid;"
+		"jna		vmx_insn_fail;"
 		:
 		:
 		: "memory", "cc"
@@ -75,8 +73,7 @@ vmx_invept(uint64_t op, struct ept_desc *desc)
 {
 	__asm volatile (
 		"invept		%[desc],%[op];"
-		"jz		vmx_insn_failvalid;"
-		"jc		vmx_insn_failinvalid;"
+		"jna		vmx_insn_fail;"
 		:
 		: [desc] "m" (*desc), [op] "r" (op)
 		: "memory", "cc"
@@ -88,8 +85,7 @@ vmx_invvpid(uint64_t op, struct vpid_desc *desc)
 {
 	__asm volatile (
 		"invvpid	%[desc],%[op];"
-		"jz		vmx_insn_failvalid;"
-		"jc		vmx_insn_failinvalid;"
+		"jna		vmx_insn_fail;"
 		:
 		: [desc] "m" (*desc), [op] "r" (op)
 		: "memory", "cc"
@@ -103,8 +99,7 @@ vmx_vmread(uint64_t field)
 
 	__asm volatile (
 		"vmread		%[field],%[value];"
-		"jz		vmx_insn_failvalid;"
-		"jc		vmx_insn_failinvalid;"
+		"jna		vmx_insn_fail;"
 		: [value] "=r" (value)
 		: [field] "r" (field)
 		: "cc"
@@ -118,8 +113,7 @@ vmx_vmwrite(uint64_t field, uint64_t value)
 {
 	__asm volatile (
 		"vmwrite	%[value],%[field];"
-		"jz		vmx_insn_failvalid;"
-		"jc		vmx_insn_failinvalid;"
+		"jna		vmx_insn_fail;"
 		:
 		: [field] "r" (field), [value] "r" (value)
 		: "cc"
@@ -146,8 +140,7 @@ vmx_vmptrld(paddr_t *pa)
 {
 	__asm volatile (
 		"vmptrld	%[pa];"
-		"jz		vmx_insn_failvalid;"
-		"jc		vmx_insn_failinvalid;"
+		"jna		vmx_insn_fail;"
 		:
 		: [pa] "m" (*pa)
 		: "memory", "cc"
@@ -159,8 +152,7 @@ vmx_vmclear(paddr_t *pa)
 {
 	__asm volatile (
 		"vmclear	%[pa];"
-		"jz		vmx_insn_failvalid;"
-		"jc		vmx_insn_failinvalid;"
+		"jna		vmx_insn_fail;"
 		:
 		: [pa] "m" (*pa)
 		: "memory", "cc"
