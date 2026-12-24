@@ -2563,8 +2563,10 @@ ttyinfo(struct tty *tp)
 	 *
 	 * pick is held.
 	 */
+	lwkt_gettoken(&pick->p_token);
 	lp = FIRST_LWP_IN_PROC(pick);
 	if (lp == NULL) {
+		lwkt_reltoken(&pick->p_token);
 		PRELE(pick);
 		ttyprintf(tp, "foreground process without lwp\n");
 		goto done1;
@@ -2597,12 +2599,17 @@ ttyinfo(struct tty *tp)
 	 * Calculate cpu usage, percent cpu, and cmsz.  Note that
 	 * 'pick' becomes invalid the moment we release the token.
 	 */
-	if (lp->lwp_thread)
+	if (pick->p_stat == SZOMB)
+		ru = pick->p_ru;
+	else if (lp->lwp_thread)
 		calcru_proc(pick, &ru);
+	else
+		bzero(&ru, sizeof(ru));
 
 	pctcpu = (lp->lwp_pctcpu * 10000 + FSCALE / 2) >> FSHIFT;
 
 	LWPRELE(lp);
+	lwkt_reltoken(&pick->p_token);
 
 	/*
 	 * NOTE: vmspace should be protected from destruction by the
