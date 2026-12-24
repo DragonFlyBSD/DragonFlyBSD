@@ -8,8 +8,12 @@ case ${1-} in
 Usage: sh build.sh [make options] [NAME=value ...] [target ...]
        sh build.sh --check
 DragonFly uses native make. TARGET_ARCH defaults to the host CPU.
+  sh build.sh -j8 TARGET_ARCH=x86_64 buildcrossworld
+  sh build.sh TARGET_ARCH=x86_64 DESTDIR=/usr/cross/x86_64 installcrossworld
+  sh build.sh -j8 TARGET_ARCH=x86_64 crossworld
   sh build.sh -j8 TARGET_ARCH=x86_64 buildworld
   sh build.sh -j8 TARGET_ARCH=x86_64 KERNCONF=X86_64_GENERIC buildkernel
+crossworld installs to DESTDIR or the target-specific crossworld directory in obj.
 Use a case-sensitive volume for sources, objects and image staging.
 MAKEOBJDIRPREFIX defaults to ../obj/<OS>-<CPU> on cross hosts.
 HOST_CC and HOST_CXX default to gcc-12 and g++-12 on cross hosts.
@@ -28,4 +32,11 @@ Darwin|Linux)
 	make=$(sh tools/bootstrap/build.sh) ;;
 *) echo "Unsupported build host: $(uname -s)" >&2; exit 1 ;;
 esac
+for target do
+	case $target in
+	buildcrossworld|installcrossworld|crossworld)
+		[ "$make" != make ] || set -- -m "$PWD/share/mk" "$@"
+		exec "$make" -f tools/bootstrap/mk/crossworld.mk "$@" ;;
+	esac
+done
 exec "$make" "$@"
