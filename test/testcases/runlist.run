@@ -15,6 +15,7 @@ priv/setreuid/setreuid			userland	runas=nobody
 
 compiler/div128/div128			buildonly	defaults
 
+threads/rusage/rusage			userland	timeout=60
 threads/umtx_errno/umtx_errno		userland	timeout=300		20000
 
 crypto/aes/aestest			userland	defaults		ecbnk44.txt
