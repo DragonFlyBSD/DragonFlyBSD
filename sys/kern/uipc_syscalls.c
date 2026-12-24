@@ -1674,6 +1674,8 @@ sys_sendfile(struct sysmsg *sysmsg, const struct sendfile_args *uap)
 done:
 	if (vp)
 		vrele(vp);
+	if (error == ERESTART && sbytes != 0)
+		error = EINTR;
 	if (uap->sbytes != NULL) {
 		sbytes += hdtr_size;
 		copyout(&sbytes, uap->sbytes, sizeof(off_t));
