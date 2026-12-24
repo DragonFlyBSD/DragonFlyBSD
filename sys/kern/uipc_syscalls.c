@@ -1175,7 +1175,7 @@ sys_recvmsg(struct sysmsg *sysmsg, const struct recvmsg_args *uap)
 			if (len >= m->m_len) {
 				tocopy = m->m_len;
 			} else {
-				msg.msg_flags |= MSG_CTRUNC;
+				flags |= MSG_CTRUNC;
 				tocopy = len;
 			}
 
@@ -1187,6 +1187,8 @@ sys_recvmsg(struct sysmsg *sysmsg, const struct recvmsg_args *uap)
 			len -= tocopy;
 			m = m->m_next;
 		}
+		if (m != NULL)
+			flags |= MSG_CTRUNC;
 		controllen = ctlbuf - (caddr_t)msg.msg_control;
 		error = copyout(&controllen, ucontrollenp,
 		    sizeof(*ucontrollenp));
