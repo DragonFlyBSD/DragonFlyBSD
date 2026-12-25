@@ -37,6 +37,7 @@
 #include <sys/sglist.h>
 #include <sys/callout.h>
 #include <sys/random.h>
+#include <sys/serialize.h>
 #include <sys/systm.h>
 #include <sys/bus.h>
 
@@ -48,6 +49,8 @@ struct vtrnd_softc {
 	device_t		 vtrnd_dev;
 	uint64_t		 vtrnd_features;
 	struct callout		 vtrnd_callout;
+	struct lwkt_serialize	 vtrnd_slz;
+	uint32_t		 vtrnd_value;
 	struct virtqueue	*vtrnd_vq;
 };
 
@@ -56,10 +59,11 @@ static int	vtrnd_modevent(module_t, int, void *);
 static int	vtrnd_probe(device_t);
 static int	vtrnd_attach(device_t);
 static int	vtrnd_detach(device_t);
+static int	vtrnd_attach_completed(device_t);
 
 static int	vtrnd_negotiate_features(struct vtrnd_softc *);
 static int	vtrnd_alloc_virtqueue(struct vtrnd_softc *);
-static void	vtrnd_harvest(struct vtrnd_softc *);
+static void	vtrnd_intr(void *);
 static void	vtrnd_timer(void *);
 
 #define VTRND_FEATURES	0
@@ -73,6 +77,7 @@ static device_method_t vtrnd_methods[] = {
 	DEVMETHOD(device_probe,		vtrnd_probe),
 	DEVMETHOD(device_attach,	vtrnd_attach),
 	DEVMETHOD(device_detach,	vtrnd_detach),
+	DEVMETHOD(virtio_attach_completed, vtrnd_attach_completed),
 
 	DEVMETHOD_END
 };
@@ -84,7 +89,7 @@ static driver_t vtrnd_driver = {
 };
 static devclass_t vtrnd_devclass;
 
-DRIVER_MODULE(virtio_random, virtio_pci, vtrnd_driver, vtrnd_devclass,
+VIRTIO_DRIVER_MODULE(virtio_random, vtrnd_driver, vtrnd_devclass,
     vtrnd_modevent, NULL);
 MODULE_VERSION(virtio_random, 1);
 MODULE_DEPEND(virtio_random, virtio, 1, 1, 1);
@@ -129,6 +134,7 @@ vtrnd_attach(device_t dev)
 	sc = device_get_softc(dev);
 	sc->vtrnd_dev = dev;
 
+	lwkt_serialize_init(&sc->vtrnd_slz);
 	callout_init_mp(&sc->vtrnd_callout);
 
 	virtio_set_feature_desc(dev, vtrnd_feature_desc);
@@ -141,8 +147,7 @@ vtrnd_attach(device_t dev)
 		device_printf(dev, "cannot allocate virtqueue\n");
 		goto fail;
 	}
-
-	callout_reset(&sc->vtrnd_callout, 5 * hz, vtrnd_timer, sc);
+	error = virtio_setup_intr(dev, 0);
 
 fail:
 	if (error)
@@ -152,13 +157,30 @@ fail:
 }
 
 static int
-vtrnd_detach(device_t dev)
+vtrnd_attach_completed(device_t dev)
 {
 	struct vtrnd_softc *sc;
 
 	sc = device_get_softc(dev);
+	virtqueue_enable_intr(sc->vtrnd_vq);
+	callout_reset(&sc->vtrnd_callout, 5 * hz, vtrnd_timer, sc);
 
+	return (0);
+}
+
+static int
+vtrnd_detach(device_t dev)
+{
+	struct vtrnd_softc *sc;
+	int last = 0;
+
+	sc = device_get_softc(dev);
+
+	virtio_teardown_intr(dev);
 	callout_terminate(&sc->vtrnd_callout);
+	virtio_stop(dev);
+	if (sc->vtrnd_vq != NULL)
+		virtqueue_drain(sc->vtrnd_vq, &last);
 
 	return (0);
 }
@@ -184,51 +206,42 @@ vtrnd_alloc_virtqueue(struct vtrnd_softc *sc)
 
 	dev = sc->vtrnd_dev;
 
-	VQ_ALLOC_INFO_INIT(&vq_info, 0, NULL, sc, &sc->vtrnd_vq,
+	VQ_ALLOC_INFO_INIT(&vq_info, 0, vtrnd_intr, sc, &sc->vtrnd_vq,
 	    "%s request", device_get_nameunit(dev));
 
 	return (virtio_alloc_virtqueues(dev, 1, &vq_info));
 }
 
 static void
-vtrnd_harvest(struct vtrnd_softc *sc)
+vtrnd_timer(void *arg)
 {
-	struct sglist_seg segs[1];
+	struct vtrnd_softc *sc = arg;
+	struct sglist_seg seg;
 	struct sglist sg;
-	struct virtqueue *vq;
-	uint32_t value;
-	int error;
 
-	vq = sc->vtrnd_vq;
-
-	sglist_init(&sg, 1, segs);
-	error = sglist_append(&sg, &value, sizeof(value));
-	KASSERT(error == 0 && sg.sg_nseg == 1,
-	    ("%s: error %d adding buffer to sglist", __func__, error));
-
-	if (!virtqueue_empty(vq))
-		return;
-	if (virtqueue_enqueue(vq, &value, &sg, 0, 1) != 0)
-		return;
-
-	/*
-	 * Poll for the response, but the command is likely already
-	 * done when we return from the notify.
-	 */
-	virtqueue_notify(vq);
-	virtqueue_poll(vq, NULL);
-
-	add_buffer_randomness_src((const char *)&value, sizeof(value),
-	    RAND_SRC_VIRTIO);
+	lwkt_serialize_enter(&sc->vtrnd_slz);
+	sglist_init(&sg, 1, &seg);
+	if (sglist_append(&sg, &sc->vtrnd_value, sizeof(sc->vtrnd_value)) == 0 &&
+	    virtqueue_enqueue(sc->vtrnd_vq, sc, &sg, 0, 1) == 0)
+		virtqueue_notify(sc->vtrnd_vq);
+	else
+		callout_reset(&sc->vtrnd_callout, 5 * hz, vtrnd_timer, sc);
+	lwkt_serialize_exit(&sc->vtrnd_slz);
 }
 
 static void
-vtrnd_timer(void *xsc)
+vtrnd_intr(void *arg)
 {
-	struct vtrnd_softc *sc;
+	struct vtrnd_softc *sc = arg;
+	uint32_t len;
 
-	sc = xsc;
-
-	vtrnd_harvest(sc);
-	callout_reset(&sc->vtrnd_callout, 5 * hz, vtrnd_timer, sc);
+	lwkt_serialize_enter(&sc->vtrnd_slz);
+	if (virtqueue_dequeue(sc->vtrnd_vq, &len) != NULL) {
+		if (len > 0 && len <= sizeof(sc->vtrnd_value))
+			add_buffer_randomness_src((const char *)&sc->vtrnd_value,
+			    len, RAND_SRC_VIRTIO);
+		virtqueue_enable_intr(sc->vtrnd_vq);
+		callout_reset(&sc->vtrnd_callout, 5 * hz, vtrnd_timer, sc);
+	}
+	lwkt_serialize_exit(&sc->vtrnd_slz);
 }
