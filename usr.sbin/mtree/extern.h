@@ -76,8 +76,6 @@ void	 load_only(const char *fname);
 bool	 find_only(const char *path);
 
 char	*dohash(int, const char *);
-char	*flags_to_string(unsigned long, const char *);
-int	 string_to_flags(char **, unsigned long *, unsigned long *);
 
 extern int	bflag, dflag, eflag, iflag, jflag, lflag, mflag,
 		nflag, qflag, rflag, sflag, tflag, uflag;

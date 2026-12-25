@@ -1,0 +1,5 @@
+#!/bin/sh
+# world-spec.awk applies xlink when writing the filesystem.
+if [ "$1" != xlink ]; then
+	exec /usr/bin/chflags "$@"
+fi

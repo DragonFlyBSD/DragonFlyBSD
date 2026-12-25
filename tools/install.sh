@@ -31,9 +31,9 @@
 # parse install's options and ignore them completely.
 while [ $# -gt 0 ]; do
     case $1 in
-    -[bdCcMpSsUv]) shift;;
-    -[BDfglmNo])  shift; shift;;
-    -[BDfglmNo]*) shift;;
+    -[bdCcpSsUv]) shift;;
+    -[BDfglmNoT])  shift; shift;;
+    -[BDfglmNoT]*) shift;;
     *) break;
     esac
 done

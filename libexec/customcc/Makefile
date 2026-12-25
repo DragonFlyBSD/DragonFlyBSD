@@ -17,7 +17,7 @@ MACHREL!=	echo ${DFLYVERSION} | awk '{a=int($$1/100000); b=int(($$1-(a*100000))/
 
 ${.OBJDIR}/cc: cc.sh
 	sed -e "s#@@INCPREFIX@@#${USRDATA_PREFIX:S;^$;/;}#g" \
-		-e "s|@@MACHARCH@@|${MACHINE_ARCH}|g" \
+		-e "s|@@MACHARCH@@|${TARGET_ARCH:U${MACHINE_ARCH}}|g" \
 		-e "s|@@MACHREL@@|${MACHREL}|g" \
 		$> > $@
 

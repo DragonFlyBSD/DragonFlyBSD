@@ -74,9 +74,11 @@ static fstype_t fstypes[] = {
 	name ## _cleanup_opts, name ## _makefs  \
 }
 	ENTRY(ffs),
-	ENTRY(cd9660),
 	ENTRY(msdos),
+#ifndef FFS_MSDOS_ONLY
+	ENTRY(cd9660),
 	ENTRY(hammer2),
+#endif
 	{ .type = NULL	},
 };
 
@@ -314,12 +316,14 @@ main(int argc, char *argv[])
 		root = walk_dir(subtree, ".", NULL, NULL);
 		TIMER_RESULTS(start, "walk_dir");
 		break;
+#ifndef FFS_MSDOS_ONLY
 	case S_IFREG:		/* read the manifest file */
 		subtree = ".";
 		TIMER_START(start);
 		root = read_mtree(argv[1], NULL);
 		TIMER_RESULTS(start, "manifest");
 		break;
+#endif
 	default:
 		errx(1, "%s: not a file or directory", argv[1]);
 		/* NOTREACHED */
