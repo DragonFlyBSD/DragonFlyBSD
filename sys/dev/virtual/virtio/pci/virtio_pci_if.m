@@ -25,7 +25,6 @@
 #
 
 #include <sys/bus.h>
-#include <machine/bus.h>
 
 INTERFACE virtio_pci;
 

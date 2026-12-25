@@ -29,16 +29,23 @@
 #ifndef _VIRTIO_PCI_H
 #define _VIRTIO_PCI_H
 
+struct vtpci_common;
+struct virtqueue;
+
 struct vtpci_interrupt {
 	struct resource		*vti_irq;
 	int			 vti_rid;
 	void			*vti_handler;
+	struct virtio_intr	 vti_state;
+	struct vtpci_common	*vti_cn;
+	struct virtqueue	*vti_vq;
 };
 
 struct vtpci_virtqueue {
 	struct virtqueue	*vtv_vq;
 	int			 vtv_no_intr;
 	int			 vtv_notify_offset;
+	int			 vtv_cpu;
 };
 
 struct vtpci_common {
@@ -52,6 +59,7 @@ struct vtpci_common {
 #define VTPCI_FLAG_NO_MSI		0x0001
 #define VTPCI_FLAG_NO_MSIX		0x0002
 #define VTPCI_FLAG_MODERN		0x0004
+#define VTPCI_FLAG_MSIX_ENABLED		0x0008
 #define VTPCI_FLAG_INTX			0x1000
 #define VTPCI_FLAG_MSI			0x2000
 #define VTPCI_FLAG_MSIX			0x4000
@@ -94,7 +102,7 @@ vtpci_is_msix_available(struct vtpci_common *cn)
 static inline bool
 vtpci_is_msix_enabled(struct vtpci_common *cn)
 {
-	return ((cn->vtpci_flags & VTPCI_FLAG_MSIX) != 0);
+	return ((cn->vtpci_flags & VTPCI_FLAG_MSIX_ENABLED) != 0);
 }
 
 static inline bool
@@ -124,7 +132,8 @@ int	vtpci_write_ivar(struct vtpci_common *cn, int index, uintptr_t value);
 
 int	vtpci_alloc_virtqueues(struct vtpci_common *cn, int nvqs,
 	    struct vq_alloc_info *vq_info);
-int	vtpci_setup_interrupts(struct vtpci_common *cn, enum intr_type type);
+void	vtpci_free_interrupts(struct vtpci_common *cn);
+int	vtpci_setup_interrupts(struct vtpci_common *cn, int type);
 void	vtpci_release_child_resources(struct vtpci_common *cn);
 
 #endif /* _VIRTIO_PCI_H */
