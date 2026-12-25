@@ -1034,9 +1034,10 @@ static driver_t isa_driver = {
 };
 
 /*
- * ISA can be attached to a PCI-ISA bridge or directly to the nexus.
+ * legacy_attach() creates isa0 when there is no PCI-ISA bridge.
  */
 DRIVER_MODULE(isa, isab, isa_driver, isa_devclass, NULL, NULL);
+DRIVER_MODULE(isa, legacy, isa_driver, isa_devclass, NULL, NULL);
 MODULE_VERSION(isa, 1);
 
 /*
