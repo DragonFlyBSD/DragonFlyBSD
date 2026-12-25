@@ -25,7 +25,7 @@
 .\"
 .\" $FreeBSD: src/share/man/man4/ichwd.4,v 1.5 2011/05/22 14:03:30 uqs Exp
 .\"
-.Dd May 3, 2012
+.Dd December 24, 2026
 .Dt ICHWD 4
 .Os
 .Sh NAME
@@ -51,11 +51,17 @@ The
 driver provides
 .Xr watchdog 4
 support for the watchdog interrupt timer present on
-all Intel ICH motherboard chipsets.
+supported Intel ICH and PCH chipsets.
+The driver locates the timer through the LPC bridge or the SMBus
+controller, including TCO versions 4 and 6.
 .Pp
-The ICH WDT counts down in ticks of approximately 0.6 seconds; the
-exact value depends on hardware quality and environmental factors.
-Supported watchdog intervals range from 2 to 63 ticks.
+The timer uses 0.6 second ticks, except for TCO version 3 which uses
+one second ticks.
+The maximum period is 37 seconds for version 1, 1023 seconds for
+version 3, and 613 seconds for versions 2, 4 and 6.
+Set
+.Va kern.watchdog.period
+to zero to stop the timer before entering the kernel debugger.
 .Pp
 Note that on some ICH-based systems, the WDT may be present but
 disabled, either in hardware or by the BIOS.
