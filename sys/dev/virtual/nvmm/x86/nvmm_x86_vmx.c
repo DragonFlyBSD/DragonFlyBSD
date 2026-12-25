@@ -1475,6 +1475,18 @@ vmx_inkernel_handle_cpuid(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 		cpudata->gprs[NVMM_X64_GPR_RDX] = 0;
 		break;
 	case 0x00000015: /* TSC and Nominal Core Crystal Clock Information */
+		/*
+		 * Linux sets its local APIC timer to the host's crystal clock
+		 * when this leaf has one, but the virtual machine monitor
+		 * emulates that timer at a rate of its own: the guest's timers
+		 * then fire far too early, again and again. Report no crystal,
+		 * so the guest measures the timer instead.
+		 */
+		cpudata->gprs[NVMM_X64_GPR_RAX] = 0;
+		cpudata->gprs[NVMM_X64_GPR_RBX] = 0;
+		cpudata->gprs[NVMM_X64_GPR_RCX] = 0;
+		cpudata->gprs[NVMM_X64_GPR_RDX] = 0;
+		break;
 	case 0x00000016: /* Processor Frequency Information */
 		break;
 
