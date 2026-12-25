@@ -1456,6 +1456,19 @@ struct	futimesat_args {
 	const char *	path;	char path_[PAD_(const char *)];
 	const struct timeval *	tptr;	char tptr_[PAD_(const struct timeval *)];
 };
+struct	recvmmsg_args {
+	int	s;	char s_[PAD_(int)];
+	struct mmsghdr *	mmsg;	char mmsg_[PAD_(struct mmsghdr *)];
+	unsigned int	vlen;	char vlen_[PAD_(unsigned int)];
+	int	flags;	char flags_[PAD_(int)];
+	const struct timespec *	timeout;	char timeout_[PAD_(const struct timespec *)];
+};
+struct	sendmmsg_args {
+	int	s;	char s_[PAD_(int)];
+	struct mmsghdr *	mmsg;	char mmsg_[PAD_(struct mmsghdr *)];
+	unsigned int	vlen;	char vlen_[PAD_(unsigned int)];
+	int	flags;	char flags_[PAD_(int)];
+};
 
 #undef PAD_
 
@@ -1785,6 +1798,8 @@ int	sys_fexecve (struct sysmsg *sysmsg, const struct fexecve_args *);
 int	sys_posix_fallocate (struct sysmsg *sysmsg, const struct posix_fallocate_args *);
 int	sys_fdatasync (struct sysmsg *sysmsg, const struct fdatasync_args *);
 int	sys_futimesat (struct sysmsg *sysmsg, const struct futimesat_args *);
+int	sys_recvmmsg (struct sysmsg *sysmsg, const struct recvmmsg_args *);
+int	sys_sendmmsg (struct sysmsg *sysmsg, const struct sendmmsg_args *);
 
 #endif /* _KERNEL */
 

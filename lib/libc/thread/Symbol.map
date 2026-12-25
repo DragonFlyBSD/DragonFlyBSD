@@ -192,8 +192,10 @@ DFprivate_1.0 {
     __read;
     __readv;
     __recvfrom;
+    __recvmmsg;
     __recvmsg;
     __select;
+    __sendmmsg;
     __sendmsg;
     __sendto;
     __sigtimedwait;

@@ -273,9 +273,10 @@
  * 600524 - add KERN_TRY_AGAIN_USER to <vm/vm_param.h>
  * 600600 - 6.6 release
  * 600700 - 6.7 development
+ * 600701 - add sendmmsg() and recvmmsg()
  */
 #undef __DragonFly_version
-#define __DragonFly_version 600700	/* propagated to newvers */
+#define __DragonFly_version 600701	/* propagated to newvers */
 
 #include <sys/_null.h>
 

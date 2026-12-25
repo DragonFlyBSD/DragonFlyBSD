@@ -101,7 +101,7 @@ SYSCTL_INT(_kern_ipc, OID_AUTO, soaccept_reuse, CTLFLAG_RW,
  * NOTE: Caller always retries whatever operation it was waiting on.
  */
 int
-ssb_wait(struct signalsockbuf *ssb)
+ssb_wait_timo(struct signalsockbuf *ssb, int timo)
 {
 	uint32_t flags;
 	int pflags;
@@ -134,11 +134,17 @@ ssb_wait(struct signalsockbuf *ssb)
 		if (atomic_cmpset_int(&ssb->ssb_flags, flags,
 				      flags | SSB_WAIT)) {
 			error = tsleep(&ssb->ssb_cc, pflags | PINTERLOCKED,
-				       "sbwait", ssb->ssb_timeo);
+				       "sbwait", timo);
 			break;
 		}
 	}
 	return (error);
+}
+
+int
+ssb_wait(struct signalsockbuf *ssb)
+{
+	return (ssb_wait_timo(ssb, ssb->ssb_timeo));
 }
 
 /*
