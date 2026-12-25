@@ -328,6 +328,7 @@ typedef struct scr_stat {
 	int		splash_save_status;	/* saved status for splash scr*/
 	int		queue_update_td;
 	struct thread	*asynctd;
+	int		resizing;		/* interlocked with console writers */
 #ifdef _SCR_MD_STAT_DECLARED_
 	scr_md_stat_t	md;			/* machine dependent vars */
 #endif
@@ -592,6 +593,8 @@ int		sc_render_add(sc_renderer_t *rndr);
 int		sc_render_remove(sc_renderer_t *rndr);
 sc_rndr_sw_t	*sc_render_match(scr_stat *scp, char *name, int model);
 void		sc_update_render(scr_stat *scp);
+void		sc_hold_output(scr_stat *scp);
+void		sc_resume_output(scr_stat *scp);
 
 /* scvtb.c */
 void		sc_vtb_init(sc_vtb_t *vtb, int type, int cols, int rows, 

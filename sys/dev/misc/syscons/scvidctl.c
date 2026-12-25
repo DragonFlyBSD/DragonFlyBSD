@@ -860,9 +860,7 @@ sc_update_render(scr_stat *scp)
 	sc_term_sw_t *sw;
 	struct tty *tp;
 	int prev_ysize, new_ysize;
-#ifndef SC_NO_HISTORY
 	int old_xpos, old_ypos;
-#endif
 	int error;
 
 	sw = scp->tsw;
@@ -902,14 +900,12 @@ sc_update_render(scr_stat *scp)
 		crit_exit();
 		return;
 	}
+	sc_hold_output(scp);
+	old_xpos = scp->xpos;
+	old_ypos = scp->ypos;
 	new_ysize = 0;
 #ifndef SC_NO_HISTORY
-	old_xpos = old_ypos = 0;
 	if (scp->history != NULL) {
-		if (scp->xsize > 0) {
-			old_xpos = scp->xpos;
-			old_ypos = scp->ypos;
-		}
 		sc_hist_save(scp);
 		new_ysize = sc_vtb_rows(scp->history);
 	}
@@ -944,13 +940,16 @@ sc_update_render(scr_stat *scp)
 	sc_alloc_cut_buffer(scp, FALSE);
 #endif
 #ifndef SC_NO_HISTORY
-	sc_alloc_history_buffer(scp, new_ysize, prev_ysize, FALSE);
-	if (scp->history != NULL) {
+	if (sc_alloc_history_buffer(scp, new_ysize, prev_ysize, TRUE) &&
+	    scp->history && sc_vtb_cols(scp->history) != scp->xsize)
+		sc_free_history_buffer(scp, prev_ysize);
+	if (scp->history != NULL)
 		sc_hist_getback(scp, prev_ysize);
-		sc_move_cursor(scp, old_xpos, old_ypos);
-	}
 #endif
+	sc_move_cursor(scp, old_xpos, old_ypos);
+	scp->cursor_oldpos = scp->cursor_pos;
 	crit_exit();
+	sc_resume_output(scp);
 	tp = VIRTUAL_TTY(scp->sc, scp->index);
 	if (tp == NULL)
 		return;
