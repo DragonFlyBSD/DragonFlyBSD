@@ -58,7 +58,7 @@
 
 #include <dev/virtual/virtio/legacy/virtio/virtio.h>
 #include <dev/virtual/virtio/legacy/virtio/virtqueue.h>
-#include <dev/virtual/virtio/scsi/virtio_scsi_legacy.h>
+#include <dev/virtual/virtio/scsi/virtio_scsi.h>
 #include <dev/virtual/virtio/scsi/virtio_scsivar.h>
 
 static int	vtscsi_modevent(module_t, int, void *);
