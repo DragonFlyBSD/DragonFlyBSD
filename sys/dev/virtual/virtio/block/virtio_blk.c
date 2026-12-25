@@ -406,6 +406,7 @@ vtblk_detach(device_t dev)
 	vtblk_drain(sc);
 	if (sc->cdev != NULL) {
 		disk_destroy(&sc->vtblk_disk);
+		devstat_remove_entry(&sc->stats);
 		sc->cdev = NULL;
 	}
 
