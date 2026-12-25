@@ -1,0 +1,14 @@
+IRQ 4 nested-dispatch reproducer
+================================
+
+This module is a QEMU-only reproducer for recursive dispatch of the sio0
+console interrupt on DragonFly/pc64. It deliberately produces enough serial
+output to make IRQ 4 re-enter the interrupt return path. The unguarded kernel
+can exhaust the 16 KiB ithread stack and report a double fault on another CPU.
+
+Build it against the kernel source tree with the normal kernel-module make
+rules. Boot an eight-vCPU guest with sio0 as the console and load
+serialburst.ko. The module prints SERIALBURST begin and SERIALBURST done.
+
+This test can panic a guest running an unpatched kernel. Do not load it on a
+production host.
