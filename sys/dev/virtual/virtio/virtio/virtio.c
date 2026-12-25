@@ -34,18 +34,17 @@
 #include <sys/module.h>
 #include <sys/sbuf.h>
 
-#include <machine/bus.h>
-#include <machine/resource.h>
 #include <sys/bus.h>
 #include <sys/rman.h>
 
-#include <dev/virtio/virtio.h>
-#include <dev/virtio/virtio_config.h>
-#include <dev/virtio/virtqueue.h>
+#include <machine/atomic.h>
+
+#include <dev/virtual/virtio/virtio/virtio.h>
+#include <dev/virtual/virtio/virtio/virtio_config.h>
+#include <dev/virtual/virtio/virtio/virtqueue.h>
 
 #include "virtio_bus_if.h"
 
-static int virtio_modevent(module_t, int, void *);
 static const char *virtio_feature_name(uint64_t, struct virtio_feature_desc *);
 
 static struct virtio_ident {
@@ -99,7 +98,7 @@ static struct virtio_feature_desc virtio_common_feature_desc[] = {
 	{ 0, NULL }
 };
 
-SYSCTL_NODE(_hw, OID_AUTO, virtio, CTLFLAG_RD | CTLFLAG_MPSAFE, 0,
+SYSCTL_NODE(_hw, OID_AUTO, virtio, CTLFLAG_RD, 0,
     "VirtIO driver parameters");
 
 const char *
@@ -179,7 +178,7 @@ virtio_describe(device_t dev, const char *msg, uint64_t features,
 	char *buf;
 	int error;
 
-	if ((buf = malloc(1024, M_TEMP, M_NOWAIT)) == NULL) {
+	if ((buf = kmalloc(1024, M_TEMP, M_NOWAIT)) == NULL) {
 		error = ENOMEM;
 		goto out;
 	}
@@ -192,7 +191,7 @@ virtio_describe(device_t dev, const char *msg, uint64_t features,
 		device_printf(dev, "%s\n", sbuf_data(&sb));
 
 	sbuf_delete(&sb);
-	free(buf, M_TEMP);
+	kfree(buf, M_TEMP);
 
 out:
 	if (error != 0) {
@@ -286,10 +285,16 @@ virtio_alloc_virtqueues(device_t dev, int nvqs,
 }
 
 int
-virtio_setup_intr(device_t dev, enum intr_type type)
+virtio_setup_intr(device_t dev, int type)
 {
 
 	return (VIRTIO_BUS_SETUP_INTR(device_get_parent(dev), type));
+}
+
+void
+virtio_teardown_intr(device_t dev)
+{
+	VIRTIO_BUS_TEARDOWN_INTR(device_get_parent(dev));
 }
 
 bool
@@ -366,31 +371,44 @@ virtio_child_pnpinfo(device_t busdev __unused, device_t child, struct sbuf *sb)
 	return (0);
 }
 
-static int
-virtio_modevent(module_t mod, int type, void *unused)
-{
-	int error;
-
-	switch (type) {
-	case MOD_LOAD:
-	case MOD_QUIESCE:
-	case MOD_UNLOAD:
-	case MOD_SHUTDOWN:
-		error = 0;
-		break;
-	default:
-		error = EOPNOTSUPP;
-		break;
-	}
-
-	return (error);
-}
-
 static moduledata_t virtio_mod = {
 	"virtio",
-	virtio_modevent,
-	0
+	NULL,
+	NULL
 };
 
-DECLARE_MODULE(virtio, virtio_mod, SI_SUB_DRIVERS, SI_ORDER_FIRST);
+DECLARE_MODULE(virtio, virtio_mod, SI_SUB_DRIVERS, SI_ORDER_EARLIER);
 MODULE_VERSION(virtio, 1);
+
+/* Do not touch the counter after dropping the last callback reference. */
+#define VIRTIO_INTR_STOPPED	0x80000000U
+
+bool
+virtio_intr_enter(struct virtio_intr *intr)
+{
+	if ((atomic_fetchadd_int(&intr->state, 1) & VIRTIO_INTR_STOPPED) == 0)
+		return (true);
+	virtio_intr_leave(intr);
+	return (false);
+}
+
+void
+virtio_intr_leave(struct virtio_intr *intr)
+{
+	if (atomic_fetchadd_int(&intr->state, -1) == VIRTIO_INTR_STOPPED + 1)
+		wakeup(intr);
+}
+
+void
+virtio_intr_teardown(struct virtio_intr *intr, device_t dev,
+    struct resource *irq, void *handler)
+{
+	atomic_set_int(&intr->state, VIRTIO_INTR_STOPPED);
+	bus_teardown_intr(dev, irq, handler);
+	while (atomic_load_acq_int(&intr->state) != VIRTIO_INTR_STOPPED) {
+		tsleep_interlock(intr, 0);
+		if (atomic_load_acq_int(&intr->state) != VIRTIO_INTR_STOPPED)
+			tsleep(intr, PINTERLOCKED, "vtirq", hz / 10);
+	}
+	intr->state = 0;
+}

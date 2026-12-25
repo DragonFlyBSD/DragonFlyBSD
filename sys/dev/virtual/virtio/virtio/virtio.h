@@ -29,9 +29,9 @@
 #ifndef _VIRTIO_H_
 #define _VIRTIO_H_
 
-#include <dev/virtio/virtio_endian.h>
-#include <dev/virtio/virtio_ids.h>
-#include <dev/virtio/virtio_config.h>
+#include <dev/virtual/virtio/virtio/virtio_endian.h>
+#include <dev/virtual/virtio/virtio/virtio_ids.h>
+#include <dev/virtual/virtio/virtio/virtio_config.h>
 
 #ifdef _KERNEL
 
@@ -54,7 +54,7 @@ struct vq_alloc_info;
  * VirtIO instance variables indices.
  */
 enum {
-	VIRTIO_IVAR_DEVTYPE = BUS_IVARS_PRIVATE,
+	VIRTIO_IVAR_DEVTYPE = 0,
 	VIRTIO_IVAR_FEATURE_DESC,
 	VIRTIO_IVAR_VENDOR,
 	VIRTIO_IVAR_DEVICE,
@@ -68,25 +68,19 @@ struct virtio_feature_desc {
 	const char	*vfd_str;
 };
 
-#define VIRTIO_DRIVER_MODULE(name, driver, evh, arg)			\
-	DRIVER_MODULE(name, virtio_mmio, driver, evh, arg);		\
-	DRIVER_MODULE(name, virtio_pci, driver, evh, arg)
+#define VIRTIO_DRIVER_MODULE(name, driver, devclass, evh, arg)		\
+	DRIVER_MODULE(name, virtio_mmio, driver, devclass, evh, arg);	\
+	DRIVER_MODULE(name, virtio_pci, driver, devclass, evh, arg)
 
-struct virtio_pnp_match {
-	uint32_t	 device_type;
-	const char	*description;
+/* Drain callbacks that were running when the bus removed the handler. */
+struct virtio_intr {
+	volatile u_int	state;
 };
-#define VIRTIO_SIMPLE_PNPINFO(driver, devtype, desc)			\
-	static const struct virtio_pnp_match driver ## _match = {	\
-		.device_type = devtype,					\
-		.description = desc,					\
-	};								\
-	MODULE_PNP_INFO("U32:device_type;D:#", virtio_mmio, driver,	\
-	    &driver ## _match, 1);					\
-	MODULE_PNP_INFO("U32:device_type;D:#", virtio_pci, driver,	\
-	    &driver ## _match, 1)
-#define VIRTIO_SIMPLE_PROBE(dev, driver)				\
-	(virtio_simple_probe(dev, &driver ## _match))
+
+bool	 virtio_intr_enter(struct virtio_intr *);
+void	 virtio_intr_leave(struct virtio_intr *);
+void	 virtio_intr_teardown(struct virtio_intr *, device_t,
+	     struct resource *, void *);
 
 const char *virtio_device_name(uint16_t devid);
 void	 virtio_describe(device_t dev, const char *msg,
@@ -107,7 +101,8 @@ uint64_t virtio_negotiate_features(device_t dev, uint64_t child_features);
 int	 virtio_finalize_features(device_t dev);
 int	 virtio_alloc_virtqueues(device_t dev, int nvqs,
 	     struct vq_alloc_info *info);
-int	 virtio_setup_intr(device_t dev, enum intr_type type);
+int	 virtio_setup_intr(device_t dev, int type);
+void	 virtio_teardown_intr(device_t dev);
 bool	 virtio_with_feature(device_t dev, uint64_t feature);
 void	 virtio_stop(device_t dev);
 int	 virtio_config_generation(device_t dev);
@@ -177,16 +172,6 @@ __CONCAT(virtio_set_,name)(device_t dev, void *val)			\
 VIRTIO_WRITE_IVAR(feature_desc,	VIRTIO_IVAR_FEATURE_DESC);
 
 #undef VIRTIO_WRITE_IVAR
-
-static inline int
-virtio_simple_probe(device_t dev, const struct virtio_pnp_match *match)
-{
-
-	if (virtio_get_device_type(dev) != match->device_type)
-		return (ENXIO);
-	device_set_desc(dev, match->description);
-	return (BUS_PROBE_DEFAULT);
-}
 
 #endif /* _KERNEL */
 

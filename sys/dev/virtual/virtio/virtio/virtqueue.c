@@ -35,29 +35,28 @@
 #include <sys/systm.h>
 #include <sys/kernel.h>
 #include <sys/malloc.h>
-#include <sys/mutex.h>
-#include <sys/sdt.h>
 #include <sys/sglist.h>
 #include <vm/vm.h>
 #include <vm/pmap.h>
 
 #include <machine/cpu.h>
-#include <machine/bus.h>
 #include <machine/atomic.h>
-#include <machine/resource.h>
+#include <machine/cpufunc.h>
 #include <sys/bus.h>
 #include <sys/rman.h>
 
-#include <dev/virtio/virtio.h>
-#include <dev/virtio/virtqueue.h>
-#include <dev/virtio/virtio_ring.h>
+#include <dev/virtual/virtio/virtio/virtio.h>
+#include <dev/virtual/virtio/virtio/virtqueue.h>
+#include <dev/virtual/virtio/virtio/virtio_ring.h>
 
 #include "virtio_bus_if.h"
 
+#define mb()	cpu_mfence()
+#define rmb()	cpu_lfence()
+#define wmb()	cpu_sfence()
+
 struct virtqueue {
 	device_t		 vq_dev;
-	struct mtx		 vq_ring_mtx;
-	struct mtx		 vq_indirect_mtx;
 	uint16_t		 vq_queue_index;
 	uint16_t		 vq_nentries;
 	uint32_t		 vq_flags;
@@ -145,10 +144,6 @@ static int	vq_ring_must_notify_host(struct virtqueue *);
 static void	vq_ring_notify_host(struct virtqueue *);
 static void	vq_ring_free_chain(struct virtqueue *, uint16_t);
 
-SDT_PROVIDER_DEFINE(virtqueue);
-SDT_PROBE_DEFINE6(virtqueue, , enqueue_segments, entry, "struct virtqueue *",
-    "struct vring_desc *", "uint16_t", "struct sglist *", "int", "int");
-SDT_PROBE_DEFINE1(virtqueue, , enqueue_segments, return, "uint16_t");
 
 #define vq_modern(_vq) 		(((_vq)->vq_flags & VIRTQUEUE_FLAG_MODERN) != 0)
 #define vq_htog16(_vq, _val) 	virtio_htog16(vq_modern(_vq), _val)
@@ -202,7 +197,7 @@ virtqueue_alloc(device_t dev, uint16_t queue, uint16_t size,
 		return (EINVAL);
 	}
 
-	vq = malloc(sizeof(struct virtqueue) +
+	vq = kmalloc(sizeof(struct virtqueue) +
 	    size * sizeof(struct vq_desc_extra), M_DEVBUF, M_NOWAIT | M_ZERO);
 	if (vq == NULL) {
 		device_printf(dev, "cannot allocate virtqueue\n");
@@ -226,22 +221,16 @@ virtqueue_alloc(device_t dev, uint16_t queue, uint16_t size,
 
 	vq->vq_ring_size = round_page(vring_size(size, align));
 
-	mtx_init(&vq->vq_ring_mtx, device_get_nameunit(dev),
-	    "VirtIO Queue Lock", MTX_DEF);
-
 	error = bus_dma_tag_create(
 	    bus_get_dma_tag(dev),			/* parent */
 	    align,					/* alignment */
 	    0,						/* boundary */
-	    BUS_SPACE_MAXADDR,				/* lowaddr */
+	    highaddr,					/* lowaddr */
 	    BUS_SPACE_MAXADDR,				/* highaddr */
-	    NULL, NULL,					/* filter, filterarg */
 	    vq->vq_ring_size,				/* max request size */
 	    1,						/* max # segments */
 	    vq->vq_ring_size,				/* maxsegsize */
 	    BUS_DMA_COHERENT,				/* flags */
-	    busdma_lock_mutex,				/* lockfunc */
-	    &vq->vq_ring_mtx,				/* lockarg */
 	    &vq->vq_ring_dmat);
 	if (error) {
 		device_printf(dev, "cannot create bus_dma_tag\n");
@@ -275,6 +264,9 @@ virtqueue_alloc(device_t dev, uint16_t queue, uint16_t size,
 	    vq->vq_ring_mem, vq->vq_ring_size, virtqueue_ring_load_callback,
 	    vq, BUS_DMA_NOWAIT);
 	if (error) {
+		bus_dmamem_free(vq->vq_ring_dmat, vq->vq_ring_mem,
+		    vq->vq_ring_mapp);
+		vq->vq_ring_mem = NULL;
 		device_printf(dev, "vq->vq_ring_mapp load failed\n");
 		goto fail;
 	}
@@ -335,23 +327,17 @@ virtqueue_init_indirect(struct virtqueue *vq, int indirect_size)
 	vq->vq_indirect_mem_size = size;
 	vq->vq_flags |= VIRTQUEUE_FLAG_INDIRECT;
 
-	mtx_init(&vq->vq_indirect_mtx, device_get_nameunit(dev),
-	    "VirtIO Indirect Queue Lock", MTX_DEF);
-
 	align = size;
 	error = bus_dma_tag_create(
 	    bus_get_dma_tag(dev),			/* parent */
-	    roundup_pow_of_two(align),			/* alignment */
+	    (1U << fls(align - 1)),		/* alignment */
 	    0,						/* boundary */
 	    BUS_SPACE_MAXADDR,				/* lowaddr */
 	    BUS_SPACE_MAXADDR,				/* highaddr */
-	    NULL, NULL,					/* filter, filterarg */
 	    size,					/* max request size */
 	    1,						/* max # segments */
 	    size,					/* maxsegsize */
 	    BUS_DMA_COHERENT,				/* flags */
-	    busdma_lock_mutex,				/* lockfunc */
-	    &vq->vq_indirect_mtx,			/* lockarg */
 	    &vq->vq_indirect_dmat);
 	if (error) {
 		device_printf(dev, "cannot create indirect bus_dma_tag\n");
@@ -374,16 +360,13 @@ virtqueue_init_indirect(struct virtqueue *vq, int indirect_size)
 		    (void **)&dxp->indirect,
 		    BUS_DMA_NOWAIT | BUS_DMA_ZERO | BUS_DMA_COHERENT,
 		    &dxp->mapp);
-		if (error) {
-			panic("dxp->mapp alloc failed\n");
+		if (error)
 			return (error);
-		}
 
 		error = bus_dmamap_load(vq->vq_indirect_dmat, dxp->mapp,
 		    dxp->indirect, size, virtqueue_indirect_load_callback, dxp,
 		    BUS_DMA_NOWAIT);
 		if (error) {
-			panic("dxp->mapp load failed\n");
 			bus_dmamem_free(vq->vq_indirect_dmat, dxp->indirect,
 			    dxp->mapp);
 			dxp->indirect = NULL;
@@ -414,6 +397,10 @@ virtqueue_free_indirect(struct virtqueue *vq)
 		dxp->indirect_paddr = 0;
 	}
 
+	if (vq->vq_indirect_dmat != NULL) {
+		bus_dma_tag_destroy(vq->vq_indirect_dmat);
+		vq->vq_indirect_dmat = NULL;
+	}
 	vq->vq_flags &= ~VIRTQUEUE_FLAG_INDIRECT;
 	vq->vq_indirect_mem_size = 0;
 }
@@ -497,7 +484,7 @@ virtqueue_free(struct virtqueue *vq)
 		bus_dma_tag_destroy(vq->vq_ring_dmat);
 	}
 
-	free(vq, M_DEVBUF);
+	kfree(vq, M_DEVBUF);
 }
 
 vm_paddr_t
@@ -529,6 +516,12 @@ virtqueue_index(struct virtqueue *vq)
 {
 
 	return (vq->vq_queue_index);
+}
+
+int
+virtqueue_max_segments(struct virtqueue *vq)
+{
+	return (MAX(vq->vq_nentries, vq->vq_max_indirect_size));
 }
 
 int
@@ -755,7 +748,7 @@ virtqueue_poll(struct virtqueue *vq, uint32_t *len)
 	void *cookie;
 
 	while ((cookie = virtqueue_dequeue(vq, len)) == NULL) {
-		cpu_spinwait();
+		cpu_pause();
 	}
 
 	return (cookie);
@@ -791,7 +784,7 @@ virtqueue_dump(struct virtqueue *vq)
 	if (vq == NULL)
 		return;
 
-	printf("VQ: %s - size=%d; free=%d; used=%d; queued=%d; "
+	kprintf("VQ: %s - size=%d; free=%d; used=%d; queued=%d; "
 	    "desc_head_idx=%d; avail.idx=%d; used_cons_idx=%d; "
 	    "used.idx=%d; used_event_idx=%d; avail.flags=0x%x; used.flags=0x%x\n",
 	    vq->vq_name, vq->vq_nentries, vq->vq_free_cnt, virtqueue_nused(vq),
@@ -859,9 +852,6 @@ vq_ring_enqueue_segments(struct virtqueue *vq, struct vring_desc *desc,
 	int i, needed;
 	uint16_t idx;
 
-	SDT_PROBE6(virtqueue, , enqueue_segments, entry, vq, desc, head_idx,
-	    sg, readable, writable);
-
 	needed = readable + writable;
 
 	for (i = 0, idx = head_idx, seg = sg->sg_segs;
@@ -881,7 +871,6 @@ vq_ring_enqueue_segments(struct virtqueue *vq, struct vring_desc *desc,
 			dp->flags |= vq_gtoh16(vq, VRING_DESC_F_WRITE);
 	}
 
-	SDT_PROBE1(virtqueue, , enqueue_segments, return, idx);
 	return (idx);
 }
 

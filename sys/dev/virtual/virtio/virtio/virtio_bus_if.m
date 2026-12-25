@@ -25,7 +25,6 @@
 #
 
 #include <sys/bus.h>
-#include <machine/bus.h>
 
 INTERFACE virtio_bus;
 
@@ -69,7 +68,12 @@ METHOD int alloc_virtqueues {
 
 METHOD int setup_intr {
 	device_t	dev;
-	enum intr_type	type;
+	int		type;
+};
+
+# Drain callbacks before the child releases their arguments.
+METHOD void teardown_intr {
+	device_t	dev;
 };
 
 METHOD void stop {
@@ -108,4 +112,3 @@ METHOD void write_device_config {
 	const void	*src;
 	int		len;
 };
-
