@@ -41,8 +41,8 @@
 
 #include <sys/rman.h>
 
-#include <dev/virtual/virtio/virtio/virtio.h>
-#include <dev/virtual/virtio/virtio/virtqueue.h>
+#include <dev/virtual/virtio/legacy/virtio/virtio.h>
+#include <dev/virtual/virtio/legacy/virtio/virtqueue.h>
 #include "virtio_pci.h"
 #include "virtio_bus_if.h"
 

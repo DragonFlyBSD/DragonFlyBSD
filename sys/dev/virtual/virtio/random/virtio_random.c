@@ -40,8 +40,8 @@
 #include <sys/systm.h>
 #include <sys/bus.h>
 
-#include <dev/virtual/virtio/virtio/virtio.h>
-#include <dev/virtual/virtio/virtio/virtqueue.h>
+#include <dev/virtual/virtio/legacy/virtio/virtio.h>
+#include <dev/virtual/virtio/legacy/virtio/virtqueue.h>
 
 struct vtrnd_softc {
 	device_t		 vtrnd_dev;

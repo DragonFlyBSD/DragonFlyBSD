@@ -68,8 +68,8 @@
 #include <netinet/udp.h>
 #include <netinet/tcp.h>
 
-#include <dev/virtual/virtio/virtio/virtio.h>
-#include <dev/virtual/virtio/virtio/virtqueue.h>
+#include <dev/virtual/virtio/legacy/virtio/virtio.h>
+#include <dev/virtual/virtio/legacy/virtio/virtqueue.h>
 #include <dev/virtual/virtio/net/virtio_net.h>
 #include <dev/virtual/virtio/net/if_vtnetvar.h>
 

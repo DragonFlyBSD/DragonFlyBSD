@@ -82,8 +82,8 @@
 #include <sys/bus.h>
 #include <sys/rman.h>
 
-#include <dev/virtual/virtio/virtio/virtio.h>
-#include <dev/virtual/virtio/virtio/virtqueue.h>
+#include <dev/virtual/virtio/legacy/virtio/virtio.h>
+#include <dev/virtual/virtio/legacy/virtio/virtqueue.h>
 #include <dev/virtual/virtio/balloon/virtio_balloon.h>
 
 struct vtballoon_softc {

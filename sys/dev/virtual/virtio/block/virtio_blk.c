@@ -43,9 +43,9 @@
 #include <sys/disk.h>
 #include <sys/devicestat.h>
 
-#include <dev/virtual/virtio/virtio/virtio.h>
-#include <dev/virtual/virtio/virtio/virtqueue.h>
-#include "virtio_blk.h"
+#include <dev/virtual/virtio/legacy/virtio/virtio.h>
+#include <dev/virtual/virtio/legacy/virtio/virtqueue.h>
+#include "virtio_blk_legacy.h"
 
 struct vtblk_request {
 	struct virtio_blk_outhdr	 vbr_hdr __aligned(16);

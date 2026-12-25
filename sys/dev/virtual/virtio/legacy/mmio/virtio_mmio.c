@@ -46,8 +46,8 @@
  * bus_alloc_resource_any(), SYS_RES_*) come from <sys/bus.h> + <sys/rman.h>;
  * unlike FreeBSD there is no <machine/bus.h>/<machine/resource.h> on x86_64.
  */
-#include <dev/virtual/virtio/virtio/virtio.h>
-#include <dev/virtual/virtio/virtio/virtqueue.h>
+#include <dev/virtual/virtio/legacy/virtio/virtio.h>
+#include <dev/virtual/virtio/legacy/virtio/virtqueue.h>
 #include "virtio_mmio.h"
 #include "virtio_bus_if.h"
 

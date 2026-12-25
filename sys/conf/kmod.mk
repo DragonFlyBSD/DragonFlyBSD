@@ -314,7 +314,7 @@ MFILES?= \
 	dev/sound/pcm/feeder_if.m \
 	dev/sound/pcm/mixer_if.m \
 	dev/video/video/video_if.m \
-	dev/virtual/virtio/virtio/virtio_bus_if.m \
+	dev/virtual/virtio/legacy/virtio/virtio_bus_if.m \
 	kern/bus_if.m \
 	kern/cpu_if.m \
 	kern/device_if.m \
