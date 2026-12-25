@@ -1942,10 +1942,12 @@ vtnet_tx_offload(struct vtnet_softc *sc, struct mbuf *m,
 		return (m);
 	}
 
-	if (m->m_pkthdr.csum_flags & VTNET_CSUM_OFFLOAD) {
+	/* tcp_output sets CSUM_TSO alone and does not set csum_data. */
+	if (m->m_pkthdr.csum_flags & (VTNET_CSUM_OFFLOAD | CSUM_TSO)) {
 		hdr->flags |= VIRTIO_NET_HDR_F_NEEDS_CSUM;
 		hdr->csum_start = csum_start;
-		hdr->csum_offset = m->m_pkthdr.csum_data;
+		hdr->csum_offset = (m->m_pkthdr.csum_flags & CSUM_TSO) ?
+		    offsetof(struct tcphdr, th_sum) : m->m_pkthdr.csum_data;
 
 		sc->vtnet_stats.tx_csum_offloaded++;
 	}
