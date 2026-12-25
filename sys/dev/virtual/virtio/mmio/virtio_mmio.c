@@ -46,21 +46,25 @@
 #include <sys/rman.h>
 #include <sys/endian.h>
 
-#include <machine/bus.h>
-#include <machine/resource.h>
+#include <machine/atomic.h>
+#include <machine/cpu.h>
 
-#include <dev/virtio/virtio.h>
-#include <dev/virtio/virtqueue.h>
-#include <dev/virtio/mmio/virtio_mmio.h>
+#include <dev/virtual/virtio/virtio/virtio.h>
+#include <dev/virtual/virtio/virtio/virtqueue.h>
+#include <dev/virtual/virtio/mmio/virtio_mmio.h>
 
 #include "virtio_bus_if.h"
 #include "virtio_if.h"
+
+#define VTMMIO_QUEUE_PFN_MAX	(((vm_paddr_t)1 << (32 + PAGE_SHIFT)) - 1)
+#define VTMMIO_MAX_VQ_SIZE	32768
 
 struct vtmmio_virtqueue {
 	struct virtqueue	*vtv_vq;
 	int			 vtv_no_intr;
 };
 
+static void	vtmmio_teardown_intr(device_t);
 static int	vtmmio_detach(device_t);
 static int	vtmmio_suspend(device_t);
 static int	vtmmio_resume(device_t);
@@ -76,7 +80,7 @@ static void	vtmmio_set_virtqueue(struct vtmmio_softc *sc,
 		    struct virtqueue *vq, uint32_t size);
 static int	vtmmio_alloc_virtqueues(device_t, int,
 		    struct vq_alloc_info *);
-static int	vtmmio_setup_intr(device_t, enum intr_type);
+static int	vtmmio_setup_intr(device_t, int);
 static void	vtmmio_stop(device_t);
 static int	vtmmio_reinit(device_t, uint64_t);
 static void	vtmmio_reinit_complete(device_t);
@@ -117,6 +121,7 @@ static void	vtmmio_vq_intr(void *);
 
 static device_method_t vtmmio_methods[] = {
 	/* Device interface. */
+	DEVMETHOD(device_probe,			  vtmmio_probe),
 	DEVMETHOD(device_attach,		  vtmmio_attach),
 	DEVMETHOD(device_detach,		  vtmmio_detach),
 	DEVMETHOD(device_suspend,		  vtmmio_suspend),
@@ -126,7 +131,6 @@ static device_method_t vtmmio_methods[] = {
 	/* Bus interface. */
 	DEVMETHOD(bus_driver_added,		  vtmmio_driver_added),
 	DEVMETHOD(bus_child_detached,		  vtmmio_child_detached),
-	DEVMETHOD(bus_child_pnpinfo,		  virtio_child_pnpinfo),
 	DEVMETHOD(bus_read_ivar,		  vtmmio_read_ivar),
 	DEVMETHOD(bus_write_ivar,		  vtmmio_write_ivar),
 
@@ -136,6 +140,7 @@ static device_method_t vtmmio_methods[] = {
 	DEVMETHOD(virtio_bus_with_feature,	  vtmmio_with_feature),
 	DEVMETHOD(virtio_bus_alloc_virtqueues,	  vtmmio_alloc_virtqueues),
 	DEVMETHOD(virtio_bus_setup_intr,	  vtmmio_setup_intr),
+	DEVMETHOD(virtio_bus_teardown_intr,	  vtmmio_teardown_intr),
 	DEVMETHOD(virtio_bus_stop,		  vtmmio_stop),
 	DEVMETHOD(virtio_bus_reinit,		  vtmmio_reinit),
 	DEVMETHOD(virtio_bus_reinit_complete,	  vtmmio_reinit_complete),
@@ -147,76 +152,94 @@ static device_method_t vtmmio_methods[] = {
 	DEVMETHOD_END
 };
 
-DEFINE_CLASS_0(virtio_mmio, vtmmio_driver, vtmmio_methods,
-    sizeof(struct vtmmio_softc));
+static driver_t vtmmio_driver = {
+	"virtio_mmio",
+	vtmmio_methods,
+	sizeof(struct vtmmio_softc)
+};
 
+static devclass_t vtmmio_devclass;
+
+DRIVER_MODULE(virtio_mmio, nexus, vtmmio_driver, vtmmio_devclass,
+    NULL, NULL);
+MODULE_DEPEND(virtio_mmio, virtio, 1, 1, 1);
 MODULE_VERSION(virtio_mmio, 1);
 
 int
 vtmmio_probe(device_t dev)
 {
 	struct vtmmio_softc *sc;
-	int rid;
+	int rid, error;
 	uint32_t magic, version;
 
 	sc = device_get_softc(dev);
 
+	error = ENXIO;
 	rid = 0;
 	sc->res[0] = bus_alloc_resource_any(dev, SYS_RES_MEMORY, &rid,
 	    RF_ACTIVE);
 	if (sc->res[0] == NULL) {
-		device_printf(dev, "Cannot allocate memory window.\n");
+		if (bootverbose)
+			device_printf(dev, "Cannot allocate memory window.\n");
 		return (ENXIO);
 	}
+
+	if (rman_get_size(sc->res[0]) < VIRTIO_MMIO_CONFIG)
+		goto out;
 
 	magic = vtmmio_read_config_4(sc, VIRTIO_MMIO_MAGIC_VALUE);
-	if (magic != VIRTIO_MMIO_MAGIC_VIRT) {
-		device_printf(dev, "Bad magic value %#x\n", magic);
-		bus_release_resource(dev, SYS_RES_MEMORY, rid, sc->res[0]);
-		return (ENXIO);
-	}
+	if (magic != VIRTIO_MMIO_MAGIC_VIRT)
+		goto out;
 
 	version = vtmmio_read_config_4(sc, VIRTIO_MMIO_VERSION);
-	if (version < 1 || version > 2) {
-		device_printf(dev, "Unsupported version: %#x\n", version);
-		bus_release_resource(dev, SYS_RES_MEMORY, rid, sc->res[0]);
-		return (ENXIO);
-	}
+	if (version < 1 || version > 2)
+		goto out;
 
-	if (vtmmio_read_config_4(sc, VIRTIO_MMIO_DEVICE_ID) == 0) {
-		bus_release_resource(dev, SYS_RES_MEMORY, rid, sc->res[0]);
-		return (ENXIO);
-	}
+	if (vtmmio_read_config_4(sc, VIRTIO_MMIO_DEVICE_ID) == 0)
+		goto out;
 
+	device_set_desc(dev, version == 2 ?
+	    "VirtIO MMIO (modern) adapter" : "VirtIO MMIO adapter");
+	error = BUS_PROBE_DEFAULT;
+out:
 	bus_release_resource(dev, SYS_RES_MEMORY, rid, sc->res[0]);
-
-	device_set_desc(dev, "VirtIO MMIO adapter");
-	return (BUS_PROBE_DEFAULT);
+	sc->res[0] = NULL;
+	return (error);
 }
 
 static int
-vtmmio_setup_intr(device_t dev, enum intr_type type)
+vtmmio_setup_intr(device_t dev, int type)
 {
-	struct vtmmio_softc *sc;
-	int rid;
+	struct vtmmio_softc *sc = device_get_softc(dev);
+	int rid, error;
 
-	sc = device_get_softc(dev);
+	if (sc->ih != NULL || sc->res[1] != NULL)
+		return (EALREADY);
 
 	rid = 0;
 	sc->res[1] = bus_alloc_resource_any(dev, SYS_RES_IRQ, &rid,
-		RF_ACTIVE);
-	if (!sc->res[1]) {
+	    RF_ACTIVE | RF_SHAREABLE);
+	if (sc->res[1] == NULL) {
 		device_printf(dev, "Can't allocate interrupt\n");
 		return (ENXIO);
 	}
 
-	if (bus_setup_intr(dev, sc->res[1], type | INTR_MPSAFE,
-		NULL, vtmmio_vq_intr, sc, &sc->ih)) {
-		device_printf(dev, "Can't setup the interrupt\n");
-		return (ENXIO);
+	error = bus_setup_intr(dev, sc->res[1], type | INTR_MPSAFE,
+	    vtmmio_vq_intr, sc, &sc->ih, NULL);
+	if (error != 0) {
+		device_printf(dev, "Can't setup interrupt: %d\n", error);
+		bus_release_resource(dev, SYS_RES_IRQ, 0, sc->res[1]);
+		sc->res[1] = NULL;
+		return (error);
 	}
 
 	return (0);
+}
+
+static void
+vtmmio_teardown_intr(device_t dev)
+{
+	vtmmio_free_interrupts(device_get_softc(dev));
 }
 
 int
@@ -237,6 +260,11 @@ vtmmio_attach(device_t dev)
 		return (ENXIO);
 	}
 
+	if (rman_get_size(sc->res[0]) < VIRTIO_MMIO_CONFIG) {
+		bus_release_resource(dev, SYS_RES_MEMORY, rid, sc->res[0]);
+		sc->res[0] = NULL;
+		return (ENXIO);
+	}
 	sc->vtmmio_version = vtmmio_read_config_4(sc, VIRTIO_MMIO_VERSION);
 
 	vtmmio_reset(sc);
@@ -244,7 +272,8 @@ vtmmio_attach(device_t dev)
 	/* Tell the host we've noticed this device. */
 	vtmmio_set_status(dev, VIRTIO_CONFIG_STATUS_ACK);
 
-	if ((child = device_add_child(dev, NULL, DEVICE_UNIT_ANY)) == NULL) {
+	child = device_add_child(dev, NULL, -1);
+	if (child == NULL) {
 		device_printf(dev, "Cannot create child device.\n");
 		vtmmio_set_status(dev, VIRTIO_CONFIG_STATUS_FAILED);
 		vtmmio_detach(dev);
@@ -260,18 +289,20 @@ vtmmio_attach(device_t dev)
 static int
 vtmmio_detach(device_t dev)
 {
-	struct vtmmio_softc *sc;
+	struct vtmmio_softc *sc = device_get_softc(dev);
+	device_t child;
 	int error;
 
-	sc = device_get_softc(dev);
-
-	error = bus_generic_detach(dev);
-	if (error)
-		return (error);
-
-	vtmmio_reset(sc);
+	if ((child = sc->vtmmio_child_dev) != NULL) {
+		error = device_delete_child(dev, child);
+		if (error != 0)
+			return (error);
+		sc->vtmmio_child_dev = NULL;
+	}
 
 	if (sc->res[0] != NULL) {
+		vtmmio_reset(sc);
+		vtmmio_release_child_resources(sc);
 		bus_release_resource(dev, SYS_RES_MEMORY, 0,
 		    sc->res[0]);
 		sc->res[0] = NULL;
@@ -317,14 +348,17 @@ vtmmio_driver_added(device_t dev, driver_t *driver)
 }
 
 static void
-vtmmio_child_detached(device_t dev, device_t child)
+vtmmio_child_detached(device_t dev, device_t child __unused)
 {
-	struct vtmmio_softc *sc;
-
-	sc = device_get_softc(dev);
+	struct vtmmio_softc *sc = device_get_softc(dev);
 
 	vtmmio_reset(sc);
 	vtmmio_release_child_resources(sc);
+	sc->vtmmio_child_feat_desc = NULL;
+	sc->vtmmio_features = 0;
+
+	/* After the reset, retell the host we've noticed this device. */
+	vtmmio_set_status(dev, VIRTIO_CONFIG_STATUS_ACK);
 }
 
 static int
@@ -347,17 +381,10 @@ vtmmio_read_ivar(device_t dev, device_t child, int index, uintptr_t *result)
 		break;
 	case VIRTIO_IVAR_SUBVENDOR:
 	case VIRTIO_IVAR_DEVICE:
-		/*
-		 * Dummy value for fields not present in this bus.  Used by
-		 * bus-agnostic virtio_child_pnpinfo.
-		 */
+		/* These fields are absent on MMIO. */
 		*result = 0;
 		break;
 	case VIRTIO_IVAR_MODERN:
-		/*
-		 * There are several modern (aka MMIO v2) spec compliance
-		 * issues with this driver, but keep the status quo.
-		 */
 		*result = sc->vtmmio_version > 1;
 		break;
 	default:
@@ -396,14 +423,14 @@ vtmmio_negotiate_features(device_t dev, uint64_t child_features)
 
 	sc = device_get_softc(dev);
 
+	host_features = 0;
 	if (sc->vtmmio_version > 1) {
+		vtmmio_write_config_4(sc, VIRTIO_MMIO_HOST_FEATURES_SEL, 1);
+		host_features = (uint64_t)vtmmio_read_config_4(sc,
+		    VIRTIO_MMIO_HOST_FEATURES) << 32;
 		child_features |= VIRTIO_F_VERSION_1;
+		child_features |= host_features & VIRTIO_F_RING_RESET;
 	}
-
-	vtmmio_write_config_4(sc, VIRTIO_MMIO_HOST_FEATURES_SEL, 1);
-	host_features = vtmmio_read_config_4(sc, VIRTIO_MMIO_HOST_FEATURES);
-	host_features <<= 32;
-
 	vtmmio_write_config_4(sc, VIRTIO_MMIO_HOST_FEATURES_SEL, 0);
 	host_features |= vtmmio_read_config_4(sc, VIRTIO_MMIO_HOST_FEATURES);
 
@@ -419,11 +446,12 @@ vtmmio_negotiate_features(device_t dev, uint64_t child_features)
 
 	vtmmio_describe_features(sc, "negotiated", features);
 
-	vtmmio_write_config_4(sc, VIRTIO_MMIO_GUEST_FEATURES_SEL, 1);
-	vtmmio_write_config_4(sc, VIRTIO_MMIO_GUEST_FEATURES, features >> 32);
-
+	if (sc->vtmmio_version > 1) {
+		vtmmio_write_config_4(sc, VIRTIO_MMIO_GUEST_FEATURES_SEL, 1);
+		vtmmio_write_config_4(sc, VIRTIO_MMIO_GUEST_FEATURES, features >> 32);
+	}
 	vtmmio_write_config_4(sc, VIRTIO_MMIO_GUEST_FEATURES_SEL, 0);
-	vtmmio_write_config_4(sc, VIRTIO_MMIO_GUEST_FEATURES, features);
+	vtmmio_write_config_4(sc, VIRTIO_MMIO_GUEST_FEATURES, (uint32_t)features);
 
 	return (features);
 }
@@ -437,6 +465,11 @@ vtmmio_finalize_features(device_t dev)
 	sc = device_get_softc(dev);
 
 	if (sc->vtmmio_version > 1) {
+		if ((sc->vtmmio_features & VIRTIO_F_VERSION_1) == 0) {
+			device_printf(dev, "device did not negotiate VIRTIO_F_VERSION_1\n");
+			return (ENOTSUP);
+		}
+
 		/*
 		 * Must re-read the status after setting it to verify the
 		 * negotiated features were accepted by the device.
@@ -500,6 +533,17 @@ vtmmio_set_virtqueue(struct vtmmio_softc *sc, struct virtqueue *vq,
 	}
 }
 
+static uint16_t
+vtmmio_read_vq_size(struct vtmmio_softc *sc)
+{
+	uint32_t max_size;
+
+	max_size = vtmmio_read_config_4(sc, VIRTIO_MMIO_QUEUE_NUM_MAX);
+	if (max_size > VTMMIO_MAX_VQ_SIZE)
+		max_size = VTMMIO_MAX_VQ_SIZE;
+	return ((uint16_t)max_size);
+}
+
 static int
 vtmmio_alloc_virtqueues(device_t dev, int nvqs,
     struct vq_alloc_info *vq_info)
@@ -518,10 +562,8 @@ vtmmio_alloc_virtqueues(device_t dev, int nvqs,
 	if (nvqs <= 0)
 		return (EINVAL);
 
-	sc->vtmmio_vqs = malloc(nvqs * sizeof(struct vtmmio_virtqueue),
-	    M_DEVBUF, M_NOWAIT | M_ZERO);
-	if (sc->vtmmio_vqs == NULL)
-		return (ENOMEM);
+	sc->vtmmio_vqs = kmalloc(nvqs * sizeof(struct vtmmio_virtqueue),
+	    M_DEVBUF, M_WAITOK | M_ZERO);
 
 	if (sc->vtmmio_version == 1) {
 		vtmmio_write_config_4(sc, VIRTIO_MMIO_GUEST_PAGE_SIZE,
@@ -533,11 +575,18 @@ vtmmio_alloc_virtqueues(device_t dev, int nvqs,
 		info = &vq_info[idx];
 
 		vtmmio_select_virtqueue(sc, idx);
-		size = vtmmio_read_config_4(sc, VIRTIO_MMIO_QUEUE_NUM_MAX);
+		if (vtmmio_read_config_4(sc, sc->vtmmio_version > 1 ?
+		    VIRTIO_MMIO_QUEUE_READY : VIRTIO_MMIO_QUEUE_PFN) != 0) {
+			device_printf(dev, "virtqueue %d already ready\n", idx);
+			error = EBUSY;
+			break;
+		}
+		size = vtmmio_read_vq_size(sc);
 
 		error = virtqueue_alloc(dev, idx, size,
 		    VIRTIO_MMIO_QUEUE_NOTIFY, VIRTIO_MMIO_VRING_ALIGN,
-		    ~(vm_paddr_t)0, info, &vq);
+		    sc->vtmmio_version > 1 ? ~(vm_paddr_t)0 : VTMMIO_QUEUE_PFN_MAX,
+		    info, &vq);
 		if (error) {
 			device_printf(dev,
 			    "cannot allocate virtqueue %d: %d\n",
@@ -546,17 +595,21 @@ vtmmio_alloc_virtqueues(device_t dev, int nvqs,
 		}
 
 		vtmmio_set_virtqueue(sc, vq, size);
-
-		vqx->vtv_vq = *info->vqai_vq = vq;
+		vqx->vtv_vq = vq;
 		vqx->vtv_no_intr = info->vqai_intr == NULL;
 
 		sc->vtmmio_nvqs++;
 	}
 
-	if (error)
+	if (error != 0) {
 		vtmmio_free_virtqueues(sc);
+		return (error);
+	}
 
-	return (error);
+	for (idx = 0; idx < nvqs; idx++)
+		*vq_info[idx].vqai_vq = sc->vtmmio_vqs[idx].vtv_vq;
+
+	return (0);
 }
 
 static void
@@ -592,21 +645,24 @@ vtmmio_reinit(device_t dev, uint64_t features)
 	error = vtmmio_finalize_features(dev);
 	if (error) {
 		device_printf(dev, "cannot finalize features during reinit\n");
-		return (error);
+		goto fail;
 	}
 
 	if (sc->vtmmio_version == 1) {
-		vtmmio_write_config_4(sc, VIRTIO_MMIO_GUEST_PAGE_SIZE,
-		    (1 << PAGE_SHIFT));
+		vtmmio_write_config_4(sc, VIRTIO_MMIO_GUEST_PAGE_SIZE, PAGE_SIZE);
 	}
 
 	for (idx = 0; idx < sc->vtmmio_nvqs; idx++) {
 		error = vtmmio_reinit_virtqueue(sc, idx);
 		if (error)
-			return (error);
+			goto fail;
 	}
 
 	return (0);
+
+fail:
+	vtmmio_set_status(dev, VIRTIO_CONFIG_STATUS_FAILED);
+	return (error);
 }
 
 static void
@@ -622,7 +678,7 @@ vtmmio_notify_virtqueue(device_t dev, uint16_t queue, bus_size_t offset)
 	struct vtmmio_softc *sc;
 
 	sc = device_get_softc(dev);
-	MPASS(offset == VIRTIO_MMIO_QUEUE_NOTIFY);
+	KKASSERT(offset == VIRTIO_MMIO_QUEUE_NOTIFY);
 
 	vtmmio_write_config_4(sc, offset, queue);
 }
@@ -667,6 +723,24 @@ vtmmio_set_status(device_t dev, uint8_t status)
 }
 
 static void
+vtmmio_check_dev_config(struct vtmmio_softc *sc, bus_size_t offset,
+    int length, const char *func)
+{
+	u_long cfg_len;
+
+	if (sc->vtmmio_version > 1 && length > 1)
+		KKASSERT(offset % MIN(length, 4) == 0);
+	cfg_len = rman_get_size(sc->res[0]) - VIRTIO_MMIO_CONFIG;
+	if (length <= 0 || offset > cfg_len ||
+	    (bus_size_t)length > cfg_len - offset) {
+		panic("%s: device %s config access out of bounds "
+		    "(off %ju len %d cfg_len %lu)",
+		    func, device_get_nameunit(sc->dev), (uintmax_t)offset,
+		    length, cfg_len);
+	}
+}
+
+static void
 vtmmio_read_dev_config(device_t dev, bus_size_t offset,
     void *dst, int length)
 {
@@ -676,6 +750,7 @@ vtmmio_read_dev_config(device_t dev, bus_size_t offset,
 	int size;
 
 	sc = device_get_softc(dev);
+	vtmmio_check_dev_config(sc, offset, length, __func__);
 	off = VIRTIO_MMIO_CONFIG + offset;
 
 	/*
@@ -764,6 +839,7 @@ vtmmio_write_dev_config(device_t dev, bus_size_t offset,
 	int size;
 
 	sc = device_get_softc(dev);
+	vtmmio_check_dev_config(sc, offset, length, __func__);
 	off = VIRTIO_MMIO_CONFIG + offset;
 
 	/*
@@ -833,31 +909,30 @@ static void
 vtmmio_probe_and_attach_child(struct vtmmio_softc *sc)
 {
 	device_t dev, child;
+	int error;
 
 	dev = sc->dev;
 	child = sc->vtmmio_child_dev;
-
-	if (child == NULL)
+	if (child == NULL || device_get_state(child) != DS_NOTPRESENT)
 		return;
-
-	if (device_get_state(child) != DS_NOTPRESENT) {
-		return;
-	}
-
-	if (device_probe(child) != 0) {
-		return;
-	}
 
 	vtmmio_set_status(dev, VIRTIO_CONFIG_STATUS_DRIVER);
-	if (device_attach(child) != 0) {
+	error = device_probe_and_attach(child);
+	if (error != 0 || device_get_state(child) == DS_NOTPRESENT) {
 		vtmmio_set_status(dev, VIRTIO_CONFIG_STATUS_FAILED);
-		vtmmio_reset(sc);
-		vtmmio_release_child_resources(sc);
-		/* Reset status for future attempt. */
-		vtmmio_set_status(dev, VIRTIO_CONFIG_STATUS_ACK);
+		vtmmio_child_detached(dev, child);
 	} else {
 		vtmmio_set_status(dev, VIRTIO_CONFIG_STATUS_DRIVER_OK);
-		VIRTIO_ATTACH_COMPLETED(child);
+		error = VIRTIO_ATTACH_COMPLETED(child);
+		if (error != 0) {
+			device_printf(child, "attach completion failed: %d\n",
+			    error);
+			vtmmio_set_status(dev, VIRTIO_CONFIG_STATUS_FAILED);
+			error = device_detach(child);
+			if (error != 0)
+				device_printf(child, "detach failed: %d\n",
+				    error);
+		}
 	}
 }
 
@@ -875,7 +950,10 @@ vtmmio_reinit_virtqueue(struct vtmmio_softc *sc, int idx)
 	KASSERT(vq != NULL, ("%s: vq %d not allocated", __func__, idx));
 
 	vtmmio_select_virtqueue(sc, idx);
-	size = vtmmio_read_config_4(sc, VIRTIO_MMIO_QUEUE_NUM_MAX);
+	if (vtmmio_read_config_4(sc, sc->vtmmio_version > 1 ?
+	    VIRTIO_MMIO_QUEUE_READY : VIRTIO_MMIO_QUEUE_PFN) != 0)
+		return (EBUSY);
+	size = vtmmio_read_vq_size(sc);
 
 	error = virtqueue_reinit(vq, size);
 	if (error)
@@ -889,12 +967,16 @@ vtmmio_reinit_virtqueue(struct vtmmio_softc *sc, int idx)
 static void
 vtmmio_free_interrupts(struct vtmmio_softc *sc)
 {
+	if (sc->ih != NULL) {
+		virtio_intr_teardown(&sc->intr, sc->dev, sc->res[1], sc->ih);
+		sc->ih = NULL;
+	}
 
-	if (sc->ih != NULL)
-		bus_teardown_intr(sc->dev, sc->res[1], sc->ih);
-
-	if (sc->res[1] != NULL)
-		bus_release_resource(sc->dev, SYS_RES_IRQ, 0, sc->res[1]);
+	if (sc->res[1] != NULL) {
+		bus_release_resource(sc->dev, SYS_RES_IRQ, 0,
+		    sc->res[1]);
+		sc->res[1] = NULL;
+	}
 }
 
 static void
@@ -917,7 +999,8 @@ vtmmio_free_virtqueues(struct vtmmio_softc *sc)
 		vqx->vtv_vq = NULL;
 	}
 
-	free(sc->vtmmio_vqs, M_DEVBUF);
+	if (sc->vtmmio_vqs != NULL)
+		kfree(sc->vtmmio_vqs, M_DEVBUF);
 	sc->vtmmio_vqs = NULL;
 	sc->vtmmio_nvqs = 0;
 }
@@ -933,12 +1016,29 @@ vtmmio_release_child_resources(struct vtmmio_softc *sc)
 static void
 vtmmio_reset(struct vtmmio_softc *sc)
 {
+	int i;
+	uint8_t status;
 
 	/*
 	 * Setting the status to RESET sets the host device to
 	 * the original, uninitialized state.
 	 */
 	vtmmio_set_status(sc->dev, VIRTIO_CONFIG_STATUS_RESET);
+	for (i = 0; i < 100000; i++) {
+		status = vtmmio_get_status(sc->dev);
+		if (status == VIRTIO_CONFIG_STATUS_RESET)
+			return;
+		if (status == 0xFF) {
+			device_printf(sc->dev, "device absent during reset\n");
+			return;
+		}
+		if (i < 1000)
+			cpu_pause();
+		else
+			DELAY(10);
+	}
+	device_printf(sc->dev, "reset timed out (status %#x)\n",
+	    vtmmio_get_status(sc->dev));
 }
 
 static void
@@ -951,30 +1051,35 @@ vtmmio_select_virtqueue(struct vtmmio_softc *sc, int idx)
 static void
 vtmmio_vq_intr(void *arg)
 {
+	struct vtmmio_softc *sc = arg;
 	struct vtmmio_virtqueue *vqx;
-	struct vtmmio_softc *sc;
-	struct virtqueue *vq;
+	device_t child;
 	uint32_t status;
 	int idx;
 
-	sc = arg;
+	if (!virtio_intr_enter(&sc->intr))
+		return;
 
-	status = vtmmio_read_config_4(sc, VIRTIO_MMIO_INTERRUPT_STATUS);
+	status = vtmmio_read_config_4(sc, VIRTIO_MMIO_INTERRUPT_STATUS) &
+	    (VIRTIO_MMIO_INT_VRING | VIRTIO_MMIO_INT_CONFIG);
+	if (status == 0)
+		goto out;
 	vtmmio_write_config_4(sc, VIRTIO_MMIO_INTERRUPT_ACK, status);
 
-	/* The config changed */
-	if (status & VIRTIO_MMIO_INT_CONFIG)
-		if (sc->vtmmio_child_dev != NULL)
-			VIRTIO_CONFIG_CHANGE(sc->vtmmio_child_dev);
+	if ((status & VIRTIO_MMIO_INT_CONFIG) != 0) {
+		child = sc->vtmmio_child_dev;
+		if (child != NULL && device_is_attached(child))
+			VIRTIO_CONFIG_CHANGE(child);
+	}
 
-	/* Notify all virtqueues. */
-	if (status & VIRTIO_MMIO_INT_VRING) {
+	if ((status & VIRTIO_MMIO_INT_VRING) != 0) {
 		for (idx = 0; idx < sc->vtmmio_nvqs; idx++) {
 			vqx = &sc->vtmmio_vqs[idx];
-			if (vqx->vtv_no_intr == 0) {
-				vq = vqx->vtv_vq;
-				virtqueue_intr(vq);
-			}
+			if (vqx->vtv_no_intr == 0)
+				virtqueue_intr(vqx->vtv_vq);
 		}
 	}
+
+out:
+	virtio_intr_leave(&sc->intr);
 }

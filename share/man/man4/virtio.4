@@ -86,6 +86,10 @@ Tunables can be set at the
 prompt before booting the kernel or stored in
 .Xr loader.conf 5 .
 .Bl -tag -width "xxxxxx"
+.It Va hw.virtio.pci.transitional
+Use the modern interface on transitional PCI devices when available.
+The default is 1.
+Set to 0 to force the legacy interface on those devices.
 .It Va hw.virtio.pci.disable_msix
 This tunable disables MSI-X interrupt usage.
 The default value is 0 (use MSI-X interrupts if available).
@@ -94,6 +98,7 @@ The default value is 0 (use MSI-X interrupts if available).
 .Xr virtio_balloon 4 ,
 .Xr virtio_blk 4 ,
 .\".Xr virtio_console 4 ,
+.Xr virtio_mmio 4 ,
 .Xr virtio_random 4 ,
 .Xr virtio_scsi 4 ,
 .Xr vtnet 4
