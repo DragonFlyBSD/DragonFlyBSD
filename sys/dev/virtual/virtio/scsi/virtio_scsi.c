@@ -130,10 +130,11 @@ static int	vtscsi_execute_reset_dev_cmd(struct vtscsi_softc *,
 
 static void	vtscsi_get_request_lun(uint8_t [], target_id_t *, lun_id_t *);
 static void	vtscsi_set_request_lun(struct ccb_hdr *, uint8_t []);
-static void	vtscsi_init_scsi_cmd_req(struct ccb_scsiio *,
-		    struct virtio_scsi_cmd_req *);
-static void	vtscsi_init_ctrl_tmf_req(struct ccb_hdr *, uint32_t,
-		    uintptr_t, struct virtio_scsi_ctrl_tmf_req *);
+static void	vtscsi_init_scsi_cmd_req(struct vtscsi_softc *,
+		    struct ccb_scsiio *, struct virtio_scsi_cmd_req *);
+static void	vtscsi_init_ctrl_tmf_req(struct vtscsi_softc *,
+		    struct ccb_hdr *, uint32_t, uintptr_t,
+		    struct virtio_scsi_ctrl_tmf_req *);
 
 static void	vtscsi_freeze_simq(struct vtscsi_softc *, int);
 static int	vtscsi_thaw_simq(struct vtscsi_softc *, int);
@@ -186,6 +187,11 @@ static void	vtscsi_add_sysctl(struct vtscsi_softc *);
 static void	vtscsi_printf_req(struct vtscsi_request *, const char *,
 		    const char *, ...) __printflike(3, 4);
 
+#define vtscsi_modern(_sc) (((_sc)->vtscsi_features & VIRTIO_F_VERSION_1) != 0)
+#define vtscsi_gtoh32(_sc, _val)	virtio_gtoh32(vtscsi_modern(_sc), _val)
+#define vtscsi_gtoh64(_sc, _val)	virtio_gtoh64(vtscsi_modern(_sc), _val)
+#define vtscsi_htog32(_sc, _val)	virtio_htog32(vtscsi_modern(_sc), _val)
+
 /* Global tunables. */
 /*
  * The current QEMU VirtIO SCSI implementation does not cancel in-flight
@@ -226,8 +232,8 @@ static driver_t vtscsi_driver = {
 };
 static devclass_t vtscsi_devclass;
 
-DRIVER_MODULE(virtio_scsi, virtio_pci, vtscsi_driver, vtscsi_devclass,
-    vtscsi_modevent, NULL);
+VIRTIO_DRIVER_MODULE(virtio_scsi, vtscsi_driver,
+    vtscsi_devclass, vtscsi_modevent, NULL);
 MODULE_VERSION(virtio_scsi, 1);
 MODULE_DEPEND(virtio_scsi, virtio, 1, 1, 1);
 MODULE_DEPEND(virtio_scsi, cam, 1, 1, 1);
@@ -307,16 +313,23 @@ vtscsi_attach(device_t dev)
 	vtscsi_write_device_config(sc);
 
 	sc->vtscsi_max_nsegs = vtscsi_maximum_segments(sc, scsicfg.seg_max);
+	error = vtscsi_alloc_virtqueues(sc);
+	if (error) {
+		device_printf(dev, "cannot allocate virtqueues\n");
+		goto fail;
+	}
+
+	sc->vtscsi_max_nsegs = MIN(sc->vtscsi_max_nsegs,
+	    virtqueue_max_segments(sc->vtscsi_request_vq));
+	if (sc->vtscsi_max_nsegs < VTSCSI_MIN_SEGMENTS + 2) {
+		device_printf(dev, "request queue too small\n");
+		error = ENXIO;
+		goto fail;
+	}
 	sc->vtscsi_sglist = sglist_alloc(sc->vtscsi_max_nsegs, M_NOWAIT);
 	if (sc->vtscsi_sglist == NULL) {
 		error = ENOMEM;
 		device_printf(dev, "cannot allocate sglist\n");
-		goto fail;
-	}
-
-	error = vtscsi_alloc_virtqueues(sc);
-	if (error) {
-		device_printf(dev, "cannot allocate virtqueues\n");
 		goto fail;
 	}
 
@@ -1064,7 +1077,7 @@ vtscsi_execute_scsi_cmd(struct vtscsi_softc *sc, struct vtscsi_request *req)
 	cmd_req = &req->vsr_cmd_req;
 	cmd_resp = &req->vsr_cmd_resp;
 
-	vtscsi_init_scsi_cmd_req(csio, cmd_req);
+	vtscsi_init_scsi_cmd_req(sc, csio, cmd_req);
 
 	error = vtscsi_fill_scsi_cmd_sglist(sc, req, &readable, &writable);
 	if (error)
@@ -1184,8 +1197,8 @@ vtscsi_abort_timedout_scsi_cmd(struct vtscsi_softc *sc,
 	tmf_req = &req->vsr_tmf_req;
 	tmf_resp = &req->vsr_tmf_resp;
 
-	vtscsi_init_ctrl_tmf_req(to_ccbh, VIRTIO_SCSI_T_TMF_ABORT_TASK,
-	    (uintptr_t) to_ccbh, tmf_req);
+	vtscsi_init_ctrl_tmf_req(sc, to_ccbh, VIRTIO_SCSI_T_TMF_ABORT_TASK,
+	    (uintptr_t)to_ccbh, tmf_req);
 
 	sglist_reset(sg);
 	sglist_append(sg, tmf_req, sizeof(struct virtio_scsi_ctrl_tmf_req));
@@ -1301,8 +1314,8 @@ vtscsi_complete_scsi_cmd_response(struct vtscsi_softc *sc,
 	cam_status status;
 
 	csio->scsi_status = cmd_resp->status;
-	csio->resid = le32toh(cmd_resp->resid);
-	sense_len = le32toh(cmd_resp->sense_len);
+	csio->resid = vtscsi_htog32(sc, cmd_resp->resid);
+	sense_len = vtscsi_htog32(sc, cmd_resp->sense_len);
 
 	if (csio->scsi_status == SCSI_STATUS_OK)
 		status = CAM_REQ_CMP;
@@ -1476,8 +1489,8 @@ vtscsi_execute_abort_task_cmd(struct vtscsi_softc *sc,
 	if (abort_req->vsr_flags & VTSCSI_REQ_FLAG_TIMEOUT_SET)
 		callout_stop(&abort_req->vsr_callout);
 
-	vtscsi_init_ctrl_tmf_req(ccbh, VIRTIO_SCSI_T_TMF_ABORT_TASK,
-	    (uintptr_t) abort_ccbh, tmf_req);
+	vtscsi_init_ctrl_tmf_req(sc, ccbh, VIRTIO_SCSI_T_TMF_ABORT_TASK,
+	    (uintptr_t)abort_ccbh, tmf_req);
 
 	sglist_reset(sg);
 	sglist_append(sg, tmf_req, sizeof(struct virtio_scsi_ctrl_tmf_req));
@@ -1545,7 +1558,7 @@ vtscsi_execute_reset_dev_cmd(struct vtscsi_softc *sc,
 	else
 		subtype = VIRTIO_SCSI_T_TMF_LOGICAL_UNIT_RESET;
 
-	vtscsi_init_ctrl_tmf_req(ccbh, subtype, 0, tmf_req);
+	vtscsi_init_ctrl_tmf_req(sc, ccbh, subtype, 0, tmf_req);
 
 	sglist_reset(sg);
 	sglist_append(sg, tmf_req, sizeof(struct virtio_scsi_ctrl_tmf_req));
@@ -1582,7 +1595,8 @@ vtscsi_set_request_lun(struct ccb_hdr *ccbh, uint8_t lun[])
 }
 
 static void
-vtscsi_init_scsi_cmd_req(struct ccb_scsiio *csio,
+vtscsi_init_scsi_cmd_req(struct vtscsi_softc *sc,
+    struct ccb_scsiio *csio,
     struct virtio_scsi_cmd_req *cmd_req)
 {
 	uint8_t attr;
@@ -1603,7 +1617,7 @@ vtscsi_init_scsi_cmd_req(struct ccb_scsiio *csio,
 	}
 
 	vtscsi_set_request_lun(&csio->ccb_h, cmd_req->lun);
-	cmd_req->tag = htole64((uintptr_t)csio);
+	cmd_req->tag = vtscsi_gtoh64(sc, (uintptr_t)csio);
 	cmd_req->task_attr = attr;
 
 	memcpy(cmd_req->cdb,
@@ -1613,15 +1627,16 @@ vtscsi_init_scsi_cmd_req(struct ccb_scsiio *csio,
 }
 
 static void
-vtscsi_init_ctrl_tmf_req(struct ccb_hdr *ccbh, uint32_t subtype,
+vtscsi_init_ctrl_tmf_req(struct vtscsi_softc *sc,
+    struct ccb_hdr *ccbh, uint32_t subtype,
     uintptr_t tag, struct virtio_scsi_ctrl_tmf_req *tmf_req)
 {
 
 	vtscsi_set_request_lun(ccbh, tmf_req->lun);
 
-	tmf_req->type = htole32(VIRTIO_SCSI_T_TMF);
-	tmf_req->subtype = htole32(subtype);
-	tmf_req->tag = htole64((uint64_t)tag);
+	tmf_req->type = vtscsi_gtoh32(sc, VIRTIO_SCSI_T_TMF);
+	tmf_req->subtype = vtscsi_gtoh32(sc, subtype);
+	tmf_req->tag = vtscsi_gtoh64(sc, (uint64_t)tag);
 }
 
 static void
@@ -1761,7 +1776,7 @@ vtscsi_transport_reset_event(struct vtscsi_softc *sc,
 	uint32_t reason;
 
 	vtscsi_get_request_lun(event->lun, &target_id, &lun_id);
-	reason = le32toh(event->reason);
+	reason = vtscsi_htog32(sc, event->reason);
 
 	switch (reason) {
 	case VIRTIO_SCSI_EVT_RESET_RESCAN:
@@ -1781,7 +1796,7 @@ vtscsi_handle_event(struct vtscsi_softc *sc, struct virtio_scsi_event *event)
 	uint32_t ev;
 	int error;
 
-	ev = le32toh(event->event);
+	ev = vtscsi_htog32(sc, event->event);
 	if ((ev & VIRTIO_SCSI_T_EVENTS_MISSED) == 0) {
 		switch (ev) {
 		case VIRTIO_SCSI_T_TRANSPORT_RESET:
@@ -1941,18 +1956,16 @@ vtscsi_cancel_request(struct vtscsi_softc *sc, struct vtscsi_request *req)
 			callout_stop(&req->vsr_callout);
 	}
 
+	if (detach)
+		VTSCSI_LOCK(sc);
 	if (ccb != NULL) {
-		if (detach != 0) {
-			VTSCSI_LOCK(sc);
-			ccb->ccb_h.status = CAM_NO_HBA;
-		} else
-			ccb->ccb_h.status = CAM_REQUEUE_REQ;
+		ccb->ccb_h.status = detach ? CAM_NO_HBA : CAM_REQUEUE_REQ;
 		xpt_done(ccb);
-		if (detach != 0)
-			VTSCSI_UNLOCK(sc);
 	}
 
 	vtscsi_enqueue_request(sc, req);
+	if (detach)
+		VTSCSI_UNLOCK(sc);
 }
 
 static void
@@ -2096,6 +2109,7 @@ vtscsi_free_requests(struct vtscsi_softc *sc)
 		KASSERT(callout_active(&req->vsr_callout) == 0,
 		    ("request callout still active"));
 
+		callout_terminate(&req->vsr_callout);
 		sc->vtscsi_nrequests--;
 		contigfree(req, sizeof(struct vtscsi_request), M_DEVBUF);
 	}
