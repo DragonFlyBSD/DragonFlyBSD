@@ -383,11 +383,12 @@ pkgs:
 
 	# The "make pkg-bootstrap" above installs pkg(8) from the online
 	# repository for the ABI of this world.  That can fail when an ABI
-	# version just happened and the repository doesn't exist yet.  In that
-	# case, only pkg-static is installed, and we must manually install the
-	# pkg(8) that dsynth has just built; otherwise, "dsynth install" would
-	# fail.
-	${CHROOT_CMD} "[ -x /usr/local/sbin/pkg ] || pkg-static add \
+	# version just happened and the repository doesn't exist yet, and the
+	# repository's pkg(8) may not run on this world.  In either case, we
+	# must manually install the pkg(8) that dsynth has just built;
+	# otherwise, "dsynth install" would fail.
+	${CHROOT_CMD} "/usr/local/sbin/pkg -v > /dev/null 2>&1 || \
+	    pkg-static add -f \
 	    \$$(ls -t /build/synth/live_packages/All/pkg-[0-9]* | head -1)"
 
 	@echo ""
