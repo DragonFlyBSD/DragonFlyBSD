@@ -58,7 +58,6 @@ struct vtnet_softc {
 	struct lwkt_serialize	*serializes[3];
 
 	uint32_t		vtnet_flags;
-#define VTNET_FLAG_LINK		0x0001
 #define VTNET_FLAG_SUSPENDED	0x0002
 #define VTNET_FLAG_MAC		0x0004
 #define VTNET_FLAG_CTRL_VQ	0x0008
@@ -73,6 +72,10 @@ struct vtnet_softc {
 	struct virtqueue	*vtnet_rx_vq;
 	struct virtqueue	*vtnet_tx_vq;
 	struct virtqueue	*vtnet_ctrl_vq;
+
+	struct task		vtnet_intr_task;
+	bool			vtnet_ready;
+	volatile u_int		vtnet_link;
 
 	int			vtnet_txhdrcount;
 	struct vtnet_tx_header	*vtnet_txhdrarea;
@@ -203,7 +206,6 @@ struct vtnet_mac_filter {
 #define VTNET_MRG_RX_SEGS	1
 #define VTNET_MIN_RX_SEGS	2
 #define VTNET_MAX_RX_SEGS	34
-#define VTNET_MIN_TX_SEGS	4
 #define VTNET_MAX_TX_SEGS	64
 
 #if 0	/* Copied from FreeBSD's net/if.h at some time, but not usable. */

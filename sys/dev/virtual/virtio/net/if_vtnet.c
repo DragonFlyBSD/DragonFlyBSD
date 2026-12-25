@@ -98,6 +98,7 @@ static int	vtnet_tryserialize(struct ifnet *, enum ifnet_serialize);
 static void	vtnet_serialize_assert(struct ifnet *, enum ifnet_serialize,
 		    boolean_t);
 #endif  /* INVARIANTS */
+static void	vtnet_intr_task(void *, int);
 static int	vtnet_alloc_virtqueues(struct vtnet_softc *);
 static void	vtnet_get_hwaddr(struct vtnet_softc *);
 static void	vtnet_set_hwaddr(struct vtnet_softc *);
@@ -126,8 +127,8 @@ static void	vtnet_vlan_tag_remove(struct mbuf *);
 static int	vtnet_rx_csum(struct vtnet_softc *, struct mbuf *,
 		    struct virtio_net_hdr *);
 static int	vtnet_rxeof_merged(struct vtnet_softc *, struct mbuf *, int);
-static int	vtnet_rxeof(struct vtnet_softc *, int, int *);
-static void	vtnet_rx_msix_intr(void *);
+static void	vtnet_rxeof(struct vtnet_softc *, int, int);
+static void	vtnet_rx_msix_intr(struct vtnet_softc *, int);
 static void	vtnet_rx_vq_intr(void *);
 
 static void	vtnet_enqueue_txhdr(struct vtnet_softc *,
@@ -172,6 +173,11 @@ static int	vtnet_enable_rx_intr(struct vtnet_softc *);
 static int	vtnet_enable_tx_intr(struct vtnet_softc *);
 static void	vtnet_disable_rx_intr(struct vtnet_softc *);
 static void	vtnet_disable_tx_intr(struct vtnet_softc *);
+
+#define vtnet_modern(_sc) (((_sc)->vtnet_features & VIRTIO_F_VERSION_1) != 0)
+#define vtnet_gtoh16(_sc, _val)	virtio_gtoh16(vtnet_modern(_sc), _val)
+#define vtnet_gtoh32(_sc, _val)	virtio_gtoh32(vtnet_modern(_sc), _val)
+#define vtnet_htog16(_sc, _val)	virtio_htog16(vtnet_modern(_sc), _val)
 
 /* Tunables. */
 static int vtnet_csum_disable = 0;
@@ -238,7 +244,7 @@ static driver_t vtnet_driver = {
 
 static devclass_t vtnet_devclass;
 
-DRIVER_MODULE(vtnet, virtio_pci, vtnet_driver, vtnet_devclass, NULL, NULL);
+VIRTIO_DRIVER_MODULE(vtnet, vtnet_driver, vtnet_devclass, NULL, NULL);
 MODULE_VERSION(vtnet, 1);
 MODULE_DEPEND(vtnet, virtio, 1, 1, 1);
 
@@ -261,6 +267,7 @@ vtnet_attach(device_t dev)
 
 	sc = device_get_softc(dev);
 	sc->vtnet_dev = dev;
+	TASK_INIT(&sc->vtnet_intr_task, 0, vtnet_intr_task, sc);
 
 	lwkt_serialize_init(&sc->vtnet_slz);
 	lwkt_serialize_init(&sc->vtnet_rx_slz);
@@ -292,12 +299,13 @@ vtnet_attach(device_t dev)
 		sc->vtnet_flags |= VTNET_FLAG_MAC;
 	}
 
-	if (virtio_with_feature(dev, VIRTIO_NET_F_MRG_RXBUF)) {
+	if (virtio_with_feature(dev, VIRTIO_NET_F_MRG_RXBUF))
 		sc->vtnet_flags |= VTNET_FLAG_MRG_RXBUFS;
+	if (virtio_bus_is_modern(dev) ||
+	    (sc->vtnet_flags & VTNET_FLAG_MRG_RXBUFS))
 		sc->vtnet_hdr_size = sizeof(struct virtio_net_hdr_mrg_rxbuf);
-	} else {
+	else
 		sc->vtnet_hdr_size = sizeof(struct virtio_net_hdr);
-	}
 
 	sc->vtnet_rx_mbuf_size = MCLBYTES;
 	sc->vtnet_rx_mbuf_count = VTNET_NEEDED_RX_MBUFS(sc);
@@ -309,8 +317,7 @@ vtnet_attach(device_t dev)
 			sc->vtnet_flags |= VTNET_FLAG_CTRL_RX;
 		if (virtio_with_feature(dev, VIRTIO_NET_F_CTRL_VLAN))
 			sc->vtnet_flags |= VTNET_FLAG_VLAN_FILTER;
-		if (virtio_with_feature(dev, VIRTIO_NET_F_CTRL_MAC_ADDR) &&
-		    virtio_with_feature(dev, VIRTIO_NET_F_CTRL_RX))
+		if (virtio_with_feature(dev, VIRTIO_NET_F_CTRL_MAC_ADDR))
 			sc->vtnet_flags |= VTNET_FLAG_CTRL_MAC;
 	}
 
@@ -319,7 +326,6 @@ vtnet_attach(device_t dev)
 		device_printf(dev, "cannot allocate virtqueues\n");
 		goto fail;
 	}
-
 
 	/* Read (or generate) the MAC address for the adapter. */
 	vtnet_get_hwaddr(sc);
@@ -333,7 +339,6 @@ vtnet_attach(device_t dev)
 	error = virtio_setup_intr(dev, 0);
 	if (error) {
 		device_printf(dev, "cannot setup virtqueue interrupts\n");
-		ether_ifdetach(sc->vtnet_ifp);
 		goto fail;
 	}
 
@@ -347,31 +352,30 @@ fail:
 static int
 vtnet_attach_completed(device_t dev)
 {
-	struct vtnet_softc *sc;
+	struct vtnet_softc *sc = device_get_softc(dev);
+	struct ifnet *ifp = sc->vtnet_ifp;
 
-	sc = device_get_softc(dev);
-	/* Control commands require enabled queues and DRIVER_OK. */
-	if ((sc->vtnet_flags & VTNET_FLAG_MAC) == 0) {
-		ifnet_serialize_all(sc->vtnet_ifp);
+	ether_ifattach(ifp, sc->vtnet_hwaddr, NULL);
+	ifnet_serialize_all(ifp);
+	ifq_set_cpuid(&ifp->if_snd, 0);
+	ifsq_watchdog_init(&sc->vtnet_tx_watchdog,
+			   ifq_get_subq_default(&ifp->if_snd),
+			   vtnet_watchdog,
+			   IF_WDOG_LASTTICK);
+	ifq_set_hw_serialize(&ifp->if_snd, &sc->vtnet_tx_slz);
+
+	/* Tell the upper layer(s) we support long frames. */
+	ifp->if_data.ifi_hdrlen = sizeof(struct ether_vlan_header);
+
+	if ((sc->vtnet_flags & VTNET_FLAG_MAC) == 0)
 		vtnet_set_hwaddr(sc);
-		ifnet_deserialize_all(sc->vtnet_ifp);
-	}
-
-	/*
-	 * Device defaults to promiscuous mode for backwards
-	 * compatibility. Turn it off if possible.
-	 */
-	if (sc->vtnet_flags & VTNET_FLAG_CTRL_RX) {
-		ifnet_serialize_all(sc->vtnet_ifp);
-		if (vtnet_set_promisc(sc, 0) != 0) {
-			sc->vtnet_ifp->if_flags |= IFF_PROMISC;
-			device_printf(dev,
-			    "cannot disable promiscuous mode\n");
-		}
-		ifnet_deserialize_all(sc->vtnet_ifp);
-	} else
-		sc->vtnet_ifp->if_flags |= IFF_PROMISC;
-
+	if (!(sc->vtnet_flags & VTNET_FLAG_CTRL_RX) ||
+	    vtnet_set_promisc(sc, 0) != 0)
+		ifp->if_flags |= IFF_PROMISC;
+	sc->vtnet_ready = true;
+	if (ifp->if_flags & IFF_UP)
+		vtnet_init(sc);
+	ifnet_deserialize_all(ifp);
 	return (0);
 }
 
@@ -385,14 +389,16 @@ vtnet_detach(device_t dev)
 	ifp = sc->vtnet_ifp;
 	virtio_teardown_intr(dev);
 
-	if (device_is_attached(dev)) {
+	if (sc->vtnet_ready) {
 		ifnet_serialize_all(ifp);
+		sc->vtnet_ready = false;
 		vtnet_stop(sc);
 		lwkt_serialize_handler_disable(&sc->vtnet_slz);
 		lwkt_serialize_handler_disable(&sc->vtnet_rx_slz);
 		lwkt_serialize_handler_disable(&sc->vtnet_tx_slz);
 		ifnet_deserialize_all(ifp);
 
+		taskqueue_drain(taskqueue_thread[0], &sc->vtnet_intr_task);
 		ether_ifdetach(ifp);
 	}
 
@@ -599,11 +605,15 @@ vtnet_alloc_virtqueues(struct vtnet_softc *sc)
 	} else
 		sc->vtnet_rx_nsegs = VTNET_MRG_RX_SEGS;
 
+	/* Reserve a header and enough clusters for a defragmented frame. */
 	if (virtio_with_feature(dev, VIRTIO_NET_F_HOST_TSO4) ||
 	    virtio_with_feature(dev, VIRTIO_NET_F_HOST_TSO6))
 		sc->vtnet_tx_nsegs = VTNET_MAX_TX_SEGS;
+	else if (sc->vtnet_flags & VTNET_FLAG_MRG_RXBUFS)
+		sc->vtnet_tx_nsegs = 1 + howmany(VTNET_MAX_MTU +
+		    sizeof(struct ether_vlan_header), MCLBYTES);
 	else
-		sc->vtnet_tx_nsegs = VTNET_MIN_TX_SEGS;
+		sc->vtnet_tx_nsegs = 1 + howmany(MJUM9BYTES, MCLBYTES);
 
 	VQ_ALLOC_INFO_INIT(&vq_info[0], sc->vtnet_rx_nsegs,
 	    vtnet_rx_vq_intr, sc, &sc->vtnet_rx_vq,
@@ -654,6 +664,10 @@ vtnet_setup_interface(struct vtnet_softc *sc)
 
 	sc->vtnet_rx_process_limit = virtqueue_size(sc->vtnet_rx_vq);
 	sc->vtnet_tx_size = virtqueue_size(sc->vtnet_tx_vq);
+	sc->vtnet_tx_nsegs = MIN(sc->vtnet_tx_nsegs,
+	    virtqueue_max_segments(sc->vtnet_tx_vq));
+	if (sc->vtnet_tx_nsegs < 2)
+		return (ENXIO);
 	if (sc->vtnet_flags & VTNET_FLAG_INDIRECT)
 		sc->vtnet_txhdrcount = sc->vtnet_tx_size;
 	else
@@ -678,18 +692,6 @@ vtnet_setup_interface(struct vtnet_softc *sc)
 	ifq_set_maxlen(&ifp->if_snd, sc->vtnet_tx_size - 1);
 	ifq_set_ready(&ifp->if_snd);
 
-	ether_ifattach(ifp, sc->vtnet_hwaddr, NULL);
-
-	/* The Tx IRQ is currently always the last allocated interrupt. */
-	ifq_set_cpuid(&ifp->if_snd, 0);
-	ifsq_watchdog_init(&sc->vtnet_tx_watchdog,
-			   ifq_get_subq_default(&ifp->if_snd),
-			   vtnet_watchdog,
-			   IF_WDOG_LASTTICK);
-	ifq_set_hw_serialize(&ifp->if_snd, &sc->vtnet_tx_slz);
-
-	/* Tell the upper layer(s) we support long frames. */
-	ifp->if_data.ifi_hdrlen = sizeof(struct ether_vlan_header);
 	ifp->if_capabilities |= IFCAP_JUMBO_MTU | IFCAP_VLAN_MTU;
 
 	if (virtio_with_feature(dev, VIRTIO_NET_F_CSUM)) {
@@ -751,14 +753,15 @@ vtnet_set_hwaddr(struct vtnet_softc *sc)
 
 	dev = sc->vtnet_dev;
 
-	if ((sc->vtnet_flags & VTNET_FLAG_CTRL_MAC) &&
-	    (sc->vtnet_flags & VTNET_FLAG_CTRL_RX)) {
+	if (sc->vtnet_flags & VTNET_FLAG_CTRL_MAC) {
 		if (vtnet_ctrl_mac_cmd(sc, sc->vtnet_hwaddr) != 0)
 			device_printf(dev, "unable to set MAC address\n");
-	} else if (sc->vtnet_flags & VTNET_FLAG_MAC) {
-		virtio_write_device_config(dev,
-		    offsetof(struct virtio_net_config, mac),
-		    sc->vtnet_hwaddr, ETHER_ADDR_LEN);
+	} else if (!vtnet_modern(sc) &&
+	    (sc->vtnet_flags & VTNET_FLAG_MAC)) {
+		for (int i = 0; i < ETHER_ADDR_LEN; i++)
+			virtio_write_dev_config_1(dev,
+			    offsetof(struct virtio_net_config, mac) + i,
+			    sc->vtnet_hwaddr[i]);
 	}
 }
 
@@ -782,9 +785,9 @@ vtnet_get_hwaddr(struct vtnet_softc *sc)
 		return;
 	}
 
-	virtio_read_device_config(dev,
-	    offsetof(struct virtio_net_config, mac),
-	    sc->vtnet_hwaddr, ETHER_ADDR_LEN);
+	virtio_read_device_config_array(dev,
+	    offsetof(struct virtio_net_config, mac), sc->vtnet_hwaddr,
+	    sizeof(uint8_t), ETHER_ADDR_LEN);
 }
 
 static int
@@ -815,7 +818,8 @@ vtnet_config_change(device_t dev)
 	struct vtnet_softc *sc = device_get_softc(dev);
 
 	lwkt_serialize_enter(&sc->vtnet_slz);
-	vtnet_update_link_status(sc);
+	if (sc->vtnet_ready)
+		vtnet_update_link_status(sc);
 	lwkt_serialize_exit(&sc->vtnet_slz);
 	return (0);
 }
@@ -834,16 +838,16 @@ vtnet_update_link_status(struct vtnet_softc *sc)
 
 	link = vtnet_is_link_up(sc);
 
-	if (link && ((sc->vtnet_flags & VTNET_FLAG_LINK) == 0)) {
-		sc->vtnet_flags |= VTNET_FLAG_LINK;
+	if (link && !atomic_load_acq_int(&sc->vtnet_link)) {
+		atomic_store_rel_int(&sc->vtnet_link, 1);
 		if (bootverbose)
 			device_printf(dev, "Link is up\n");
 		ifp->if_link_state = LINK_STATE_UP;
 		if_link_state_change(ifp);
 		if (!ifsq_is_empty(ifsq))
 			ifsq_devstart_sched(ifsq);
-	} else if (!link && (sc->vtnet_flags & VTNET_FLAG_LINK)) {
-		sc->vtnet_flags &= ~VTNET_FLAG_LINK;
+	} else if (!link && atomic_load_acq_int(&sc->vtnet_link)) {
+		atomic_store_rel_int(&sc->vtnet_link, 0);
 		if (bootverbose)
 			device_printf(dev, "Link is down\n");
 
@@ -1012,6 +1016,10 @@ vtnet_change_mtu(struct vtnet_softc *sc, int new_mtu)
 	int new_frame_size, clsize;
 
 	ifp = sc->vtnet_ifp;
+
+	if (new_mtu + sizeof(struct ether_vlan_header) >
+	    (sc->vtnet_tx_nsegs - 1) * MCLBYTES)
+		return (EINVAL);
 
 	if ((sc->vtnet_flags & VTNET_FLAG_MRG_RXBUFS) == 0) {
 		new_frame_size = sizeof(struct vtnet_rx_header) +
@@ -1331,7 +1339,7 @@ vtnet_enqueue_rxbuf(struct vtnet_softc *sc, struct mbuf *m)
 	mdata = mtod(m, uint8_t *);
 	offset = 0;
 
-	if ((sc->vtnet_flags & VTNET_FLAG_MRG_RXBUFS) == 0) {
+	if (sc->vtnet_hdr_size == sizeof(struct virtio_net_hdr)) {
 		rxhdr = (struct vtnet_rx_header *) mdata;
 		hdr = &rxhdr->vrh_hdr;
 		offset += sizeof(struct vtnet_rx_header);
@@ -1353,6 +1361,17 @@ vtnet_enqueue_rxbuf(struct vtnet_softc *sc, struct mbuf *m)
 	return (virtqueue_enqueue(sc->vtnet_rx_vq, m, &sg, 0, sg.sg_nseg));
 }
 
+static void
+vtnet_enable_intr(struct vtnet_softc *sc)
+{
+	int pending;
+
+	pending = vtnet_enable_rx_intr(sc);
+	pending |= vtnet_enable_tx_intr(sc);
+	if (pending)
+		taskqueue_enqueue(taskqueue_thread[0], &sc->vtnet_intr_task);
+}
+
 #ifdef IFPOLL_ENABLE
 
 static void
@@ -1370,7 +1389,8 @@ vtnet_npoll_rx(struct ifnet *ifp, void *arg __unused, int cycle)
 {
 	struct vtnet_softc *sc = ifp->if_softc;
 
-	vtnet_rxeof(sc, cycle, NULL);
+	if (ifp->if_flags & IFF_RUNNING)
+		vtnet_rxeof(sc, cycle, mycpuid);
 }
 
 static void
@@ -1380,6 +1400,8 @@ vtnet_npoll_tx(struct ifnet *ifp, void *arg __unused, int cycle __unused)
 
 	ASSERT_SERIALIZED(&sc->vtnet_tx_slz);
 
+	if ((ifp->if_flags & IFF_RUNNING) == 0)
+		return;
 	vtnet_txeof(sc);
 	if (!ifq_is_empty(&ifp->if_snd))
 		if_devstart(ifp);
@@ -1422,8 +1444,7 @@ vtnet_npoll(struct ifnet *ifp, struct ifpoll_info *info)
 		ifq_set_cpuid(&ifp->if_snd, 0);
 		for (i = 0; i < 3; i++)
 			lwkt_serialize_handler_enable(sc->serializes[i]);
-		vtnet_enable_rx_intr(sc);
-		vtnet_enable_tx_intr(sc);
+		vtnet_enable_intr(sc);
 	}
 }
 
@@ -1554,8 +1575,8 @@ fail:
 	return (1);
 }
 
-static int
-vtnet_rxeof(struct vtnet_softc *sc, int count, int *rx_npktsp)
+static void
+vtnet_rxeof(struct vtnet_softc *sc, int count, int cpuid)
 {
 	struct virtio_net_hdr lhdr;
 	struct ifnet *ifp;
@@ -1564,13 +1585,12 @@ vtnet_rxeof(struct vtnet_softc *sc, int count, int *rx_npktsp)
 	struct ether_header *eh;
 	struct virtio_net_hdr *hdr;
 	struct virtio_net_hdr_mrg_rxbuf *mhdr;
-	int len, deq, nbufs, adjsz, rx_npkts;
+	int len, deq, nbufs, adjsz;
 
 	ifp = sc->vtnet_ifp;
 	vq = sc->vtnet_rx_vq;
 	hdr = &lhdr;
 	deq = 0;
-	rx_npkts = 0;
 
 	while (--count >= 0) {
 		m = virtqueue_dequeue(vq, &len);
@@ -1579,27 +1599,26 @@ vtnet_rxeof(struct vtnet_softc *sc, int count, int *rx_npktsp)
 		deq++;
 
 		if (len < sc->vtnet_hdr_size + ETHER_HDR_LEN) {
-			ifp->if_ierrors++;
+			IFNET_STAT_INC(ifp, ierrors, 1);
 			vtnet_discard_rxbuf(sc, m);
 			continue;
 		}
 
 		if ((sc->vtnet_flags & VTNET_FLAG_MRG_RXBUFS) == 0) {
 			nbufs = 1;
-			adjsz = sizeof(struct vtnet_rx_header);
-			/*
-			 * Account for our pad between the header and
-			 * the actual start of the frame.
-			 */
-			len += VTNET_RX_HEADER_PAD;
+			adjsz = sc->vtnet_hdr_size;
+			if (adjsz == sizeof(struct virtio_net_hdr)) {
+				adjsz += VTNET_RX_HEADER_PAD;
+				len += VTNET_RX_HEADER_PAD;
+			}
 		} else {
 			mhdr = mtod(m, struct virtio_net_hdr_mrg_rxbuf *);
-			nbufs = mhdr->num_buffers;
+			nbufs = vtnet_htog16(sc, mhdr->num_buffers);
 			adjsz = sizeof(struct virtio_net_hdr_mrg_rxbuf);
 		}
 
 		if (vtnet_replace_rxbuf(sc, m, len) != 0) {
-			ifp->if_iqdrops++;
+			IFNET_STAT_INC(ifp, iqdrops, 1);
 			vtnet_discard_rxbuf(sc, m);
 			if (nbufs > 1)
 				vtnet_discard_merged_rxbuf(sc, nbufs);
@@ -1615,7 +1634,7 @@ vtnet_rxeof(struct vtnet_softc *sc, int count, int *rx_npktsp)
 				continue;
 		}
 
-		ifp->if_ipackets++;
+		IFNET_STAT_INC(ifp, ipackets, 1);
 
 		/*
 		 * Save copy of header before we strip it. For both mergeable
@@ -1624,6 +1643,8 @@ vtnet_rxeof(struct vtnet_softc *sc, int count, int *rx_npktsp)
 		 * virtio_net_hdr.
 		 */
 		memcpy(hdr, mtod(m, void *), sizeof(struct virtio_net_hdr));
+		hdr->csum_start = vtnet_htog16(sc, hdr->csum_start);
+		hdr->csum_offset = vtnet_htog16(sc, hdr->csum_offset);
 		m_adj(m, adjsz);
 
 		if (ifp->if_capenable & IFCAP_VLAN_HWTAGGING) {
@@ -1647,8 +1668,7 @@ vtnet_rxeof(struct vtnet_softc *sc, int count, int *rx_npktsp)
 				sc->vtnet_stats.rx_csum_failed++;
 		}
 
-		rx_npkts++;
-		ifp->if_input(ifp, m, NULL, mycpuid);
+		ifp->if_input(ifp, m, NULL, cpuid);
 
 		/*
 		 * The interface may have been stopped while we were
@@ -1659,44 +1679,37 @@ vtnet_rxeof(struct vtnet_softc *sc, int count, int *rx_npktsp)
 	}
 
 	if (deq > 0)
-		virtqueue_notify(vq);
-
-	if (rx_npktsp != NULL)
-		*rx_npktsp = rx_npkts;
-
-	return (count > 0 ? 0 : EAGAIN);
+		virtqueue_notify(sc->vtnet_rx_vq);
 }
 
 static void
-vtnet_rx_msix_intr(void *xsc)
+vtnet_rx_msix_intr(struct vtnet_softc *sc, int cpuid)
 {
-	struct vtnet_softc *sc;
-	struct ifnet *ifp;
-	int more;
+	struct ifnet *ifp = sc->vtnet_ifp;
 
-	sc = xsc;
-	ifp = sc->vtnet_ifp;
-
-	if (!virtqueue_nused(sc->vtnet_rx_vq))
+	if ((ifp->if_flags & (IFF_RUNNING | IFF_NPOLLING)) != IFF_RUNNING ||
+	    !virtqueue_nused(sc->vtnet_rx_vq))
 		return;
 
 	vtnet_disable_rx_intr(sc);
-next:
-	if ((ifp->if_flags & IFF_RUNNING) == 0) {
-		vtnet_enable_rx_intr(sc);
-		return;
-	}
-
-	more = vtnet_rxeof(sc, sc->vtnet_rx_process_limit, NULL);
-	if (!more && vtnet_enable_rx_intr(sc) != 0) {
-		vtnet_disable_rx_intr(sc);
-		more = 1;
-	}
-
-	if (more) {
+	vtnet_rxeof(sc, sc->vtnet_rx_process_limit, cpuid);
+	if ((ifp->if_flags & (IFF_RUNNING | IFF_NPOLLING)) == IFF_RUNNING &&
+	    vtnet_enable_rx_intr(sc)) {
 		sc->vtnet_stats.rx_task_rescheduled++;
-		goto next;
+		taskqueue_enqueue(taskqueue_thread[0], &sc->vtnet_intr_task);
 	}
+}
+
+/* Finish a bounded interrupt pass or pick up work left by polling. */
+static void
+vtnet_intr_task(void *arg, int pending __unused)
+{
+	struct vtnet_softc *sc = arg;
+
+	lwkt_serialize_enter(&sc->vtnet_rx_slz);
+	vtnet_rx_msix_intr(sc, -1);
+	lwkt_serialize_exit(&sc->vtnet_rx_slz);
+	vtnet_tx_vq_intr(sc);
 }
 
 static void
@@ -1705,7 +1718,7 @@ vtnet_rx_vq_intr(void *xsc)
 	struct vtnet_softc *sc = xsc;
 
 	lwkt_serialize_enter(&sc->vtnet_rx_slz);
-	vtnet_rx_msix_intr(xsc);
+	vtnet_rx_msix_intr(sc, mycpuid);
 	lwkt_serialize_exit(&sc->vtnet_rx_slz);
 }
 
@@ -1819,9 +1832,10 @@ vtnet_tx_offload(struct vtnet_softc *sc, struct mbuf *m,
 	/* tcp_output sets CSUM_TSO alone and does not set csum_data. */
 	if (m->m_pkthdr.csum_flags & (VTNET_CSUM_OFFLOAD | CSUM_TSO)) {
 		hdr->flags |= VIRTIO_NET_HDR_F_NEEDS_CSUM;
-		hdr->csum_start = csum_start;
-		hdr->csum_offset = (m->m_pkthdr.csum_flags & CSUM_TSO) ?
-		    offsetof(struct tcphdr, th_sum) : m->m_pkthdr.csum_data;
+		hdr->csum_start = vtnet_gtoh16(sc, csum_start);
+		hdr->csum_offset = vtnet_gtoh16(sc,
+		    (m->m_pkthdr.csum_flags & CSUM_TSO) ?
+		    offsetof(struct tcphdr, th_sum) : m->m_pkthdr.csum_data);
 
 		sc->vtnet_stats.tx_csum_offloaded++;
 	}
@@ -1838,8 +1852,8 @@ vtnet_tx_offload(struct vtnet_softc *sc, struct mbuf *m,
 
 		tcp = (struct tcphdr *)(mtod(m, uint8_t *) + csum_start);
 		hdr->gso_type = gso_type;
-		hdr->hdr_len = csum_start + (tcp->th_off << 2);
-		hdr->gso_size = m->m_pkthdr.tso_segsz;
+		hdr->hdr_len = vtnet_gtoh16(sc, csum_start + (tcp->th_off << 2));
+		hdr->gso_size = vtnet_gtoh16(sc, m->m_pkthdr.tso_segsz);
 
 		if (tcp->th_flags & TH_CWR) {
 			/*
@@ -1996,20 +2010,25 @@ vtnet_start(struct ifnet *ifp, struct ifaltq_subque *ifsq)
 
 	sc = ifp->if_softc;
 	vq = sc->vtnet_tx_vq;
-	enq = 0;
 
 	ASSERT_ALTQ_SQ_DEFAULT(ifp, ifsq);
 	ASSERT_SERIALIZED(&sc->vtnet_tx_slz);
 
-	if ((ifp->if_flags & (IFF_RUNNING)) !=
-	    IFF_RUNNING || ((sc->vtnet_flags & VTNET_FLAG_LINK) == 0))
+	if ((ifp->if_flags & IFF_RUNNING) == 0)
 		return;
+	/* A nonempty, runnable subqueue would be rescheduled indefinitely. */
+	if (!atomic_load_acq_int(&sc->vtnet_link)) {
+		ifsq_purge(ifsq);
+		return;
+	}
 
 #ifdef VTNET_TX_INTR_MODERATION
 	if (virtqueue_nused(vq) >= sc->vtnet_tx_size / 2)
 		vtnet_txeof(sc);
 #endif
 
+retry:
+	enq = 0;
 	while (!ifsq_is_empty(ifsq)) {
 		if (virtqueue_full(vq)) {
 			ifsq_set_oactive(ifsq);
@@ -2037,6 +2056,14 @@ vtnet_start(struct ifnet *ifp, struct ifaltq_subque *ifsq)
 		ifsq_watchdog_set_count(&sc->vtnet_tx_watchdog,
 					VTNET_WATCHDOG_TIMEOUT);
 	}
+
+	/* A stopped subqueue needs a completion even with TX moderation. */
+	if (ifsq_is_oactive(ifsq) && (ifp->if_flags & IFF_NPOLLING) == 0 &&
+	    virtqueue_enable_intr(vq)) {
+		vtnet_disable_tx_intr(sc);
+		vtnet_txeof(sc);
+		goto retry;
+	}
 }
 
 static void
@@ -2050,25 +2077,20 @@ vtnet_tx_msix_intr(void *xsc)
 	ifp = sc->vtnet_ifp;
 	ifsq = ifq_get_subq_default(&ifp->if_snd);
 
-	if (!virtqueue_nused(sc->vtnet_tx_vq))
+	if ((ifp->if_flags & (IFF_RUNNING | IFF_NPOLLING)) != IFF_RUNNING ||
+	    !virtqueue_nused(sc->vtnet_tx_vq))
 		return;
 
 	vtnet_disable_tx_intr(sc);
-next:
-	if ((ifp->if_flags & IFF_RUNNING) == 0) {
-		vtnet_enable_tx_intr(sc);
-		return;
-	}
-
 	vtnet_txeof(sc);
 
 	if (!ifsq_is_empty(ifsq))
 		ifsq_devstart(ifsq);
 
-	if (vtnet_enable_tx_intr(sc) != 0) {
-		vtnet_disable_tx_intr(sc);
+	if ((ifp->if_flags & (IFF_RUNNING | IFF_NPOLLING)) == IFF_RUNNING &&
+	    vtnet_enable_tx_intr(sc)) {
 		sc->vtnet_stats.tx_task_rescheduled++;
-		goto next;
+		taskqueue_enqueue(taskqueue_thread[0], &sc->vtnet_intr_task);
 	}
 }
 
@@ -2108,7 +2130,7 @@ vtnet_stop(struct vtnet_softc *sc)
 	 */
 	virtio_stop(dev);
 
-	sc->vtnet_flags &= ~VTNET_FLAG_LINK;
+	atomic_store_rel_int(&sc->vtnet_link, 0);
 
 	vtnet_free_rx_mbufs(sc);
 	vtnet_free_tx_mbufs(sc);
@@ -2170,7 +2192,7 @@ vtnet_init(void *xsc)
 
 	ASSERT_IFNET_SERIALIZED_ALL(ifp);
 
-	if (ifp->if_flags & IFF_RUNNING)
+	if (!sc->vtnet_ready || (ifp->if_flags & IFF_RUNNING))
 		return;
 
 	/* Stop host's adapter, cancel any pending I/O. */
@@ -2220,17 +2242,13 @@ vtnet_init(void *xsc)
 			vtnet_rx_filter_vlan(sc);
 	}
 
-#ifdef IFPOLL_ENABLE
-	if (!(ifp->if_flags & IFF_NPOLLING))
-#endif
-	{
-		vtnet_enable_rx_intr(sc);
-		vtnet_enable_tx_intr(sc);
-	}
-
 	ifp->if_flags |= IFF_RUNNING;
 	ifq_clr_oactive(&ifp->if_snd);
 	ifsq_watchdog_start(&sc->vtnet_tx_watchdog);
+#ifdef IFPOLL_ENABLE
+	if (!(ifp->if_flags & IFF_NPOLLING))
+#endif
+		vtnet_enable_intr(sc);
 
 	vtnet_update_link_status(sc);
 }
@@ -2430,12 +2448,12 @@ vtnet_rx_filter_mac(struct vtnet_softc *sc)
 	//if_addr_runlock(ifp);
 
 	if (promisc != 0) {
-		filter->vmf_unicast.nentries = 0;
+		ucnt = 0;
 		if_printf(ifp, "more than %d MAC addresses assigned, "
 		    "falling back to promiscuous mode\n",
 		    VTNET_MAX_MAC_ENTRIES);
-	} else
-		filter->vmf_unicast.nentries = ucnt;
+	}
+	filter->vmf_unicast.nentries = vtnet_gtoh32(sc, ucnt);
 
 	/* Multicast MAC addresses: */
 	//if_maddr_rlock(ifp);
@@ -2454,12 +2472,12 @@ vtnet_rx_filter_mac(struct vtnet_softc *sc)
 	//if_maddr_runlock(ifp);
 
 	if (allmulti != 0) {
-		filter->vmf_multicast.nentries = 0;
+		mcnt = 0;
 		if_printf(ifp, "more than %d multicast MAC addresses "
 		    "assigned, falling back to all-multicast mode\n",
 		    VTNET_MAX_MAC_ENTRIES);
-	} else
-		filter->vmf_multicast.nentries = mcnt;
+	}
+	filter->vmf_multicast.nentries = vtnet_gtoh32(sc, mcnt);
 
 	if (promisc != 0 && allmulti != 0)
 		goto out;
@@ -2472,9 +2490,9 @@ vtnet_rx_filter_mac(struct vtnet_softc *sc)
 	error = 0;
 	error |= sglist_append(&sg, &hdr, sizeof(struct virtio_net_ctrl_hdr));
 	error |= sglist_append(&sg, &filter->vmf_unicast,
-	    sizeof(uint32_t) + filter->vmf_unicast.nentries * ETHER_ADDR_LEN);
+	    sizeof(uint32_t) + ucnt * ETHER_ADDR_LEN);
 	error |= sglist_append(&sg, &filter->vmf_multicast,
-	    sizeof(uint32_t) + filter->vmf_multicast.nentries * ETHER_ADDR_LEN);
+	    sizeof(uint32_t) + mcnt * ETHER_ADDR_LEN);
 	error |= sglist_append(&sg, &ack, sizeof(uint8_t));
 	KASSERT(error == 0 && sg.sg_nseg == 4,
 	    ("%s: error %d adding MAC filter msg to sglist", __func__, error));
@@ -2507,7 +2525,7 @@ vtnet_exec_vlan_filter(struct vtnet_softc *sc, int add, uint16_t tag)
 
 	s.hdr.class = VIRTIO_NET_CTRL_VLAN;
 	s.hdr.cmd = add ? VIRTIO_NET_CTRL_VLAN_ADD : VIRTIO_NET_CTRL_VLAN_DEL;
-	s.tag = tag;
+	s.tag = vtnet_gtoh16(sc, tag);
 	s.ack = VIRTIO_NET_ERR;
 
 	sglist_init(&sg, 3, segs);
@@ -2731,10 +2749,10 @@ vtnet_enable_tx_intr(struct vtnet_softc *sc)
 {
 
 #ifdef VTNET_TX_INTR_MODERATION
-	return (0);
-#else
-	return (virtqueue_enable_intr(sc->vtnet_tx_vq));
+	if (!ifsq_is_oactive(ifq_get_subq_default(&sc->vtnet_ifp->if_snd)))
+		return (0);
 #endif
+	return (virtqueue_enable_intr(sc->vtnet_tx_vq));
 }
 
 static void
