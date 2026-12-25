@@ -40,8 +40,9 @@
 #include <sys/systm.h>
 #include <sys/bus.h>
 
-#include <dev/virtual/virtio/legacy/virtio/virtio.h>
-#include <dev/virtual/virtio/legacy/virtio/virtqueue.h>
+#include <dev/virtual/virtio/virtio/virtio.h>
+#include <dev/virtual/virtio/virtio/virtqueue.h>
+#include "virtio_if.h"
 
 struct vtrnd_softc {
 	device_t		 vtrnd_dev;
@@ -56,7 +57,7 @@ static int	vtrnd_probe(device_t);
 static int	vtrnd_attach(device_t);
 static int	vtrnd_detach(device_t);
 
-static void	vtrnd_negotiate_features(struct vtrnd_softc *);
+static int	vtrnd_negotiate_features(struct vtrnd_softc *);
 static int	vtrnd_alloc_virtqueue(struct vtrnd_softc *);
 static void	vtrnd_harvest(struct vtrnd_softc *);
 static void	vtrnd_timer(void *);
@@ -131,7 +132,9 @@ vtrnd_attach(device_t dev)
 	callout_init_mp(&sc->vtrnd_callout);
 
 	virtio_set_feature_desc(dev, vtrnd_feature_desc);
-	vtrnd_negotiate_features(sc);
+	error = vtrnd_negotiate_features(sc);
+	if (error != 0)
+		goto fail;
 
 	error = vtrnd_alloc_virtqueue(sc);
 	if (error) {
@@ -160,7 +163,7 @@ vtrnd_detach(device_t dev)
 	return (0);
 }
 
-static void
+static int
 vtrnd_negotiate_features(struct vtrnd_softc *sc)
 {
 	device_t dev;
@@ -170,6 +173,7 @@ vtrnd_negotiate_features(struct vtrnd_softc *sc)
 	features = VTRND_FEATURES;
 
 	sc->vtrnd_features = virtio_negotiate_features(dev, features);
+	return (virtio_finalize_features(dev));
 }
 
 static int
@@ -180,7 +184,7 @@ vtrnd_alloc_virtqueue(struct vtrnd_softc *sc)
 
 	dev = sc->vtrnd_dev;
 
-	VQ_ALLOC_INFO_INIT(&vq_info, 0, &sc->vtrnd_vq,
+	VQ_ALLOC_INFO_INIT(&vq_info, 0, NULL, sc, &sc->vtrnd_vq,
 	    "%s request", device_get_nameunit(dev));
 
 	return (virtio_alloc_virtqueues(dev, 1, &vq_info));
@@ -211,7 +215,7 @@ vtrnd_harvest(struct vtrnd_softc *sc)
 	 * Poll for the response, but the command is likely already
 	 * done when we return from the notify.
 	 */
-	virtqueue_notify(vq, NULL);
+	virtqueue_notify(vq);
 	virtqueue_poll(vq, NULL);
 
 	add_buffer_randomness_src((const char *)&value, sizeof(value),

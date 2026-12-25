@@ -43,8 +43,8 @@
 #include <sys/disk.h>
 #include <sys/devicestat.h>
 
-#include <dev/virtual/virtio/legacy/virtio/virtio.h>
-#include <dev/virtual/virtio/legacy/virtio/virtqueue.h>
+#include <dev/virtual/virtio/virtio/virtio.h>
+#include <dev/virtual/virtio/virtio/virtqueue.h>
 #include "virtio_blk.h"
 
 struct vtblk_request {
@@ -71,6 +71,8 @@ struct vtblk_queue {
 	struct lwkt_serialize	 vtblk_slz;
 };
 
+#define VTBLK_MAX_QUEUES	8
+
 struct vtblk_softc {
 	device_t		 vtblk_dev;
 	uint64_t		 vtblk_features;
@@ -86,9 +88,8 @@ struct vtblk_softc {
 	cdev_t			 cdev;
 	struct devstat		 stats;
 
-	struct vtblk_queue	 vtblk_queues[SMP_MAXCPU];
+	struct vtblk_queue	 vtblk_queues[VTBLK_MAX_QUEUES];
 	u_int			 vtblk_nqs;
-	u_int			 vtblk_nintrs;
 	int			 vtblk_vqmap[SMP_MAXCPU];
 
 	int			 vtblk_sector_size;
@@ -125,7 +126,6 @@ static int	vtblk_resume(device_t);
 static int	vtblk_shutdown(device_t);
 
 static void	vtblk_negotiate_features(struct vtblk_softc *);
-static int	vtblk_alloc_intrs(struct vtblk_softc *);
 static int	vtblk_maximum_segments(struct vtblk_softc *,
 		    struct virtio_blk_config *);
 static int	vtblk_alloc_virtqueues(struct vtblk_softc *);
@@ -157,6 +157,7 @@ static struct vtblk_request * vtblk_bio_request(struct vtblk_queue *);
 static int	vtblk_execute_request(struct vtblk_queue *,
 		    struct vtblk_request *);
 static void	vtblk_vq_intr(void *);
+static void	vtblk_vq_intr_locked(void *);
 
 static void	vtblk_prepare_dump(struct vtblk_softc *);
 static int	vtblk_write_dump(struct vtblk_softc *, void *, off_t, size_t);
@@ -286,6 +287,9 @@ vtblk_attach(device_t dev)
 
 	virtio_set_feature_desc(dev, vtblk_feature_desc);
 	vtblk_negotiate_features(sc);
+	error = virtio_finalize_features(dev);
+	if (error != 0)
+		goto fail;
 
 	if (virtio_with_feature(dev, VIRTIO_RING_F_INDIRECT_DESC))
 		sc->vtblk_flags |= VTBLK_FLAG_INDIRECT;
@@ -320,19 +324,12 @@ vtblk_attach(device_t dev)
 		return error;
 	}
 
-	if (virtio_with_feature(dev, VIRTIO_BLK_F_MQ)) {
-		int max_queues =
-		    vtblk_tunable_int(sc, "max_queues", vtblk_max_queues);
-		sc->vtblk_nqs = min(blkcfg.num_queues, ncpus);
-		sc->vtblk_nqs = min(sc->vtblk_nqs, VIRTIO_MAX_VIRTQUEUES);
-		sc->vtblk_nqs = min(sc->vtblk_nqs, max_queues);
-		sc->vtblk_nintrs =
-		    min(virtio_intr_count(sc->vtblk_dev), sc->vtblk_nqs);
-		// Limit to a 1:1 mapping of IRQs to Virtqueue for now.
-		sc->vtblk_nqs = min(sc->vtblk_nqs, sc->vtblk_nintrs);
-	} else {
-		sc->vtblk_nqs = 1;
-		sc->vtblk_nintrs = 1;
+	sc->vtblk_nqs = 1;
+	if (blkcfg.num_queues > 1) {
+		int limit = vtblk_tunable_int(sc, "max_queues", vtblk_max_queues);
+
+		limit = imin(imax(1, limit), VTBLK_MAX_QUEUES);
+		sc->vtblk_nqs = imin(blkcfg.num_queues, imin(ncpus, limit));
 	}
 
 	for (i = 0; i < sc->vtblk_nqs; i++) {
@@ -342,6 +339,11 @@ vtblk_attach(device_t dev)
 		lwkt_serialize_init(&vq->vtblk_slz);
 		bioq_init(&vq->vtblk_bioq);
 		SLIST_INIT(&vq->vtblk_req_free);
+	}
+
+	for (i = 0; i < sc->vtblk_nqs; i++) {
+		struct vtblk_queue *vq = &sc->vtblk_queues[i];
+
 		/*
 		 * Allocate working sglist. The number of segments may be too
 		 * large to safely store on the stack.
@@ -355,30 +357,13 @@ vtblk_attach(device_t dev)
 	}
 
 	for (i = 0; i < ncpus; i++) {
-		// Could be improved to take the CPU topology into account.
 		sc->vtblk_vqmap[i] = i % sc->vtblk_nqs;
-	}
-
-	error = vtblk_alloc_intrs(sc);
-	if (error) {
-		device_printf(dev, "cannot allocate interrupts\n");
-		goto fail;
 	}
 
 	error = vtblk_alloc_virtqueues(sc);
 	if (error) {
 		device_printf(dev, "cannot allocate virtqueues\n");
 		goto fail;
-	}
-
-	for (i = 0; i < sc->vtblk_nqs; i++) {
-		error = virtio_bind_intr(sc->vtblk_dev, i, i,
-					 vtblk_vq_intr, &sc->vtblk_queues[i]);
-		if (error) {
-			device_printf(dev,
-			    "cannot assign virtqueue to interrupt\n");
-			goto fail;
-		}
 	}
 
 	for (i = 0; i < sc->vtblk_nqs; i++) {
@@ -389,14 +374,10 @@ vtblk_attach(device_t dev)
 		}
 	}
 
-	for (i = 0; i < sc->vtblk_nintrs; i++) {
-		error = virtio_setup_intr(dev, i,
-					  &sc->vtblk_queues[i].vtblk_slz);
-		if (error) {
-			device_printf(dev,
-				      "cannot setup virtqueue interrupt\n");
-			goto fail;
-		}
+	error = virtio_setup_intr(dev, 0);
+	if (error) {
+		device_printf(dev, "cannot setup virtqueue interrupt\n");
+		goto fail;
 	}
 
 	for (i = 0; i < sc->vtblk_nqs; i++)
@@ -420,9 +401,6 @@ vtblk_detach(device_t dev)
 
 	sc = device_get_softc(dev);
 
-	for (i = 0; i < sc->vtblk_nintrs; i++)
-		virtio_teardown_intr(dev, i);
-
 	sc->vtblk_flags |= VTBLK_FLAG_DETACH;
 	// Once VTBLK_FLAG_DETACH is set, we just need to take the virtqueue
 	// serializers once, to make sure that any pending d_strategy call is
@@ -434,6 +412,7 @@ vtblk_detach(device_t dev)
 		lwkt_serialize_exit(&vq->vtblk_slz);
 	}
 	virtio_stop(sc->vtblk_dev);
+	virtio_teardown_intr(dev);
 
 	// Now the device is fully stopped, and we can clean up everything
 	// safely.
@@ -626,47 +605,21 @@ vtblk_maximum_segments(struct vtblk_softc *sc,
 }
 
 static int
-vtblk_alloc_intrs(struct vtblk_softc *sc)
-{
-	int cnt = sc->vtblk_nintrs;
-	int *cpus = NULL;
-	int error;
-
-	if (cnt > 1) {
-		// We can re-use the cpuid-to-virtqueue mapping here.
-		// TODO: Actually take CPU topology into account, for a better
-		//       distribution.
-		cpus = sc->vtblk_vqmap;
-	}
-
-	error = virtio_intr_alloc(sc->vtblk_dev, &cnt, 0, cpus);
-	if (error != 0)
-		return (error);
-	else if (cnt != sc->vtblk_nqs)
-		return (ENXIO);
-
-	return (0);
-}
-
-static int
 vtblk_alloc_virtqueues(struct vtblk_softc *sc)
 {
 	device_t dev = sc->vtblk_dev;
-	struct vq_alloc_info *vq_info =
-	    kmalloc(sc->vtblk_nqs * sizeof(struct vq_alloc_info),
-	    M_TEMP, M_WAITOK | M_ZERO);
+	struct vq_alloc_info vq_info[VTBLK_MAX_QUEUES];
 	int i;
-	int error;
 
 	for (i = 0; i < sc->vtblk_nqs; i++) {
 		VQ_ALLOC_INFO_INIT(&vq_info[i], sc->vtblk_max_nsegs,
+		    vtblk_vq_intr, &sc->vtblk_queues[i],
 		    &sc->vtblk_queues[i].vtblk_vq, "%s request %d",
 		    device_get_nameunit(dev), i);
+		vq_info[i].vqai_cpu = i;
 	}
 
-	error = virtio_alloc_virtqueues(dev, sc->vtblk_nqs, vq_info);
-	kfree(vq_info, M_TEMP);
-	return error;
+	return (virtio_alloc_virtqueues(dev, sc->vtblk_nqs, vq_info));
 }
 
 static void
@@ -831,7 +784,7 @@ vtblk_vq_startio(struct vtblk_queue *q)
 	}
 
 	if (enq > 0)
-		virtqueue_notify(vq, &q->vtblk_slz);
+		virtqueue_notify(vq);
 }
 
 static struct vtblk_request *
@@ -928,6 +881,16 @@ static void
 vtblk_vq_intr(void *arg)
 {
 	struct vtblk_queue *q = arg;
+
+	lwkt_serialize_enter(&q->vtblk_slz);
+	vtblk_vq_intr_locked(arg);
+	lwkt_serialize_exit(&q->vtblk_slz);
+}
+
+static void
+vtblk_vq_intr_locked(void *arg)
+{
+	struct vtblk_queue *q = arg;
 	struct vtblk_softc *sc = q->vtblk_sc;
 	struct virtqueue *vq = q->vtblk_vq;
 	struct vtblk_request *req;
@@ -936,7 +899,7 @@ vtblk_vq_intr(void *arg)
 
 	ASSERT_SERIALIZED(&q->vtblk_slz);
 
-	if (!virtqueue_pending(vq))
+	if (!virtqueue_nused(vq))
 		return;
 
 	lwkt_serialize_handler_disable(&q->vtblk_slz);
@@ -1087,7 +1050,7 @@ vtblk_poll_request(struct vtblk_softc *sc, struct vtblk_request *req)
 	if (error)
 		return (error);
 
-	virtqueue_notify(vq, NULL);
+	virtqueue_notify(vq);
 	virtqueue_poll(vq, NULL);
 
 	error = vtblk_request_error(req);
@@ -1253,6 +1216,7 @@ vtblk_setup_sysctl(struct vtblk_softc *sc)
 	ctx = device_get_sysctl_ctx(dev);
 	tree = device_get_sysctl_tree(dev);
 	child = SYSCTL_CHILDREN(tree);
+
 
 	SYSCTL_ADD_PROC(ctx, child, OID_AUTO, "writecache_mode",
 	    CTLTYPE_INT | CTLFLAG_RW, sc, 0, vtblk_write_cache_sysctl,

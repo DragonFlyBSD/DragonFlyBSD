@@ -23,6 +23,6 @@
 # SUCH DAMAGE.
 #
 
-SUBDIR= legacy/virtio legacy/pci balloon block net random scsi legacy/mmio
+SUBDIR= virtio pci balloon block net random scsi mmio
 
 .include <bsd.subdir.mk>

@@ -68,15 +68,17 @@
 #include <netinet/udp.h>
 #include <netinet/tcp.h>
 
-#include <dev/virtual/virtio/legacy/virtio/virtio.h>
-#include <dev/virtual/virtio/legacy/virtio/virtqueue.h>
+#include <dev/virtual/virtio/virtio/virtio.h>
+#include <dev/virtual/virtio/virtio/virtqueue.h>
 #include <dev/virtual/virtio/net/virtio_net.h>
 #include <dev/virtual/virtio/net/if_vtnetvar.h>
+#include "virtio_if.h"
 
 MALLOC_DEFINE(M_VTNET, "VTNET_TX", "Outgoing VTNET TX frame header");
 
 static int	vtnet_probe(device_t);
 static int	vtnet_attach(device_t);
+static int	vtnet_attach_completed(device_t);
 static int	vtnet_detach(device_t);
 static int	vtnet_suspend(device_t);
 static int	vtnet_resume(device_t);
@@ -96,12 +98,11 @@ static int	vtnet_tryserialize(struct ifnet *, enum ifnet_serialize);
 static void	vtnet_serialize_assert(struct ifnet *, enum ifnet_serialize,
 		    boolean_t);
 #endif  /* INVARIANTS */
-static int	vtnet_alloc_intrs(struct vtnet_softc *);
 static int	vtnet_alloc_virtqueues(struct vtnet_softc *);
-static int	vtnet_bind_intrs(struct vtnet_softc *);
 static void	vtnet_get_hwaddr(struct vtnet_softc *);
 static void	vtnet_set_hwaddr(struct vtnet_softc *);
 static int	vtnet_is_link_up(struct vtnet_softc *);
+static int	vtnet_config_change(device_t);
 static void	vtnet_update_link_status(struct vtnet_softc *);
 static void	vtnet_watchdog(struct ifaltq_subque *);
 static int	vtnet_setup_interface(struct vtnet_softc *);
@@ -139,7 +140,6 @@ static int	vtnet_enqueue_txbuf(struct vtnet_softc *, struct mbuf **,
 static int	vtnet_encap(struct vtnet_softc *, struct mbuf **);
 static void	vtnet_start(struct ifnet *, struct ifaltq_subque *);
 
-static void	vtnet_config_intr(void *);
 static void	vtnet_tx_msix_intr(void *);
 static void	vtnet_tx_vq_intr(void *);
 
@@ -220,11 +220,13 @@ static device_method_t vtnet_methods[] = {
 	/* Device methods. */
 	DEVMETHOD(device_probe,		vtnet_probe),
 	DEVMETHOD(device_attach,	vtnet_attach),
+	DEVMETHOD(virtio_attach_completed, vtnet_attach_completed),
 	DEVMETHOD(device_detach,	vtnet_detach),
 	DEVMETHOD(device_suspend,	vtnet_suspend),
 	DEVMETHOD(device_resume,	vtnet_resume),
 	DEVMETHOD(device_shutdown,	vtnet_shutdown),
 
+	DEVMETHOD(virtio_config_change, vtnet_config_change),
 	DEVMETHOD_END
 };
 
@@ -255,7 +257,7 @@ static int
 vtnet_attach(device_t dev)
 {
 	struct vtnet_softc *sc;
-	int i, error;
+	int error;
 
 	sc = device_get_softc(dev);
 	sc->vtnet_dev = dev;
@@ -278,6 +280,9 @@ vtnet_attach(device_t dev)
 	/* Register our feature descriptions. */
 	virtio_set_feature_desc(dev, vtnet_feature_desc);
 	vtnet_negotiate_features(sc);
+	error = virtio_finalize_features(dev);
+	if (error != 0)
+		goto fail;
 
 	if (virtio_with_feature(dev, VIRTIO_RING_F_INDIRECT_DESC))
 		sc->vtnet_flags |= VTNET_FLAG_INDIRECT;
@@ -309,23 +314,12 @@ vtnet_attach(device_t dev)
 			sc->vtnet_flags |= VTNET_FLAG_CTRL_MAC;
 	}
 
-	error = vtnet_alloc_intrs(sc);
-	if (error) {
-		device_printf(dev, "cannot allocate interrupts\n");
-		goto fail;
-	}
-
 	error = vtnet_alloc_virtqueues(sc);
 	if (error) {
 		device_printf(dev, "cannot allocate virtqueues\n");
 		goto fail;
 	}
 
-	error = vtnet_bind_intrs(sc);
-	if (error) {
-		device_printf(dev, "cannot bind virtqueues to interrupts\n");
-		goto fail;
-	}
 
 	/* Read (or generate) the MAC address for the adapter. */
 	vtnet_get_hwaddr(sc);
@@ -336,16 +330,27 @@ vtnet_attach(device_t dev)
 		goto fail;
 	}
 
-	for (i = 0; i < sc->vtnet_nintr; i++) {
-		error = virtio_setup_intr(dev, i, sc->vtnet_intr_slz[i]);
-		if (error) {
-			device_printf(dev, "cannot setup virtqueue "
-			    "interrupts\n");
-			ether_ifdetach(sc->vtnet_ifp);
-			goto fail;
-		}
+	error = virtio_setup_intr(dev, 0);
+	if (error) {
+		device_printf(dev, "cannot setup virtqueue interrupts\n");
+		ether_ifdetach(sc->vtnet_ifp);
+		goto fail;
 	}
 
+fail:
+	if (error)
+		vtnet_detach(dev);
+
+	return (error);
+}
+
+static int
+vtnet_attach_completed(device_t dev)
+{
+	struct vtnet_softc *sc;
+
+	sc = device_get_softc(dev);
+	/* Control commands require enabled queues and DRIVER_OK. */
 	if ((sc->vtnet_flags & VTNET_FLAG_MAC) == 0) {
 		ifnet_serialize_all(sc->vtnet_ifp);
 		vtnet_set_hwaddr(sc);
@@ -367,11 +372,7 @@ vtnet_attach(device_t dev)
 	} else
 		sc->vtnet_ifp->if_flags |= IFF_PROMISC;
 
-fail:
-	if (error)
-		vtnet_detach(dev);
-
-	return (error);
+	return (0);
 }
 
 static int
@@ -379,13 +380,10 @@ vtnet_detach(device_t dev)
 {
 	struct vtnet_softc *sc;
 	struct ifnet *ifp;
-	int i;
 
 	sc = device_get_softc(dev);
 	ifp = sc->vtnet_ifp;
-
-	for (i = 0; i < sc->vtnet_nintr; i++)
-		virtio_teardown_intr(dev, i);
+	virtio_teardown_intr(dev);
 
 	if (device_is_attached(dev)) {
 		ifnet_serialize_all(ifp);
@@ -579,41 +577,6 @@ vtnet_serialize_assert(struct ifnet *ifp, enum ifnet_serialize slz,
 #endif  /* INVARIANTS */
 
 static int
-vtnet_alloc_intrs(struct vtnet_softc *sc)
-{
-	int cnt, error;
-	int intrcount = virtio_intr_count(sc->vtnet_dev);
-	int i;
-	int use_config;
-
-	if (virtio_with_feature(sc->vtnet_dev, VIRTIO_NET_F_STATUS)) {
-		use_config = 1;
-		/* We can use a maximum of 3 interrupt vectors. */
-		intrcount = imin(intrcount, 3);
-	} else {
-		/* We can use a maximum of 2 interrupt vectors. */
-		intrcount = imin(intrcount, 2);
-	}
-
-	if (intrcount < 1)
-		return (ENXIO);
-
-	for (i = 0; i < intrcount; i++)
-		sc->vtnet_cpus[i] = -1;
-
-	cnt = intrcount;
-	error = virtio_intr_alloc(sc->vtnet_dev, &cnt, use_config,
-	    sc->vtnet_cpus);
-	if (error != 0) {
-		virtio_intr_release(sc->vtnet_dev);
-		return (error);
-	}
-	sc->vtnet_nintr = cnt;
-
-	return (0);
-}
-
-static int
 vtnet_alloc_virtqueues(struct vtnet_softc *sc)
 {
 	device_t dev;
@@ -642,87 +605,20 @@ vtnet_alloc_virtqueues(struct vtnet_softc *sc)
 	else
 		sc->vtnet_tx_nsegs = VTNET_MIN_TX_SEGS;
 
-	VQ_ALLOC_INFO_INIT(&vq_info[0], sc->vtnet_rx_nsegs, &sc->vtnet_rx_vq,
+	VQ_ALLOC_INFO_INIT(&vq_info[0], sc->vtnet_rx_nsegs,
+	    vtnet_rx_vq_intr, sc, &sc->vtnet_rx_vq,
 	    "%s receive", device_get_nameunit(dev));
-
-	VQ_ALLOC_INFO_INIT(&vq_info[1], sc->vtnet_tx_nsegs, &sc->vtnet_tx_vq,
+	VQ_ALLOC_INFO_INIT(&vq_info[1], sc->vtnet_tx_nsegs,
+	    vtnet_tx_vq_intr, sc, &sc->vtnet_tx_vq,
 	    "%s transmit", device_get_nameunit(dev));
 
 	if (sc->vtnet_flags & VTNET_FLAG_CTRL_VQ) {
 		nvqs++;
-
-		VQ_ALLOC_INFO_INIT(&vq_info[2], 0, &sc->vtnet_ctrl_vq,
-		    "%s control", device_get_nameunit(dev));
+		VQ_ALLOC_INFO_INIT(&vq_info[2], 0, NULL, NULL,
+		    &sc->vtnet_ctrl_vq, "%s control", device_get_nameunit(dev));
 	}
 
 	return (virtio_alloc_virtqueues(dev, nvqs, vq_info));
-}
-
-static int
-vtnet_bind_intrs(struct vtnet_softc *sc)
-{
-	int error = 0;
-	int i;
-
-	for (i = 0; i < 3; i++)
-		sc->vtnet_intr_slz[i] = &sc->vtnet_slz;
-
-	/* Possible "Virtqueue <-> IRQ" configurations */
-	switch (sc->vtnet_nintr) {
-	case 1:
-		sc->vtnet_irqmap[0] = (struct irqmap){0, vtnet_rx_vq_intr};
-		sc->vtnet_irqmap[1] = (struct irqmap){0, vtnet_tx_vq_intr};
-		break;
-	case 2:
-		if (virtio_with_feature(sc->vtnet_dev, VIRTIO_NET_F_STATUS)) {
-			sc->vtnet_irqmap[0] =
-			    (struct irqmap){1, vtnet_rx_vq_intr};
-			sc->vtnet_irqmap[1] =
-			    (struct irqmap){1, vtnet_tx_vq_intr};
-		} else {
-			sc->vtnet_irqmap[0] =
-			    (struct irqmap){0, vtnet_rx_msix_intr};
-			sc->vtnet_irqmap[1] =
-			    (struct irqmap){1, vtnet_tx_msix_intr};
-			sc->vtnet_intr_slz[0] = &sc->vtnet_rx_slz;
-			sc->vtnet_intr_slz[1] = &sc->vtnet_tx_slz;
-		}
-		break;
-	case 3:
-		sc->vtnet_irqmap[0] = (struct irqmap){1, vtnet_rx_msix_intr};
-		sc->vtnet_irqmap[1] = (struct irqmap){2, vtnet_tx_msix_intr};
-		sc->vtnet_intr_slz[1] = &sc->vtnet_rx_slz;
-		sc->vtnet_intr_slz[2] = &sc->vtnet_tx_slz;
-		break;
-	default:
-		device_printf(sc->vtnet_dev,
-		    "Invalid interrupt vector count: %d\n", sc->vtnet_nintr);
-		error = EINVAL;
-		goto fail;
-	}
-
-	for (i = 0; i < 2; i++) {
-		error = virtio_bind_intr(sc->vtnet_dev,
-		    sc->vtnet_irqmap[i].irq, i, sc->vtnet_irqmap[i].handler,
-		    sc);
-		if (error) {
-			device_printf(sc->vtnet_dev,
-			    "cannot bind virtqueue IRQs\n");
-			goto fail;
-		}
-	}
-	if (virtio_with_feature(sc->vtnet_dev, VIRTIO_NET_F_STATUS)) {
-		error = virtio_bind_intr(sc->vtnet_dev, 0, -1,
-		    vtnet_config_intr, sc);
-		if (error) {
-			device_printf(sc->vtnet_dev,
-			    "cannot bind config_change IRQ\n");
-			goto fail;
-		}
-	}
-
-fail:
-	return (error);
 }
 
 static int
@@ -785,7 +681,7 @@ vtnet_setup_interface(struct vtnet_softc *sc)
 	ether_ifattach(ifp, sc->vtnet_hwaddr, NULL);
 
 	/* The Tx IRQ is currently always the last allocated interrupt. */
-	ifq_set_cpuid(&ifp->if_snd, sc->vtnet_cpus[sc->vtnet_nintr - 1]);
+	ifq_set_cpuid(&ifp->if_snd, 0);
 	ifsq_watchdog_init(&sc->vtnet_tx_watchdog,
 			   ifq_get_subq_default(&ifp->if_snd),
 			   vtnet_watchdog,
@@ -911,6 +807,17 @@ vtnet_is_link_up(struct vtnet_softc *sc)
 	}
 
 	return ((status & VIRTIO_NET_S_LINK_UP) != 0);
+}
+
+static int
+vtnet_config_change(device_t dev)
+{
+	struct vtnet_softc *sc = device_get_softc(dev);
+
+	lwkt_serialize_enter(&sc->vtnet_slz);
+	vtnet_update_link_status(sc);
+	lwkt_serialize_exit(&sc->vtnet_slz);
+	return (0);
 }
 
 static void
@@ -1159,7 +1066,7 @@ vtnet_init_rx_vq(struct vtnet_softc *sc)
 	}
 
 	if (nbufs > 0) {
-		virtqueue_notify(vq, NULL);
+		virtqueue_notify(vq);
 
 		/*
 		 * EMSGSIZE signifies the virtqueue did not have enough
@@ -1510,44 +1417,11 @@ vtnet_npoll(struct ifnet *ifp, struct ifpoll_info *info)
 			lwkt_serialize_handler_disable(sc->serializes[i]);
 		vtnet_disable_rx_intr(sc);
 		vtnet_disable_tx_intr(sc);
-		for (i = 0; i < sc->vtnet_nintr; i++)
-			virtio_teardown_intr(sc->vtnet_dev, i);
-		if (virtio_with_feature(sc->vtnet_dev, VIRTIO_NET_F_STATUS))
-			virtio_unbind_intr(sc->vtnet_dev, -1);
-		for (i = 0; i < 2; i++)
-			virtio_unbind_intr(sc->vtnet_dev, i);
 	} else {
-		int error;
 
-		ifq_set_cpuid(&ifp->if_snd,
-		    sc->vtnet_cpus[sc->vtnet_nintr - 1]);
+		ifq_set_cpuid(&ifp->if_snd, 0);
 		for (i = 0; i < 3; i++)
 			lwkt_serialize_handler_enable(sc->serializes[i]);
-		for (i = 0; i < 2; i++) {
-			error = virtio_bind_intr(sc->vtnet_dev,
-			    sc->vtnet_irqmap[i].irq, i,
-			    sc->vtnet_irqmap[i].handler, sc);
-			if (error) {
-				device_printf(sc->vtnet_dev,
-				    "cannot re-bind virtqueue IRQs\n");
-			}
-		}
-		if (virtio_with_feature(sc->vtnet_dev, VIRTIO_NET_F_STATUS)) {
-			error = virtio_bind_intr(sc->vtnet_dev, 0, -1,
-			    vtnet_config_intr, sc);
-			if (error) {
-				device_printf(sc->vtnet_dev,
-				    "cannot re-bind config_change IRQ\n");
-			}
-		}
-		for (i = 0; i < sc->vtnet_nintr; i++) {
-			error = virtio_setup_intr(sc->vtnet_dev, i,
-			    sc->vtnet_intr_slz[i]);
-			if (error) {
-				device_printf(sc->vtnet_dev,
-				    "cannot setup virtqueue interrupts\n");
-			}
-		}
 		vtnet_enable_rx_intr(sc);
 		vtnet_enable_tx_intr(sc);
 	}
@@ -1785,7 +1659,7 @@ vtnet_rxeof(struct vtnet_softc *sc, int count, int *rx_npktsp)
 	}
 
 	if (deq > 0)
-		virtqueue_notify(vq, NULL);
+		virtqueue_notify(vq);
 
 	if (rx_npktsp != NULL)
 		*rx_npktsp = rx_npkts;
@@ -1803,7 +1677,7 @@ vtnet_rx_msix_intr(void *xsc)
 	sc = xsc;
 	ifp = sc->vtnet_ifp;
 
-	if (!virtqueue_pending(sc->vtnet_rx_vq))
+	if (!virtqueue_nused(sc->vtnet_rx_vq))
 		return;
 
 	vtnet_disable_rx_intr(sc);
@@ -1993,11 +1867,11 @@ static int
 vtnet_enqueue_txbuf(struct vtnet_softc *sc, struct mbuf **m_head,
     struct vtnet_tx_header *txhdr)
 {
+	int error;
 	struct sglist sg;
 	struct sglist_seg segs[VTNET_MAX_TX_SEGS];
 	struct virtqueue *vq;
 	struct mbuf *m;
-	int error;
 
 	vq = sc->vtnet_tx_vq;
 	m = *m_head;
@@ -2070,10 +1944,10 @@ vtnet_vlan_tag_insert(struct mbuf *m)
 static int
 vtnet_encap(struct vtnet_softc *sc, struct mbuf **m_head)
 {
+	int error;
 	struct vtnet_tx_header *txhdr;
 	struct virtio_net_hdr *hdr;
 	struct mbuf *m;
-	int error;
 
 	txhdr = SLIST_FIRST(&sc->vtnet_txhdr_free);
 	if (txhdr == NULL)
@@ -2159,7 +2033,7 @@ vtnet_start(struct ifnet *ifp, struct ifaltq_subque *ifsq)
 	}
 
 	if (enq > 0) {
-		virtqueue_notify(vq, NULL);
+		virtqueue_notify(sc->vtnet_tx_vq);
 		ifsq_watchdog_set_count(&sc->vtnet_tx_watchdog,
 					VTNET_WATCHDOG_TIMEOUT);
 	}
@@ -2176,7 +2050,7 @@ vtnet_tx_msix_intr(void *xsc)
 	ifp = sc->vtnet_ifp;
 	ifsq = ifq_get_subq_default(&ifp->if_snd);
 
-	if (!virtqueue_pending(sc->vtnet_tx_vq))
+	if (!virtqueue_nused(sc->vtnet_tx_vq))
 		return;
 
 	vtnet_disable_tx_intr(sc);
@@ -2206,16 +2080,6 @@ vtnet_tx_vq_intr(void *xsc)
 	lwkt_serialize_enter(&sc->vtnet_tx_slz);
 	vtnet_tx_msix_intr(xsc);
 	lwkt_serialize_exit(&sc->vtnet_tx_slz);
-}
-
-static void
-vtnet_config_intr(void *arg)
-{
-	struct vtnet_softc *sc;
-
-	sc = arg;
-
-	vtnet_update_link_status(sc);
 }
 
 static void
@@ -2253,10 +2117,10 @@ vtnet_stop(struct vtnet_softc *sc)
 static int
 vtnet_virtio_reinit(struct vtnet_softc *sc)
 {
+	int error;
 	device_t dev;
 	struct ifnet *ifp;
 	uint64_t features;
-	int error;
 
 	dev = sc->vtnet_dev;
 	ifp = sc->vtnet_ifp;
@@ -2295,10 +2159,10 @@ vtnet_virtio_reinit(struct vtnet_softc *sc)
 static void
 vtnet_init(void *xsc)
 {
+	int error;
 	struct vtnet_softc *sc;
 	device_t dev;
 	struct ifnet *ifp;
-	int error;
 
 	sc = xsc;
 	dev = sc->vtnet_dev;
@@ -2320,6 +2184,9 @@ vtnet_init(void *xsc)
 		vtnet_stop(sc);
 		return;
 	}
+
+	/* The host processes control virtqueue requests only after DRIVER_OK. */
+	virtio_reinit_complete(dev);
 
 	/* Update host with assigned MAC address. */
 	bcopy(IF_LLADDR(ifp), sc->vtnet_hwaddr, ETHER_ADDR_LEN);
@@ -2365,8 +2232,6 @@ vtnet_init(void *xsc)
 	ifq_clr_oactive(&ifp->if_snd);
 	ifsq_watchdog_start(&sc->vtnet_tx_watchdog);
 
-	virtio_reinit_complete(dev);
-
 	vtnet_update_link_status(sc);
 }
 
@@ -2393,7 +2258,7 @@ vtnet_exec_ctrl_cmd(struct vtnet_softc *sc, void *cookie,
 	 *     the function, when we can correctly sleep for this command to
 	 *     be finished.
 	 */
-	virtqueue_notify(vq, NULL);
+	virtqueue_notify(vq);
 
 	/*
 	 * Poll until the command is complete. Previously, we would
@@ -2413,6 +2278,7 @@ vtnet_exec_ctrl_cmd(struct vtnet_softc *sc, void *cookie,
 static int
 vtnet_ctrl_mac_cmd(struct vtnet_softc *sc, uint8_t *hwaddr)
 {
+	int error;
 	struct {
 		struct virtio_net_ctrl_hdr hdr __aligned(2);
 		uint8_t pad1;
@@ -2422,7 +2288,6 @@ vtnet_ctrl_mac_cmd(struct vtnet_softc *sc, uint8_t *hwaddr)
 	} s;
 	struct sglist_seg segs[3];
 	struct sglist sg;
-	int error;
 
 	s.hdr.class = VIRTIO_NET_CTRL_MAC;
 	s.hdr.cmd = VIRTIO_NET_CTRL_MAC_ADDR_SET;
@@ -2470,6 +2335,7 @@ vtnet_rx_filter(struct vtnet_softc *sc)
 static int
 vtnet_ctrl_rx_cmd(struct vtnet_softc *sc, int cmd, int on)
 {
+	int error;
 	struct sglist_seg segs[3];
 	struct sglist sg;
 	struct {
@@ -2479,7 +2345,6 @@ vtnet_ctrl_rx_cmd(struct vtnet_softc *sc, int cmd, int on)
 		uint8_t pad2;
 		uint8_t ack;
 	} s;
-	int error;
 
 	KASSERT(sc->vtnet_flags & VTNET_FLAG_CTRL_RX,
 	    ("%s: CTRL_RX feature not negotiated", __func__));
@@ -2629,6 +2494,7 @@ out:
 static int
 vtnet_exec_vlan_filter(struct vtnet_softc *sc, int add, uint16_t tag)
 {
+	int error;
 	struct sglist_seg segs[3];
 	struct sglist sg;
 	struct {
@@ -2638,7 +2504,6 @@ vtnet_exec_vlan_filter(struct vtnet_softc *sc, int add, uint16_t tag)
 		uint8_t pad2;
 		uint8_t ack;
 	} s;
-	int error;
 
 	s.hdr.class = VIRTIO_NET_CTRL_VLAN;
 	s.hdr.cmd = add ? VIRTIO_NET_CTRL_VLAN_ADD : VIRTIO_NET_CTRL_VLAN_DEL;

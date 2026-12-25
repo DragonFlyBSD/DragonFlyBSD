@@ -40,6 +40,7 @@
 #include <sys/callout.h>
 #include <sys/queue.h>
 #include <sys/sbuf.h>
+#include <sys/endian.h>
 
 #include <machine/stdarg.h>
 
@@ -56,15 +57,17 @@
 #include <bus/cam/scsi/scsi_all.h>
 #include <bus/cam/scsi/scsi_message.h>
 
-#include <dev/virtual/virtio/legacy/virtio/virtio.h>
-#include <dev/virtual/virtio/legacy/virtio/virtqueue.h>
+#include <dev/virtual/virtio/virtio/virtio.h>
+#include <dev/virtual/virtio/virtio/virtqueue.h>
 #include <dev/virtual/virtio/scsi/virtio_scsi.h>
 #include <dev/virtual/virtio/scsi/virtio_scsivar.h>
+#include "virtio_if.h"
 
 static int	vtscsi_modevent(module_t, int, void *);
 
 static int	vtscsi_probe(device_t);
 static int	vtscsi_attach(device_t);
+static int	vtscsi_attach_completed(device_t);
 static int	vtscsi_detach(device_t);
 static int	vtscsi_suspend(device_t);
 static int	vtscsi_resume(device_t);
@@ -73,7 +76,6 @@ static void	vtscsi_negotiate_features(struct vtscsi_softc *);
 static void	vtscsi_read_config(struct vtscsi_softc *,
 		    struct virtio_scsi_config *);
 static int	vtscsi_maximum_segments(struct vtscsi_softc *, int);
-static int	vtscsi_alloc_intrs(struct vtscsi_softc *);
 static int	vtscsi_alloc_virtqueues(struct vtscsi_softc *);
 static void	vtscsi_write_device_config(struct vtscsi_softc *);
 static int	vtscsi_reinit(struct vtscsi_softc *);
@@ -147,7 +149,7 @@ static void	vtscsi_execute_rescan_bus(struct vtscsi_softc *);
 static void	vtscsi_handle_event(struct vtscsi_softc *,
 		    struct virtio_scsi_event *);
 static int	vtscsi_enqueue_event_buf(struct vtscsi_softc *,
-		    struct virtio_scsi_event *);
+		    struct virtio_scsi_event *, bool);
 static int	vtscsi_init_event_vq(struct vtscsi_softc *);
 static void	vtscsi_reinit_event_vq(struct vtscsi_softc *);
 static void	vtscsi_drain_event_vq(struct vtscsi_softc *);
@@ -209,6 +211,7 @@ static device_method_t vtscsi_methods[] = {
 	/* Device methods. */
 	DEVMETHOD(device_probe,		vtscsi_probe),
 	DEVMETHOD(device_attach,	vtscsi_attach),
+	DEVMETHOD(virtio_attach_completed,	vtscsi_attach_completed),
 	DEVMETHOD(device_detach,	vtscsi_detach),
 	DEVMETHOD(device_suspend,	vtscsi_suspend),
 	DEVMETHOD(device_resume,	vtscsi_resume),
@@ -260,17 +263,12 @@ vtscsi_probe(device_t dev)
 	return (BUS_PROBE_DEFAULT);
 }
 
-struct irqmap {
-	int irq;
-	driver_intr_t *handler;
-};
-
 static int
 vtscsi_attach(device_t dev)
 {
 	struct vtscsi_softc *sc;
 	struct virtio_scsi_config scsicfg;
-	int i, error;
+	int error;
 
 	sc = device_get_softc(dev);
 	sc->vtscsi_dev = dev;
@@ -283,13 +281,14 @@ vtscsi_attach(device_t dev)
 
 	virtio_set_feature_desc(dev, vtscsi_feature_desc);
 	vtscsi_negotiate_features(sc);
+	error = virtio_finalize_features(dev);
+	if (error != 0) {
+		device_printf(dev, "cannot finalize features\n");
+		goto fail;
+	}
 
 	if (virtio_with_feature(dev, VIRTIO_RING_F_INDIRECT_DESC))
 		sc->vtscsi_flags |= VTSCSI_FLAG_INDIRECT;
-#ifndef __DragonFly__ /* XXX swildner */
-	if (virtio_with_feature(dev, VIRTIO_SCSI_F_INOUT))
-		sc->vtscsi_flags |= VTSCSI_FLAG_BIDIRECTIONAL;
-#endif
 	if (virtio_with_feature(dev, VIRTIO_SCSI_F_HOTPLUG))
 		sc->vtscsi_flags |= VTSCSI_FLAG_HOTPLUG;
 
@@ -315,51 +314,10 @@ vtscsi_attach(device_t dev)
 		goto fail;
 	}
 
-	error = vtscsi_alloc_intrs(sc);
-	if (error) {
-		device_printf(dev, "cannot allocate interrupts\n");
-		goto fail;
-	}
-
 	error = vtscsi_alloc_virtqueues(sc);
 	if (error) {
 		device_printf(dev, "cannot allocate virtqueues\n");
 		goto fail;
-	}
-
-	/* XXX Separate function */
-	struct irqmap info[3];
-
-	/* Possible "Virtqueue <-> IRQ" configurations */
-	switch (sc->vtscsi_nintr) {
-	case 1:
-		info[0] = (struct irqmap){0, vtscsi_control_vq_intr};
-		info[1] = (struct irqmap){0, vtscsi_event_vq_intr};
-		info[2] = (struct irqmap){0, vtscsi_request_vq_intr};
-		break;
-	case 2:
-		info[0] = (struct irqmap){0, vtscsi_control_vq_intr};
-		info[1] = (struct irqmap){0, vtscsi_event_vq_intr};
-		info[2] = (struct irqmap){1, vtscsi_request_vq_intr};
-		break;
-	case 3:
-		info[0] = (struct irqmap){0, vtscsi_control_vq_intr};
-		info[1] = (struct irqmap){1, vtscsi_event_vq_intr};
-		info[2] = (struct irqmap){2, vtscsi_request_vq_intr};
-		break;
-	default:
-		device_printf(dev, "Invalid interrupt vector count: %d\n",
-		    sc->vtscsi_nintr);
-		goto fail;
-	}
-	for (i = 0; i < 3; i++) {
-		error = virtio_bind_intr(sc->vtscsi_dev, info[i].irq, i,
-		    info[i].handler, sc);
-		if (error) {
-			device_printf(dev,
-			    "cannot bind virtqueue IRQs\n");
-			goto fail;
-		}
 	}
 
 	error = vtscsi_alloc_requests(sc);
@@ -374,40 +332,13 @@ vtscsi_attach(device_t dev)
 		goto fail;
 	}
 
-	for (i = 0; i < sc->vtscsi_nintr; i++) {
-		error = virtio_setup_intr(dev, i, NULL);
-		if (error) {
-			device_printf(dev, "cannot setup virtqueue "
-			    "interrupts\n");
-			goto fail;
-		}
+	error = virtio_setup_intr(dev, 0);
+	if (error) {
+		device_printf(dev, "cannot setup virtqueue interrupts\n");
+		goto fail;
 	}
 
 	vtscsi_enable_vqs_intr(sc);
-
-	/*
-	 * The legacy transport sets DRIVER_OK only after attach returns, but
-	 * a bus scan started by vtscsi_register_cam() when !cold notifies the
-	 * request virtqueue synchronously.  Make the device live first.
-	 */
-	virtio_reinit_complete(dev);
-
-	/*
-	 * Register with CAM after interrupts are enabled so we will get
-	 * notified of the probe responses.
-	 */
-	error = vtscsi_register_cam(sc);
-	VTSCSI_LOCK(sc);
-	if (error)
-		device_printf(dev, "cannot register with CAM: %d\n", error);
-	else {
-		error = vtscsi_init_event_vq(sc);
-		if (error)
-			device_printf(dev, "cannot populate event queue: %d\n", error);
-	}
-	if (error)
-		vtscsi_stop(sc);
-	VTSCSI_UNLOCK(sc);
 
 fail:
 	if (error)
@@ -417,21 +348,42 @@ fail:
 }
 
 static int
-vtscsi_detach(device_t dev)
+vtscsi_attach_completed(device_t dev)
 {
 	struct vtscsi_softc *sc;
-	int i;
+	int error;
 
 	sc = device_get_softc(dev);
 
-	for (i = 0; i < sc->vtscsi_nintr; i++)
-		virtio_teardown_intr(dev, i);
+	error = vtscsi_register_cam(sc);
+	if (error) {
+		device_printf(dev, "cannot register with CAM: %d\n", error);
+		return (error);
+	}
+
+	VTSCSI_LOCK(sc);
+	error = vtscsi_init_event_vq(sc);
+	if (error)
+		device_printf(dev, "cannot populate event queue: %d\n", error);
+	else if (!virtqueue_empty(sc->vtscsi_event_vq))
+		virtqueue_notify(sc->vtscsi_event_vq);
+	VTSCSI_UNLOCK(sc);
+	return (error);
+}
+
+static int
+vtscsi_detach(device_t dev)
+{
+	struct vtscsi_softc *sc;
+
+	sc = device_get_softc(dev);
 
 	VTSCSI_LOCK(sc);
 	sc->vtscsi_flags |= VTSCSI_FLAG_DETACH;
 	if (device_is_attached(dev))
 		vtscsi_stop(sc);
 	VTSCSI_UNLOCK(sc);
+	virtio_teardown_intr(dev);
 
 	vtscsi_complete_vqs(sc);
 	vtscsi_drain_vqs(sc);
@@ -477,7 +429,7 @@ vtscsi_negotiate_features(struct vtscsi_softc *sc)
 #define VTSCSI_GET_CONFIG(_dev, _field, _cfg)			\
 	virtio_read_device_config(_dev,				\
 	    offsetof(struct virtio_scsi_config, _field),	\
-	    &(_cfg)->_field, sizeof((_cfg)->_field))		\
+	    &(_cfg)->_field, sizeof((_cfg)->_field))
 
 static void
 vtscsi_read_config(struct vtscsi_softc *sc,
@@ -520,30 +472,6 @@ vtscsi_maximum_segments(struct vtscsi_softc *sc, int seg_max)
 	return (nsegs);
 }
 
-
-static int
-vtscsi_alloc_intrs(struct vtscsi_softc *sc)
-{
-	int intrcount = virtio_intr_count(sc->vtscsi_dev);
-	int cnt, i, error;
-
-	for (i = 0; i < NELEM(sc->vtscsi_cpus); i++)
-		sc->vtscsi_cpus[i] = -1;
-
-	intrcount = imin(intrcount, 3);
-	if (intrcount < 1)
-		return (ENXIO);
-
-	cnt = intrcount;
-	error = virtio_intr_alloc(sc->vtscsi_dev, &cnt, 0, sc->vtscsi_cpus);
-	if (error != 0) {
-		virtio_intr_release(sc->vtscsi_dev);
-		return (error);
-	}
-	sc->vtscsi_nintr = cnt;
-	return (0);
-}
-
 static int
 vtscsi_alloc_virtqueues(struct vtscsi_softc *sc)
 {
@@ -551,14 +479,15 @@ vtscsi_alloc_virtqueues(struct vtscsi_softc *sc)
 	struct vq_alloc_info vq_info[3];
 	int nvqs = 3;
 
-	VQ_ALLOC_INFO_INIT(&vq_info[0], 0, &sc->vtscsi_control_vq,
-	    "%s control", device_get_nameunit(dev));
+	VQ_ALLOC_INFO_INIT(&vq_info[0], 0, vtscsi_control_vq_intr, sc,
+	    &sc->vtscsi_control_vq, "%s control", device_get_nameunit(dev));
 
-	VQ_ALLOC_INFO_INIT(&vq_info[1], 0, &sc->vtscsi_event_vq,
-	    "%s event", device_get_nameunit(dev));
+	VQ_ALLOC_INFO_INIT(&vq_info[1], 0, vtscsi_event_vq_intr, sc,
+	    &sc->vtscsi_event_vq, "%s event", device_get_nameunit(dev));
 
 	VQ_ALLOC_INFO_INIT(&vq_info[2], sc->vtscsi_max_nsegs,
-	    &sc->vtscsi_request_vq, "%s request", device_get_nameunit(dev));
+	    vtscsi_request_vq_intr, sc, &sc->vtscsi_request_vq,
+	    "%s request", device_get_nameunit(dev));
 
 	return (virtio_alloc_virtqueues(dev, nvqs, vq_info));
 }
@@ -594,6 +523,10 @@ vtscsi_reinit(struct vtscsi_softc *sc)
 		vtscsi_reinit_event_vq(sc);
 		virtio_reinit_complete(dev);
 
+		if ((sc->vtscsi_flags & VTSCSI_FLAG_HOTPLUG) != 0 &&
+		    sc->vtscsi_event_vq != NULL &&
+		    !virtqueue_empty(sc->vtscsi_event_vq))
+			virtqueue_notify(sc->vtscsi_event_vq);
 		vtscsi_enable_vqs_intr(sc);
 	}
 
@@ -718,10 +651,6 @@ vtscsi_cam_async(void *cb_arg, uint32_t code, struct cam_path *path, void *arg)
 
 	vtscsi_dprintf(sc, VTSCSI_TRACE, "code=%u\n", code);
 
-	/*
-	 * TODO Once QEMU supports event reporting, we should
-	 *      (un)subscribe to events here.
-	 */
 	switch (code) {
 	case AC_FOUND_DEVICE:
 		break;
@@ -748,7 +677,7 @@ vtscsi_register_async(struct vtscsi_softc *sc)
 	status = csa->ccb_h.status;
 	xpt_free_ccb(&csa->ccb_h);
 
-	return status;
+	return (status);
 }
 
 static void
@@ -859,15 +788,6 @@ vtscsi_cam_scsi_io(struct vtscsi_softc *sc, struct cam_sim *sim,
 		ccbh->status = CAM_REQ_INVALID;
 		goto done;
 	}
-
-#ifndef __DragonFly__ /* XXX swildner */
-	if ((ccbh->flags & CAM_DIR_MASK) == CAM_DIR_BOTH &&
-	    (sc->vtscsi_flags & VTSCSI_FLAG_BIDIRECTIONAL) == 0) {
-		error = EINVAL;
-		ccbh->status = CAM_REQ_INVALID;
-		goto done;
-	}
-#endif
 
 	error = vtscsi_start_scsi_cmd(sc, ccb);
 
@@ -993,10 +913,8 @@ static void
 vtscsi_cam_path_inquiry(struct vtscsi_softc *sc, struct cam_sim *sim,
     union ccb *ccb)
 {
-	device_t dev;
 	struct ccb_pathinq *cpi;
 
-	dev = sc->vtscsi_dev;
 	cpi = &ccb->cpi;
 
 	vtscsi_dprintf(sc, VTSCSI_TRACE, "sim=%p ccb=%p\n", sim, ccb);
@@ -1029,13 +947,6 @@ vtscsi_cam_path_inquiry(struct vtscsi_softc *sc, struct cam_sim *sim,
 
 	cpi->maxio = (sc->vtscsi_max_nsegs - VTSCSI_MIN_SEGMENTS - 1) *
 	    PAGE_SIZE;
-
-#if 0
-	cpi->hba_vendor = virtio_get_vendor(dev);
-	cpi->hba_device = virtio_get_device(dev);
-	cpi->hba_subvendor = virtio_get_subvendor(dev);
-	cpi->hba_subdevice = virtio_get_subdevice(dev);
-#endif
 
 	ccb->ccb_h.status = CAM_REQ_CMP;
 	xpt_done(ccb);
@@ -1175,7 +1086,7 @@ vtscsi_execute_scsi_cmd(struct vtscsi_softc *sc, struct vtscsi_request *req)
 	ccbh->status |= CAM_SIM_QUEUED;
 	ccbh->ccbh_vtscsi_req = req;
 
-	virtqueue_notify(vq, NULL);
+	virtqueue_notify(vq);
 
 	if (ccbh->timeout != CAM_TIME_INFINITY) {
 		req->vsr_flags |= VTSCSI_REQ_FLAG_TIMEOUT_SET;
@@ -1390,14 +1301,14 @@ vtscsi_complete_scsi_cmd_response(struct vtscsi_softc *sc,
 	cam_status status;
 
 	csio->scsi_status = cmd_resp->status;
-	csio->resid = cmd_resp->resid;
+	csio->resid = le32toh(cmd_resp->resid);
+	sense_len = le32toh(cmd_resp->sense_len);
 
 	if (csio->scsi_status == SCSI_STATUS_OK)
 		status = CAM_REQ_CMP;
 	else
 		status = CAM_SCSI_STATUS_ERROR;
 
-	sense_len = cmd_resp->sense_len;
 	sense_len = MIN(sense_len, sizeof(cmd_resp->sense));
 	sense_len = MIN(sense_len, sizeof(csio->sense_data));
 	sense_len = MIN(sense_len, csio->sense_len);
@@ -1492,7 +1403,7 @@ vtscsi_execute_ctrl_req(struct vtscsi_softc *sc, struct vtscsi_request *req,
 		return (error);
 	}
 
-	virtqueue_notify(vq, NULL);
+	virtqueue_notify(vq);
 	if (flag == VTSCSI_EXECUTE_POLL)
 		vtscsi_poll_ctrl_req(sc, req);
 
@@ -1692,7 +1603,7 @@ vtscsi_init_scsi_cmd_req(struct ccb_scsiio *csio,
 	}
 
 	vtscsi_set_request_lun(&csio->ccb_h, cmd_req->lun);
-	cmd_req->tag = (uintptr_t) csio;
+	cmd_req->tag = htole64((uintptr_t)csio);
 	cmd_req->task_attr = attr;
 
 	memcpy(cmd_req->cdb,
@@ -1708,9 +1619,9 @@ vtscsi_init_ctrl_tmf_req(struct ccb_hdr *ccbh, uint32_t subtype,
 
 	vtscsi_set_request_lun(ccbh, tmf_req->lun);
 
-	tmf_req->type = VIRTIO_SCSI_T_TMF;
-	tmf_req->subtype = subtype;
-	tmf_req->tag = tag;
+	tmf_req->type = htole32(VIRTIO_SCSI_T_TMF);
+	tmf_req->subtype = htole32(subtype);
+	tmf_req->tag = htole64((uint64_t)tag);
 }
 
 static void
@@ -1807,7 +1718,7 @@ vtscsi_execute_rescan(struct vtscsi_softc *sc, target_id_t target_id,
 		return;
 	}
 
-	xpt_setup_ccb(&ccb->ccb_h, ccb->ccb_h.path, 5/*priority (low)*/);
+	xpt_setup_ccb(&ccb->ccb_h, ccb->ccb_h.path, 5);
 	ccb->ccb_h.func_code = XPT_SCAN_LUN;
 	ccb->ccb_h.cbfcnp = vtscsi_cam_rescan_callback;
 	ccb->crcn.flags = CAM_FLAG_NONE;
@@ -1834,7 +1745,7 @@ vtscsi_execute_rescan_bus(struct vtscsi_softc *sc)
 		return;
 	}
 
-	xpt_setup_ccb(&ccb->ccb_h, ccb->ccb_h.path, 5/*priority (low)*/);
+	xpt_setup_ccb(&ccb->ccb_h, ccb->ccb_h.path, 5);
 	ccb->ccb_h.func_code = XPT_SCAN_BUS;
 	ccb->ccb_h.cbfcnp = vtscsi_cam_rescan_callback;
 	ccb->crcn.flags = CAM_FLAG_NONE;
@@ -1847,17 +1758,19 @@ vtscsi_transport_reset_event(struct vtscsi_softc *sc,
 {
 	target_id_t target_id;
 	lun_id_t lun_id;
+	uint32_t reason;
 
 	vtscsi_get_request_lun(event->lun, &target_id, &lun_id);
+	reason = le32toh(event->reason);
 
-	switch (event->reason) {
+	switch (reason) {
 	case VIRTIO_SCSI_EVT_RESET_RESCAN:
 	case VIRTIO_SCSI_EVT_RESET_REMOVED:
 		vtscsi_execute_rescan(sc, target_id, lun_id);
 		break;
 	default:
 		device_printf(sc->vtscsi_dev,
-		    "unhandled transport event reason: %d\n", event->reason);
+		    "unhandled transport event reason: %u\n", reason);
 		break;
 	}
 }
@@ -1865,33 +1778,31 @@ vtscsi_transport_reset_event(struct vtscsi_softc *sc,
 static void
 vtscsi_handle_event(struct vtscsi_softc *sc, struct virtio_scsi_event *event)
 {
+	uint32_t ev;
 	int error;
 
-	if ((event->event & VIRTIO_SCSI_T_EVENTS_MISSED) == 0) {
-		switch (event->event) {
+	ev = le32toh(event->event);
+	if ((ev & VIRTIO_SCSI_T_EVENTS_MISSED) == 0) {
+		switch (ev) {
 		case VIRTIO_SCSI_T_TRANSPORT_RESET:
 			vtscsi_transport_reset_event(sc, event);
 			break;
 		default:
 			device_printf(sc->vtscsi_dev,
-			    "unhandled event: %d\n", event->event);
+			    "unhandled event: %u\n", ev);
 			break;
 		}
 	} else
 		vtscsi_execute_rescan_bus(sc);
 
-	/*
-	 * This should always be successful since the buffer
-	 * was just dequeued.
-	 */
-	error = vtscsi_enqueue_event_buf(sc, event);
+	error = vtscsi_enqueue_event_buf(sc, event, true);
 	KASSERT(error == 0,
 	    ("cannot requeue event buffer: %d", error));
 }
 
 static int
 vtscsi_enqueue_event_buf(struct vtscsi_softc *sc,
-    struct virtio_scsi_event *event)
+    struct virtio_scsi_event *event, bool notify)
 {
 	struct sglist *sg;
 	struct virtqueue *vq;
@@ -1911,7 +1822,8 @@ vtscsi_enqueue_event_buf(struct vtscsi_softc *sc,
 	if (error)
 		return (error);
 
-	virtqueue_notify(vq, NULL);
+	if (notify)
+		virtqueue_notify(vq);
 
 	return (0);
 }
@@ -1922,18 +1834,13 @@ vtscsi_init_event_vq(struct vtscsi_softc *sc)
 	struct virtio_scsi_event *event;
 	int i, error;
 
-	/*
-	 * The first release of QEMU with VirtIO SCSI support would crash
-	 * when attempting to notify the event virtqueue. This was fixed
-	 * when hotplug support was added.
-	 */
 	if ((sc->vtscsi_flags & VTSCSI_FLAG_HOTPLUG) == 0)
 		return (0);
 
 	for (i = 0; i < VTSCSI_NUM_EVENT_BUFS; i++) {
 		event = &sc->vtscsi_event_bufs[i];
 
-		error = vtscsi_enqueue_event_buf(sc, event);
+		error = vtscsi_enqueue_event_buf(sc, event, false);
 		if (error)
 			break;
 	}
@@ -1960,7 +1867,7 @@ vtscsi_reinit_event_vq(struct vtscsi_softc *sc)
 	for (i = 0; i < VTSCSI_NUM_EVENT_BUFS; i++) {
 		event = &sc->vtscsi_event_bufs[i];
 
-		error = vtscsi_enqueue_event_buf(sc, event);
+		error = vtscsi_enqueue_event_buf(sc, event, false);
 		if (error)
 			break;
 	}
@@ -2275,16 +2182,22 @@ vtscsi_control_vq_intr(void *xsc)
 	sc = xsc;
 	vq = sc->vtscsi_control_vq;
 
-again:
 	VTSCSI_LOCK(sc);
-	if (!virtqueue_pending(vq))
+	if ((sc->vtscsi_flags & VTSCSI_FLAG_DETACH) ||
+	    !virtqueue_nused(vq))
 		goto done;
 
-	vtscsi_complete_vq(sc, sc->vtscsi_control_vq);
+	virtqueue_disable_intr(vq);
+again:
+	if (sc->vtscsi_flags & VTSCSI_FLAG_DETACH)
+		goto done;
+
+	vtscsi_complete_vq(sc, vq);
 
 	if (virtqueue_enable_intr(vq) != 0) {
 		virtqueue_disable_intr(vq);
 		VTSCSI_UNLOCK(sc);
+		VTSCSI_LOCK(sc);
 		goto again;
 	}
 
@@ -2302,9 +2215,14 @@ vtscsi_event_vq_intr(void *xsc)
 	sc = xsc;
 	vq = sc->vtscsi_event_vq;
 
-again:
 	VTSCSI_LOCK(sc);
-	if (!virtqueue_pending(vq))
+	if ((sc->vtscsi_flags & VTSCSI_FLAG_DETACH) ||
+	    !virtqueue_nused(vq))
+		goto done;
+
+	virtqueue_disable_intr(vq);
+again:
+	if (sc->vtscsi_flags & VTSCSI_FLAG_DETACH)
 		goto done;
 
 	while ((event = virtqueue_dequeue(vq, NULL)) != NULL)
@@ -2313,6 +2231,7 @@ again:
 	if (virtqueue_enable_intr(vq) != 0) {
 		virtqueue_disable_intr(vq);
 		VTSCSI_UNLOCK(sc);
+		VTSCSI_LOCK(sc);
 		goto again;
 	}
 
@@ -2329,16 +2248,22 @@ vtscsi_request_vq_intr(void *xsc)
 	sc = xsc;
 	vq = sc->vtscsi_request_vq;
 
-again:
 	VTSCSI_LOCK(sc);
-	if (!virtqueue_pending(vq))
+	if ((sc->vtscsi_flags & VTSCSI_FLAG_DETACH) ||
+	    !virtqueue_nused(vq))
 		goto done;
 
-	vtscsi_complete_vq(sc, sc->vtscsi_request_vq);
+	virtqueue_disable_intr(vq);
+again:
+	if (sc->vtscsi_flags & VTSCSI_FLAG_DETACH)
+		goto done;
+
+	vtscsi_complete_vq(sc, vq);
 
 	if (virtqueue_enable_intr(vq) != 0) {
 		virtqueue_disable_intr(vq);
 		VTSCSI_UNLOCK(sc);
+		VTSCSI_LOCK(sc);
 		goto again;
 	}
 
@@ -2350,18 +2275,24 @@ static void
 vtscsi_disable_vqs_intr(struct vtscsi_softc *sc)
 {
 
-	virtqueue_disable_intr(sc->vtscsi_control_vq);
-	virtqueue_disable_intr(sc->vtscsi_event_vq);
-	virtqueue_disable_intr(sc->vtscsi_request_vq);
+	if (sc->vtscsi_control_vq != NULL)
+		virtqueue_disable_intr(sc->vtscsi_control_vq);
+	if (sc->vtscsi_event_vq != NULL)
+		virtqueue_disable_intr(sc->vtscsi_event_vq);
+	if (sc->vtscsi_request_vq != NULL)
+		virtqueue_disable_intr(sc->vtscsi_request_vq);
 }
 
 static void
 vtscsi_enable_vqs_intr(struct vtscsi_softc *sc)
 {
 
-	virtqueue_enable_intr(sc->vtscsi_control_vq);
-	virtqueue_enable_intr(sc->vtscsi_event_vq);
-	virtqueue_enable_intr(sc->vtscsi_request_vq);
+	if (sc->vtscsi_control_vq != NULL)
+		virtqueue_enable_intr(sc->vtscsi_control_vq);
+	if (sc->vtscsi_event_vq != NULL)
+		virtqueue_enable_intr(sc->vtscsi_event_vq);
+	if (sc->vtscsi_request_vq != NULL)
+		virtqueue_enable_intr(sc->vtscsi_request_vq);
 }
 
 static void
