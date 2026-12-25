@@ -46,6 +46,7 @@
 #include <dev/virtual/virtio/virtio/virtio.h>
 #include <dev/virtual/virtio/virtio/virtqueue.h>
 #include "virtio_blk.h"
+#include "virtio_if.h"
 
 struct vtblk_request {
 	struct virtio_blk_outhdr	 vbr_hdr __aligned(16);
@@ -87,6 +88,7 @@ struct vtblk_softc {
 	struct disk		 vtblk_disk;
 	cdev_t			 cdev;
 	struct devstat		 stats;
+	struct lwkt_serialize	 stats_slz;
 
 	struct vtblk_queue	 vtblk_queues[VTBLK_MAX_QUEUES];
 	u_int			 vtblk_nqs;
@@ -120,6 +122,7 @@ static struct virtio_feature_desc vtblk_feature_desc[] = {
 
 static int	vtblk_probe(device_t);
 static int	vtblk_attach(device_t);
+static int	vtblk_attach_completed(device_t);
 static int	vtblk_detach(device_t);
 static int	vtblk_suspend(device_t);
 static int	vtblk_resume(device_t);
@@ -152,12 +155,12 @@ static struct dev_ops vbd_disk_ops = {
 	.d_dump		= vtblk_dump,
 };
 
-static void	vtblk_vq_startio(struct vtblk_queue *);
+static void	vtblk_vq_startio(struct vtblk_queue *, struct bio_queue_head *);
 static struct vtblk_request * vtblk_bio_request(struct vtblk_queue *);
 static int	vtblk_execute_request(struct vtblk_queue *,
 		    struct vtblk_request *);
 static void	vtblk_vq_intr(void *);
-static void	vtblk_vq_intr_locked(void *);
+static void	vtblk_vq_intr_locked(struct vtblk_queue *, struct bio_queue_head *);
 
 static void	vtblk_prepare_dump(struct vtblk_softc *);
 static int	vtblk_write_dump(struct vtblk_softc *, void *, off_t, size_t);
@@ -183,7 +186,7 @@ static int	vtblk_tunable_int(struct vtblk_softc *, const char *, int);
 /* Tunables. */
 static int vtblk_writecache_mode = -1;
 TUNABLE_INT("hw.vtblk.writecache_mode", &vtblk_writecache_mode);
-static int vtblk_max_queues = SMP_MAXCPU;
+static int vtblk_max_queues = VTBLK_MAX_QUEUES;
 TUNABLE_INT("hw.vtblk.max_queues", &vtblk_max_queues);
 
 /* Features desired/implemented by this driver. */
@@ -208,6 +211,7 @@ static device_method_t vtblk_methods[] = {
 	/* Device methods. */
 	DEVMETHOD(device_probe,		vtblk_probe),
 	DEVMETHOD(device_attach,	vtblk_attach),
+	DEVMETHOD(virtio_attach_completed, vtblk_attach_completed),
 	DEVMETHOD(device_detach,	vtblk_detach),
 	DEVMETHOD(device_suspend,	vtblk_suspend),
 	DEVMETHOD(device_resume,	vtblk_resume),
@@ -223,7 +227,7 @@ static driver_t vtblk_driver = {
 };
 static devclass_t vtblk_devclass;
 
-DRIVER_MODULE(virtio_blk, virtio_pci, vtblk_driver, vtblk_devclass, NULL, NULL);
+VIRTIO_DRIVER_MODULE(virtio_blk, vtblk_driver, vtblk_devclass, NULL, NULL);
 MODULE_VERSION(virtio_blk, 1);
 MODULE_DEPEND(virtio_blk, virtio, 1, 1, 1);
 
@@ -284,6 +288,7 @@ vtblk_attach(device_t dev)
 
 	sc = device_get_softc(dev);
 	sc->vtblk_dev = dev;
+	lwkt_serialize_init(&sc->stats_slz);
 
 	virtio_set_feature_desc(dev, vtblk_feature_desc);
 	vtblk_negotiate_features(sc);
@@ -317,12 +322,6 @@ vtblk_attach(device_t dev)
 	}
 
 	sc->vtblk_max_nsegs = vtblk_maximum_segments(sc, &blkcfg);
-	if (sc->vtblk_max_nsegs <= VTBLK_MIN_SEGMENTS) {
-		error = EINVAL;
-		device_printf(dev, "fewer than minimum number of segments "
-		    "allowed: %d\n", sc->vtblk_max_nsegs);
-		return error;
-	}
 
 	sc->vtblk_nqs = 1;
 	if (blkcfg.num_queues > 1) {
@@ -341,6 +340,26 @@ vtblk_attach(device_t dev)
 		SLIST_INIT(&vq->vtblk_req_free);
 	}
 
+	for (i = 0; i < ncpus; i++) {
+		sc->vtblk_vqmap[i] = i % sc->vtblk_nqs;
+	}
+
+	error = vtblk_alloc_virtqueues(sc);
+	if (error) {
+		device_printf(dev, "cannot allocate virtqueues\n");
+		goto fail;
+	}
+
+	/* All queues must accept the same maximum I/O size. */
+	for (i = 0; i < sc->vtblk_nqs; i++)
+		sc->vtblk_max_nsegs = MIN(sc->vtblk_max_nsegs,
+		    virtqueue_max_segments(sc->vtblk_queues[i].vtblk_vq));
+	if (sc->vtblk_max_nsegs < VTBLK_MIN_SEGMENTS + 2) {
+		device_printf(dev, "not enough segments for unaligned I/O\n");
+		error = ENOTSUP;
+		goto fail;
+	}
+
 	for (i = 0; i < sc->vtblk_nqs; i++) {
 		struct vtblk_queue *vq = &sc->vtblk_queues[i];
 
@@ -354,16 +373,6 @@ vtblk_attach(device_t dev)
 			device_printf(dev, "cannot allocate sglist\n");
 			goto fail;
 		}
-	}
-
-	for (i = 0; i < ncpus; i++) {
-		sc->vtblk_vqmap[i] = i % sc->vtblk_nqs;
-	}
-
-	error = vtblk_alloc_virtqueues(sc);
-	if (error) {
-		device_printf(dev, "cannot allocate virtqueues\n");
-		goto fail;
 	}
 
 	for (i = 0; i < sc->vtblk_nqs; i++) {
@@ -383,14 +392,24 @@ vtblk_attach(device_t dev)
 	for (i = 0; i < sc->vtblk_nqs; i++)
 		virtqueue_enable_intr(sc->vtblk_queues[i].vtblk_vq);
 
-	vtblk_alloc_disk(sc, &blkcfg);
-	vtblk_setup_sysctl(sc);
-
 fail:
 	if (error)
 		vtblk_detach(dev);
 
 	return (error);
+}
+
+/* disk_setdiskinfo() can immediately trigger partition reads. */
+static int
+vtblk_attach_completed(device_t dev)
+{
+	struct vtblk_softc *sc = device_get_softc(dev);
+	struct virtio_blk_config blkcfg;
+
+	vtblk_read_config(sc, &blkcfg);
+	vtblk_alloc_disk(sc, &blkcfg);
+	vtblk_setup_sysctl(sc);
+	return (0);
 }
 
 static int
@@ -402,20 +421,15 @@ vtblk_detach(device_t dev)
 	sc = device_get_softc(dev);
 
 	sc->vtblk_flags |= VTBLK_FLAG_DETACH;
-	// Once VTBLK_FLAG_DETACH is set, we just need to take the virtqueue
-	// serializers once, to make sure that any pending d_strategy call is
-	// finished, or will return ENXIO.
+	/* Wait for pending strategy calls to observe DETACH. */
 	for (i = 0; i < sc->vtblk_nqs; i++) {
 		struct vtblk_queue *vq = &sc->vtblk_queues[i];
 
 		lwkt_serialize_enter(&vq->vtblk_slz);
 		lwkt_serialize_exit(&vq->vtblk_slz);
 	}
-	virtio_stop(sc->vtblk_dev);
 	virtio_teardown_intr(dev);
-
-	// Now the device is fully stopped, and we can clean up everything
-	// safely.
+	virtio_stop(dev);
 	vtblk_drain(sc);
 	if (sc->cdev != NULL) {
 		disk_destroy(&sc->vtblk_disk);
@@ -451,22 +465,33 @@ vtblk_suspend(device_t dev)
 	return (0);
 }
 
+/* biodone() can re-enter strategy or allow the disk to go away. */
+static void
+vtblk_finish_failed(struct bio_queue_head *failed)
+{
+	struct bio *bio;
+
+	while ((bio = bioq_takefirst(failed)) != NULL)
+		vtblk_finish_bio(bio, EFBIG);
+}
+
 static int
 vtblk_resume(device_t dev)
 {
 	struct vtblk_softc *sc = device_get_softc(dev);
+	struct bio_queue_head failed;
 	int i;
+
+	bioq_init(&failed);
 
 	sc->vtblk_flags &= ~VTBLK_FLAG_SUSPEND;
 	for (i = 0; i < sc->vtblk_nqs; i++) {
 		lwkt_serialize_enter(&sc->vtblk_queues[i].vtblk_slz);
-		/* XXX BMV: virtio_reinit(), etc needed here? */
-#if 0 /* XXX Resume IO? */
-		vtblk_vq_startio(&sc->vtblk_queues[i]);
-#endif
+		vtblk_vq_startio(&sc->vtblk_queues[i], &failed);
 		lwkt_serialize_exit(&sc->vtblk_queues[i].vtblk_slz);
 	}
 
+	vtblk_finish_failed(&failed);
 	return (0);
 }
 
@@ -538,20 +563,25 @@ vtblk_strategy(struct dev_strategy_args *ap)
 {
 	struct vtblk_softc *sc;
 	cdev_t dev = ap->a_head.a_dev;
-	sc = dev->si_drv1;
 	struct bio *bio = ap->a_bio;
-	struct vtblk_queue *q = &sc->vtblk_queues[sc->vtblk_vqmap[mycpuid]];
+	struct vtblk_queue *q;
+	struct bio_queue_head failed;
+
+	sc = dev->si_drv1;
 
 	if (sc == NULL) {
-		vtblk_finish_bio(bio, EINVAL);
-		return EINVAL;
+		vtblk_finish_bio(bio, ENXIO);
+		return (0);
 	}
+	q = &sc->vtblk_queues[sc->vtblk_vqmap[mycpuid]];
 
 	lwkt_serialize_enter(&q->vtblk_slz);
 	if ((sc->vtblk_flags & VTBLK_FLAG_DETACH) == 0) {
+		bioq_init(&failed);
 		bioqdisksort(&q->vtblk_bioq, bio);
-		vtblk_vq_startio(q);
+		vtblk_vq_startio(q, &failed);
 		lwkt_serialize_exit(&q->vtblk_slz);
+		vtblk_finish_failed(&failed);
 	} else {
 		lwkt_serialize_exit(&q->vtblk_slz);
 		vtblk_finish_bio(bio, ENXIO);
@@ -591,13 +621,10 @@ vtblk_maximum_segments(struct vtblk_softc *sc,
 	int nsegs;
 
 	dev = sc->vtblk_dev;
-	nsegs = VTBLK_MIN_SEGMENTS;
-
-	if (virtio_with_feature(dev, VIRTIO_BLK_F_SEG_MAX)) {
-		nsegs = MIN(blkcfg->seg_max, MAXPHYS / PAGE_SIZE + 1 + nsegs);
-	} else {
-		nsegs = MAXPHYS / PAGE_SIZE + 1 + nsegs;
-	}
+	nsegs = MAXPHYS / PAGE_SIZE + 1;
+	if (virtio_with_feature(dev, VIRTIO_BLK_F_SEG_MAX))
+		nsegs = MIN(blkcfg->seg_max, nsegs);
+	nsegs += VTBLK_MIN_SEGMENTS;
 	if (sc->vtblk_flags & VTBLK_FLAG_INDIRECT)
 		nsegs = MIN(nsegs, VIRTIO_MAX_INDIRECT);
 
@@ -738,7 +765,8 @@ vtblk_alloc_disk(struct vtblk_softc *sc, struct virtio_blk_config *blkcfg)
 			       &vbd_disk_ops);
 
 	sc->cdev->si_drv1 = sc;
-	sc->cdev->si_iosize_max = MAXPHYS;
+	sc->cdev->si_iosize_max =
+	    (sc->vtblk_max_nsegs - VTBLK_MIN_SEGMENTS - 1) * PAGE_SIZE;
 	disk_setdiskinfo(&sc->vtblk_disk, &info);
 	if (virtio_with_feature(sc->vtblk_dev, VIRTIO_BLK_F_BLK_SIZE)) {
 		device_printf(sc->vtblk_dev, "Block size: %u\n",
@@ -753,19 +781,19 @@ vtblk_alloc_disk(struct vtblk_softc *sc, struct virtio_blk_config *blkcfg)
 }
 
 static void
-vtblk_vq_startio(struct vtblk_queue *q)
+vtblk_vq_startio(struct vtblk_queue *q, struct bio_queue_head *failed)
 {
 	struct vtblk_softc *sc = q->vtblk_sc;
 	struct virtqueue *vq;
 	struct vtblk_request *req;
-	int enq;
+	int enq, error;
 
 	vq = q->vtblk_vq;
 	enq = 0;
 
 	ASSERT_SERIALIZED(&q->vtblk_slz);
 
-	if (sc->vtblk_flags & VTBLK_FLAG_SUSPEND)
+	if (sc->vtblk_flags & (VTBLK_FLAG_SUSPEND | VTBLK_FLAG_DETACH))
 		return;
 
 	while (!virtqueue_full(vq)) {
@@ -773,18 +801,37 @@ vtblk_vq_startio(struct vtblk_queue *q)
 		if (req == NULL)
 			break;
 
-		if (vtblk_execute_request(q, req) != 0) {
+		error = vtblk_execute_request(q, req);
+		if (error == EFBIG) {
+			bioq_insert_tail(failed, req->vbr_bio);
+			vtblk_enqueue_request(q, req);
+			continue;
+		}
+		if (error != 0) {
 			bioqdisksort(&q->vtblk_bioq, req->vbr_bio);
 			vtblk_enqueue_request(q, req);
 			break;
 		}
+		lwkt_serialize_enter(&sc->stats_slz);
 		devstat_start_transaction(&sc->stats);
+		lwkt_serialize_exit(&sc->stats_slz);
 
 		enq++;
 	}
 
 	if (enq > 0)
 		virtqueue_notify(vq);
+}
+
+static void
+vtblk_request_header(struct vtblk_softc *sc, struct vtblk_request *req,
+    uint32_t type, off_t offset)
+{
+	bool modern = (sc->vtblk_features & VIRTIO_F_VERSION_1) != 0;
+
+	req->vbr_hdr.type = virtio_gtoh32(modern, type);
+	req->vbr_hdr.ioprio = virtio_gtoh32(modern, 1);
+	req->vbr_hdr.sector = virtio_gtoh64(modern, offset / DEV_BSIZE);
 }
 
 static struct vtblk_request *
@@ -807,20 +854,19 @@ vtblk_bio_request(struct vtblk_queue *q)
 	bio = bioq_takefirst(bioq);
 	req->vbr_bio = bio;
 	req->vbr_ack = -1;
-	req->vbr_hdr.ioprio = 1;
 	bp = bio->bio_buf;
 
 	switch (bp->b_cmd) {
 	case BUF_CMD_FLUSH:
-		req->vbr_hdr.type = VIRTIO_BLK_T_FLUSH;
+		vtblk_request_header(q->vtblk_sc, req, VIRTIO_BLK_T_FLUSH, 0);
 		break;
 	case BUF_CMD_READ:
-		req->vbr_hdr.type = VIRTIO_BLK_T_IN;
-		req->vbr_hdr.sector = bio->bio_offset / DEV_BSIZE;
+		vtblk_request_header(q->vtblk_sc, req, VIRTIO_BLK_T_IN,
+		    bio->bio_offset);
 		break;
 	case BUF_CMD_WRITE:
-		req->vbr_hdr.type = VIRTIO_BLK_T_OUT;
-		req->vbr_hdr.sector = bio->bio_offset / DEV_BSIZE;
+		vtblk_request_header(q->vtblk_sc, req, VIRTIO_BLK_T_OUT,
+		    bio->bio_offset);
 		break;
 	default:
 		KASSERT(0, ("bio with unhandled cmd: %d", bp->b_cmd));
@@ -855,7 +901,8 @@ vtblk_execute_request(struct vtblk_queue *q, struct vtblk_request *req)
 
 	if (bp->b_cmd == BUF_CMD_READ || bp->b_cmd == BUF_CMD_WRITE) {
 		error = sglist_append(sg, bp->b_data, bp->b_bcount);
-		KASSERT(error == 0, ("error adding buffer to sglist"));
+		if (error != 0)
+			goto too_big;
 
 		/* BUF_CMD_READ means the host writes into our buffer. */
 		if (bp->b_cmd == BUF_CMD_READ)
@@ -863,7 +910,8 @@ vtblk_execute_request(struct vtblk_queue *q, struct vtblk_request *req)
 	}
 
 	error = sglist_append(sg, &req->vbr_ack, sizeof(uint8_t));
-	KASSERT(error == 0, ("error adding ack to sglist"));
+	if (error != 0)
+		goto too_big;
 	writable++;
 
 	KASSERT(sg->sg_nseg >= VTBLK_MIN_SEGMENTS,
@@ -873,24 +921,29 @@ vtblk_execute_request(struct vtblk_queue *q, struct vtblk_request *req)
 				  sg->sg_nseg - writable, writable);
 
 	sglist_reset(sg);
-
 	return (error);
+
+too_big:
+	sglist_reset(sg);
+	return (EFBIG);
 }
 
 static void
 vtblk_vq_intr(void *arg)
 {
 	struct vtblk_queue *q = arg;
+	struct bio_queue_head failed;
 
+	bioq_init(&failed);
 	lwkt_serialize_enter(&q->vtblk_slz);
-	vtblk_vq_intr_locked(arg);
+	vtblk_vq_intr_locked(q, &failed);
 	lwkt_serialize_exit(&q->vtblk_slz);
+	vtblk_finish_failed(&failed);
 }
 
 static void
-vtblk_vq_intr_locked(void *arg)
+vtblk_vq_intr_locked(struct vtblk_queue *q, struct bio_queue_head *failed)
 {
-	struct vtblk_queue *q = arg;
 	struct vtblk_softc *sc = q->vtblk_sc;
 	struct virtqueue *vq = q->vtblk_vq;
 	struct vtblk_request *req;
@@ -902,7 +955,6 @@ vtblk_vq_intr_locked(void *arg)
 	if (!virtqueue_nused(vq))
 		return;
 
-	lwkt_serialize_handler_disable(&q->vtblk_slz);
 	virtqueue_disable_intr(q->vtblk_vq);
 
 retry:
@@ -924,7 +976,9 @@ retry:
 			}
 		}
 
+		lwkt_serialize_enter(&sc->stats_slz);
 		devstat_end_transaction_buf(&sc->stats, bio->bio_buf);
+		lwkt_serialize_exit(&sc->stats_slz);
 
 		lwkt_serialize_exit(&q->vtblk_slz);
 		/*
@@ -937,9 +991,11 @@ retry:
 		lwkt_serialize_enter(&q->vtblk_slz);
 
 		vtblk_enqueue_request(q, req);
+		if (sc->vtblk_flags & VTBLK_FLAG_DETACH)
+			return;
 	}
 
-	vtblk_vq_startio(q);
+	vtblk_vq_startio(q, failed);
 
 	if (virtqueue_enable_intr(vq) != 0) {
 		/*
@@ -951,7 +1007,6 @@ retry:
 		virtqueue_disable_intr(vq);
 		goto retry;
 	}
-	lwkt_serialize_handler_enable(&q->vtblk_slz);
 }
 
 static void
@@ -996,9 +1051,7 @@ vtblk_write_dump(struct vtblk_softc *sc, void *virtual, off_t offset,
 
 	req = &sc->vtblk_dump_request;
 	req->vbr_ack = -1;
-	req->vbr_hdr.type = VIRTIO_BLK_T_OUT;
-	req->vbr_hdr.ioprio = 1;
-	req->vbr_hdr.sector = offset / 512;
+	vtblk_request_header(sc, req, VIRTIO_BLK_T_OUT, offset);
 
 	req->vbr_bio = &bio;
 	bzero(&bio, sizeof(struct bio));
@@ -1021,9 +1074,7 @@ vtblk_flush_dump(struct vtblk_softc *sc)
 
 	req = &sc->vtblk_dump_request;
 	req->vbr_ack = -1;
-	req->vbr_hdr.type = VIRTIO_BLK_T_FLUSH;
-	req->vbr_hdr.ioprio = 1;
-	req->vbr_hdr.sector = 0;
+	vtblk_request_header(sc, req, VIRTIO_BLK_T_FLUSH, 0);
 
 	req->vbr_bio = &bio;
 	bzero(&bio, sizeof(struct bio));
@@ -1072,8 +1123,11 @@ vtblk_drain_vq(struct vtblk_queue *q, int skip_done)
 	last = 0;
 
 	while ((req = virtqueue_drain(vq, &last)) != NULL) {
-		if (!skip_done)
+		if (!skip_done) {
+			devstat_end_transaction_buf(&q->vtblk_sc->stats,
+			    req->vbr_bio->bio_buf);
 			vtblk_finish_bio(req->vbr_bio, ENXIO);
+		}
 
 		vtblk_enqueue_request(q, req);
 	}
@@ -1200,7 +1254,11 @@ vtblk_request_error(struct vtblk_request *req)
 static void
 vtblk_finish_bio(struct bio *bio, int error)
 {
+	struct buf *bp = bio->bio_buf;
 
+	bp->b_error = error;
+	bp->b_flags |= B_ERROR;
+	bp->b_resid = bp->b_bcount;
 	biodone(bio);
 }
 
@@ -1217,6 +1275,8 @@ vtblk_setup_sysctl(struct vtblk_softc *sc)
 	tree = device_get_sysctl_tree(dev);
 	child = SYSCTL_CHILDREN(tree);
 
+	SYSCTL_ADD_UINT(ctx, child, OID_AUTO, "num_queues", CTLFLAG_RD,
+	    &sc->vtblk_nqs, 0, "Number of request queues");
 
 	SYSCTL_ADD_PROC(ctx, child, OID_AUTO, "writecache_mode",
 	    CTLTYPE_INT | CTLFLAG_RW, sc, 0, vtblk_write_cache_sysctl,
