@@ -48,11 +48,13 @@
 #include <archive.h>
 #include <archive_entry.h>
 #include <err.h>
+#include <errno.h>
 #include <fetch.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <termios.h>
 #include <unistd.h>
 
 #define REPOSITE   "https://www.ravenports.com/repository"
@@ -75,18 +77,63 @@ static const char insecure_message[] =
 
 /* ---------- helpers ---------- */
 
-/* Prompt, read one line, return 1 only if it starts with y/Y. */
+/*
+ * Read one key on a terminal, or one line from redirected input.
+ * Return 1 only if 'y' or 'Y' key is pressed.
+ */
 static int
 ask_yes(const char *msg)
 {
-	int c, first;
+	struct termios saved, mode;
+	unsigned char key;
+	ssize_t n;
+	int rc;
+
+	if (!isatty(STDIN_FILENO)) {
+	    int c, first;
+
+	    fputs(msg, stdout);
+	    fflush(stdout);
+	    first = c = getchar();
+	    while (c != '\n' && c != EOF)
+		c = getchar();
+	    return first == 'y' || first == 'Y';
+	}
+
+	if (tcgetattr(STDIN_FILENO, &saved) == -1) {
+	    perror("tcgetattr");
+	    return 0;
+	}
+
+	mode = saved;
+	mode.c_lflag &= ~(ICANON | ECHO);
+	mode.c_cc[VMIN] = 1;
+	mode.c_cc[VTIME] = 0;
+
+	if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) == -1) {
+	    perror("tcsetattr");
+	    return 0;
+	}
 
 	fputs(msg, stdout);
 	fflush(stdout);
-	first = c = getchar();
-	while (c != '\n' && c != EOF)		/* drain the rest of the line */
-		c = getchar();
-	return (first == 'y' || first == 'Y');
+
+	do {
+	    n = read(STDIN_FILENO, &key, 1);
+	} while (n == -1 && errno == EINTR);
+
+	do {
+	    rc = tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+	} while (rc == -1 && errno == EINTR);
+
+	if (rc == -1) {
+	    perror("restoring terminal settings");
+	    return 0;
+	}
+
+	putchar('\n');
+	fflush(stdout);
+	return n == 1 && (key == 'y' || key == 'Y');
 }
 
 static void *
@@ -253,7 +300,7 @@ create_repo_conf(void)
 	/* ${ABI} is expanded by rvn itself, not by us */
 	write_text(REPO_DIR "/raven.conf",
 	    "DFMaster: {\n"
-	    "    url            : " DFMASTER "/${ABI},\n"
+	    "    url            : " DFMASTER "/${ABI}\n"
 	    "    enabled        : true\n"
 	    "    master         : true\n"
 	    "    signature_type : fingerprints\n"
@@ -262,7 +309,7 @@ create_repo_conf(void)
 	    "}\n"
 	    "\n"
 	    "Raven: {\n"
-	    "    url            : " REPOSITE "/${ABI},\n"
+	    "    url            : " REPOSITE "/${ABI}\n"
 	    "    enabled        : true\n"
 	    "    master         : false\n"
 	    "    signature_type : fingerprints\n"
