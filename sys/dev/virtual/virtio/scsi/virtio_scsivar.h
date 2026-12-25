@@ -68,7 +68,6 @@ struct vtscsi_softc {
 	int			 vtscsi_debug;
 	int			 vtscsi_nrequests;
 	int			 vtscsi_max_nsegs;
-	int			 vtscsi_event_buf_size;
 
 	TAILQ_HEAD(,vtscsi_request)
 				 vtscsi_req_free;

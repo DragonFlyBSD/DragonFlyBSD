@@ -298,7 +298,12 @@ vtscsi_attach(device_t dev)
 	sc->vtscsi_max_channel = scsicfg.max_channel;
 	sc->vtscsi_max_target = scsicfg.max_target;
 	sc->vtscsi_max_lun = scsicfg.max_lun;
-	sc->vtscsi_event_buf_size = scsicfg.event_info_size;
+	if ((sc->vtscsi_flags & VTSCSI_FLAG_HOTPLUG) &&
+	    scsicfg.event_info_size != sizeof(struct virtio_scsi_event)) {
+		device_printf(dev, "disabling hotplug: event size %u, expected %zu\n",
+		    scsicfg.event_info_size, sizeof(struct virtio_scsi_event));
+		sc->vtscsi_flags &= ~VTSCSI_FLAG_HOTPLUG;
+	}
 
 	vtscsi_write_device_config(sc);
 
@@ -357,12 +362,6 @@ vtscsi_attach(device_t dev)
 		}
 	}
 
-	error = vtscsi_init_event_vq(sc);
-	if (error) {
-		device_printf(dev, "cannot populate the eventvq\n");
-		goto fail;
-	}
-
 	error = vtscsi_alloc_requests(sc);
 	if (error) {
 		device_printf(dev, "cannot allocate requests\n");
@@ -387,14 +386,28 @@ vtscsi_attach(device_t dev)
 	vtscsi_enable_vqs_intr(sc);
 
 	/*
+	 * The legacy transport sets DRIVER_OK only after attach returns, but
+	 * a bus scan started by vtscsi_register_cam() when !cold notifies the
+	 * request virtqueue synchronously.  Make the device live first.
+	 */
+	virtio_reinit_complete(dev);
+
+	/*
 	 * Register with CAM after interrupts are enabled so we will get
 	 * notified of the probe responses.
 	 */
 	error = vtscsi_register_cam(sc);
-	if (error) {
-		device_printf(dev, "cannot register with CAM\n");
-		goto fail;
+	VTSCSI_LOCK(sc);
+	if (error)
+		device_printf(dev, "cannot register with CAM: %d\n", error);
+	else {
+		error = vtscsi_init_event_vq(sc);
+		if (error)
+			device_printf(dev, "cannot populate event queue: %d\n", error);
 	}
+	if (error)
+		vtscsi_stop(sc);
+	VTSCSI_UNLOCK(sc);
 
 fail:
 	if (error)
@@ -649,6 +662,9 @@ vtscsi_register_cam(struct vtscsi_softc *sc)
 		device_printf(dev, "cannot register async callback\n");
 		goto fail;
 	}
+
+	if (!cold)
+		vtscsi_execute_rescan_bus(sc);
 
 	VTSCSI_UNLOCK(sc);
 
@@ -1641,7 +1657,7 @@ vtscsi_get_request_lun(uint8_t lun[], target_id_t *target_id, lun_id_t *lun_id)
 {
 
 	*target_id = lun[1];
-	*lun_id = (lun[2] << 8) | lun[3];
+	*lun_id = ((lun[2] & 0x3f) << 8) | lun[3];
 }
 
 static void
@@ -1784,7 +1800,7 @@ vtscsi_execute_rescan(struct vtscsi_softc *sc, target_id_t target_id,
 		return;
 	}
 
-	status = xpt_create_path(&ccb->ccb_h.path, NULL,
+	status = xpt_create_path(&ccb->ccb_h.path, xpt_periph,
 	    cam_sim_path(sc->vtscsi_sim), target_id, lun_id);
 	if (status != CAM_REQ_CMP) {
 		xpt_free_ccb(&ccb->ccb_h);
@@ -1810,7 +1826,7 @@ vtscsi_execute_rescan_bus(struct vtscsi_softc *sc)
 		return;
 	}
 
-	status = xpt_create_path(&ccb->ccb_h.path, NULL,
+	status = xpt_create_path(&ccb->ccb_h.path, xpt_periph,
 	    cam_sim_path(sc->vtscsi_sim),
 	    CAM_TARGET_WILDCARD, CAM_LUN_WILDCARD);
 	if (status != CAM_REQ_CMP) {
@@ -1879,16 +1895,15 @@ vtscsi_enqueue_event_buf(struct vtscsi_softc *sc,
 {
 	struct sglist *sg;
 	struct virtqueue *vq;
-	int size, error;
+	int error;
 
 	sg = sc->vtscsi_sglist;
 	vq = sc->vtscsi_event_vq;
-	size = sc->vtscsi_event_buf_size;
 
-	bzero(event, size);
+	bzero(event, sizeof(*event));
 
 	sglist_reset(sg);
-	error = sglist_append(sg, event, size);
+	error = sglist_append(sg, event, sizeof(*event));
 	if (error)
 		return (error);
 
@@ -1905,19 +1920,14 @@ static int
 vtscsi_init_event_vq(struct vtscsi_softc *sc)
 {
 	struct virtio_scsi_event *event;
-	int i, size, error;
+	int i, error;
 
 	/*
 	 * The first release of QEMU with VirtIO SCSI support would crash
 	 * when attempting to notify the event virtqueue. This was fixed
 	 * when hotplug support was added.
 	 */
-	if (sc->vtscsi_flags & VTSCSI_FLAG_HOTPLUG)
-		size = sc->vtscsi_event_buf_size;
-	else
-		size = 0;
-
-	if (size < sizeof(struct virtio_scsi_event))
+	if ((sc->vtscsi_flags & VTSCSI_FLAG_HOTPLUG) == 0)
 		return (0);
 
 	for (i = 0; i < VTSCSI_NUM_EVENT_BUFS; i++) {
@@ -1944,8 +1954,7 @@ vtscsi_reinit_event_vq(struct vtscsi_softc *sc)
 	struct virtio_scsi_event *event;
 	int i, error;
 
-	if ((sc->vtscsi_flags & VTSCSI_FLAG_HOTPLUG) == 0 ||
-	    sc->vtscsi_event_buf_size < sizeof(struct virtio_scsi_event))
+	if ((sc->vtscsi_flags & VTSCSI_FLAG_HOTPLUG) == 0)
 		return;
 
 	for (i = 0; i < VTSCSI_NUM_EVENT_BUFS; i++) {
