@@ -1370,6 +1370,7 @@ static cam_status
 vtscsi_complete_scsi_cmd_response(struct vtscsi_softc *sc,
     struct ccb_scsiio *csio, struct virtio_scsi_cmd_resp *cmd_resp)
 {
+	uint32_t sense_len;
 	cam_status status;
 
 	csio->scsi_status = cmd_resp->status;
@@ -1380,18 +1381,15 @@ vtscsi_complete_scsi_cmd_response(struct vtscsi_softc *sc,
 	else
 		status = CAM_SCSI_STATUS_ERROR;
 
-	if (cmd_resp->sense_len > 0) {
+	sense_len = cmd_resp->sense_len;
+	sense_len = MIN(sense_len, sizeof(cmd_resp->sense));
+	sense_len = MIN(sense_len, sizeof(csio->sense_data));
+	sense_len = MIN(sense_len, csio->sense_len);
+	csio->sense_resid = csio->sense_len - sense_len;
+	if (sense_len != 0) {
 		status |= CAM_AUTOSNS_VALID;
-
-		if (cmd_resp->sense_len < csio->sense_len)
-			csio->sense_resid = csio->sense_len -
-			    cmd_resp->sense_len;
-		else
-			csio->sense_resid = 0;
-
 		bzero(&csio->sense_data, sizeof(csio->sense_data));
-		memcpy(cmd_resp->sense, &csio->sense_data,
-		    csio->sense_len - csio->sense_resid);
+		memcpy(&csio->sense_data, cmd_resp->sense, sense_len);
 	}
 
 	vtscsi_dprintf(sc, status == CAM_REQ_CMP ? VTSCSI_TRACE : VTSCSI_ERROR,
