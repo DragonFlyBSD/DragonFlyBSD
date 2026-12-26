@@ -1,12 +1,12 @@
 /*
- * Copyright (c) 2021 Maxime Villard, m00nbsd.net
+ * Copyright (c) 2021-2026 Maxime Villard, m00nbsd.net
  * Copyright (c) 2021 The DragonFly Project.
  * All rights reserved.
  *
  * This code is part of the NVMM hypervisor.
  *
- * This code is derived from software contributed to The DragonFly Project
- * by Aaron LI <aly@aaronly.me>
+ * The code gated behind __DragonFly__ is derived from software contributed
+ * to The DragonFly Project by Aaron LI <aly@aaronly.me>.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -296,9 +296,9 @@ void		os_vmobj_ref(os_vmobj_t *);
 void		os_vmobj_rel(os_vmobj_t *);
 
 int		os_vmobj_map_user(os_vmmap_t *, vaddr_t *, vsize_t,
-		    os_vmobj_t *, voff_t, bool, bool, bool, int, int);
+		    os_vmobj_t *, voff_t, bool, bool, int, int);
 int		os_vmobj_map_kern(os_vmmap_t *, vaddr_t *, vsize_t,
-		    os_vmobj_t *, voff_t, bool, bool, bool, int, int);
+		    os_vmobj_t *, voff_t, bool, bool, int, int);
 void		os_vmobj_unmap(os_vmmap_t *, vaddr_t, vaddr_t, bool);
 
 void *		os_pagemem_zalloc(size_t);

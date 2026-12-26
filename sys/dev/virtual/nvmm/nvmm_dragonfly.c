@@ -112,11 +112,10 @@ os_vmobj_rel(os_vmobj_t *vmobj)
 
 int
 os_vmobj_map_user(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
-    os_vmobj_t *vmobj, voff_t offset, bool wired, bool fixed, bool shared,
-    int prot, int maxprot)
+    os_vmobj_t *vmobj, voff_t offset, bool wired, bool fixed, int prot,
+    int maxprot)
 {
 	vm_prot_t vmprot, vmmaxprot;
-	vm_inherit_t inherit;
 	vm_offset_t start = *addr;
 	int rv = KERN_SUCCESS;
 	int count;
@@ -183,8 +182,7 @@ os_vmobj_map_user(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
 		return rv;
 	}
 
-	inherit = shared ? VM_INHERIT_SHARE : VM_INHERIT_NONE;
-	rv = vm_map_inherit(map, start, start + size, inherit);
+	rv = vm_map_inherit(map, start, start + size, VM_INHERIT_NONE);
 	if (rv != KERN_SUCCESS) {
 		os_vmobj_unmap(map, start, start + size, false);
 		return rv;
@@ -204,11 +202,11 @@ os_vmobj_map_user(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
 
 int
 os_vmobj_map_kern(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
-    os_vmobj_t *vmobj, voff_t offset, bool wired, bool fixed, bool shared,
-    int prot, int maxprot)
+    os_vmobj_t *vmobj, voff_t offset, bool wired, bool fixed, int prot,
+    int maxprot)
 {
 	return os_vmobj_map_user(map, addr, size, vmobj, offset, wired, fixed,
-	    shared, prot, maxprot);
+	    prot, maxprot);
 }
 
 void

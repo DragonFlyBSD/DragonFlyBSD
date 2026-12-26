@@ -344,9 +344,8 @@ nvmm_vcpu_create(struct nvmm_owner *owner, struct nvmm_ioc_vcpu_create *args)
 	/* Map the comm page on the kernel side, as wired. */
 	error = os_vmobj_map_kern(os_kernel_map, (vaddr_t *)&vcpu->comm,
 	    NVMM_COMM_PAGE_SIZE, mach->commvmobj,
-	    args->cpuid * NVMM_COMM_PAGE_SIZE, true /* wired */,
-	    false /* !fixed */, true /* shared */, PROT_READ | PROT_WRITE,
-	    PROT_READ | PROT_WRITE);
+	    args->cpuid * NVMM_COMM_PAGE_SIZE, true, false,
+	    PROT_READ | PROT_WRITE, PROT_READ | PROT_WRITE);
 	if (error) {
 		nvmm_vcpu_free(mach, vcpu);
 		nvmm_vcpu_put(vcpu);
@@ -358,9 +357,8 @@ nvmm_vcpu_create(struct nvmm_owner *owner, struct nvmm_ioc_vcpu_create *args)
 	/* Map the comm page on the user side, as pageable. */
 	error = os_vmobj_map_user(os_curproc_map, (vaddr_t *)&args->comm,
 	    NVMM_COMM_PAGE_SIZE, mach->commvmobj,
-	    args->cpuid * NVMM_COMM_PAGE_SIZE, false /* !wired */,
-	    false /* !fixed */, true /* shared */, PROT_READ | PROT_WRITE,
-	    PROT_READ | PROT_WRITE);
+	    args->cpuid * NVMM_COMM_PAGE_SIZE, false, false,
+	    PROT_READ | PROT_WRITE, PROT_READ | PROT_WRITE);
 	if (error) {
 		nvmm_vcpu_free(mach, vcpu);
 		nvmm_vcpu_put(vcpu);
@@ -709,8 +707,8 @@ nvmm_hva_map(struct nvmm_owner *owner, struct nvmm_ioc_hva_map *args)
 
 	/* Map the vmobj into the user address space, as pageable. */
 	error = os_vmobj_map_user(os_curproc_map, &uva, hmapping->size,
-	    hmapping->vmobj, 0, false /* !wired */, true /* fixed */,
-	    true /* shared */, PROT_READ | PROT_WRITE, PROT_READ | PROT_WRITE);
+	    hmapping->vmobj, 0, false, true, PROT_READ | PROT_WRITE,
+	    PROT_READ | PROT_WRITE);
 	if (error) {
 		nvmm_hmapping_free(hmapping);
 	}
@@ -797,8 +795,7 @@ nvmm_gpa_map(struct nvmm_owner *owner, struct nvmm_ioc_gpa_map *args)
 	/* Map the vmobj into the machine address space, as pageable. */
 	vmmap = os_vmspace_get_vmmap(mach->vm);
 	error = os_vmobj_map_user(vmmap, &gpa, args->size, vmobj, off,
-	    false /* !wired */, true /* fixed */, false /* !shared */,
-	    args->prot, PROT_READ | PROT_WRITE | PROT_EXEC);
+	    false, true, args->prot, PROT_READ | PROT_WRITE | PROT_EXEC);
 
 out:
 	nvmm_machine_put(mach);
