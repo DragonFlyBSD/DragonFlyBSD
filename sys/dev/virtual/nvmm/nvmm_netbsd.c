@@ -68,8 +68,8 @@ os_vmobj_rel(os_vmobj_t *vmobj)
 
 int
 os_vmobj_map_user(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
-    os_vmobj_t *vmobj, voff_t offset, bool wired, bool fixed, bool shared,
-    int prot, int maxprot)
+    os_vmobj_t *vmobj, voff_t offset, bool wired, bool fixed, int prot,
+    int maxprot)
 {
 	uvm_flag_t uflags, uprot, umaxprot;
 	int error;
@@ -92,8 +92,7 @@ os_vmobj_map_user(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
 	if (maxprot & PROT_EXEC)
 		umaxprot |= UVM_PROT_X;
 
-	uflags = UVM_MAPFLAG(uprot, umaxprot,
-	    shared ? UVM_INH_SHARE : UVM_INH_NONE, UVM_ADV_RANDOM,
+	uflags = UVM_MAPFLAG(uprot, umaxprot, UVM_INH_NONE, UVM_ADV_RANDOM,
 	    fixed ? (UVM_FLAG_FIXED | UVM_FLAG_UNMAP) : 0);
 
 	if (!fixed) {
@@ -134,16 +133,15 @@ os_vmobj_map_user(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
 
 int
 os_vmobj_map_kern(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
-    os_vmobj_t *vmobj, voff_t offset, bool wired, bool fixed, bool shared,
-    int prot, int maxprot)
+    os_vmobj_t *vmobj, voff_t offset, bool wired, bool fixed, int prot,
+    int maxprot)
 {
 	return os_vmobj_map_user(map, addr, size, vmobj, offset, wired, fixed,
-	    shared, prot, maxprot);
+	    prot, maxprot);
 }
 
 void
-os_vmobj_unmap(os_vmmap_t *map, vaddr_t start, vaddr_t end,
-    bool wired __unused)
+os_vmobj_unmap(os_vmmap_t *map, vaddr_t start, vaddr_t end, bool wired __unused)
 {
 	uvm_unmap(map, start, end);
 }
