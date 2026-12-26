@@ -1097,6 +1097,7 @@ nvmm_assist_io(struct nvmm_machine *mach, struct nvmm_vcpu *vcpu)
 	int iocnt = 1;
 	gvaddr_t gva = 0; /* GCC */
 	int reg = 0; /* GCC */
+	bool rep;
 	int ret, seg;
 	bool df = false;
 	emul_status_t es;
@@ -1119,7 +1120,9 @@ nvmm_assist_io(struct nvmm_machine *mach, struct nvmm_vcpu *vcpu)
 	if (ret != 0)
 		return -1;
 
-	if (exit->u.io.rep) {
+	rep = exit->u.io.str && exit->u.io.rep;
+
+	if (rep) {
 		cnt = rep_get_cnt(state, exit->u.io.address_size);
 		if (__predict_false(cnt == 0)) {
 			state->gprs[NVMM_X64_GPR_RIP] = exit->u.io.npc;
@@ -1213,7 +1216,7 @@ done:
 		    iocnt * io.size, df);
 	}
 
-	if (exit->u.io.rep) {
+	if (rep) {
 		cnt -= iocnt;
 		rep_set_cnt(state, exit->u.io.address_size, cnt);
 		if (cnt == 0) {
