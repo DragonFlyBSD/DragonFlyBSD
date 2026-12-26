@@ -40,9 +40,10 @@ sysctl names of disks no system has, as install_os does with a
 sysctlbyname() of its own.
 
 The flow tests are grouped by area, one program each: install_os (the
-install), utilities (the Live CD Utilities menus) and abort (the
-frontend or the backend ends early).  To test something new, add a case to its
-area: its steps and a line in the program's table of cases.  List the
+install), utilities (the Live CD Utilities menus), configure (the
+network settings) and abort (the frontend or the backend ends early).
+To test something new, add a case to its area: its steps and a line in
+the program's table of cases.  List the
 steps you know, run the program with the case's name as argument, and
 the frontend prints the next form it did not expect.  With
 INSTALLER_TEST_KEEP set, the root's commands.log and files can then be
