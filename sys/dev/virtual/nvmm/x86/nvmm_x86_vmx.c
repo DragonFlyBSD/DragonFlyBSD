@@ -2487,6 +2487,10 @@ vmx_vcpu_run(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 		case VMCS_EXITCODE_HLT:
 			vmx_exit_hlt(mach, vcpu, exit);
 			break;
+		case VMCS_EXITCODE_INVD:
+			vmx_inkernel_advance();
+			exit->reason = NVMM_VCPU_EXIT_NONE;
+			break;
 		case VMCS_EXITCODE_CR:
 			vmx_exit_cr(mach, vcpu, exit);
 			break;

@@ -2086,6 +2086,10 @@ svm_vcpu_run(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 			svm_event_waitexit_disable(vcpu, true);
 			exit->reason = NVMM_VCPU_EXIT_NMI_READY;
 			break;
+		case VMCB_EXITCODE_INVD:
+			svm_inkernel_advance(vmcb);
+			exit->reason = NVMM_VCPU_EXIT_NONE;
+			break;
 		case VMCB_EXITCODE_CPUID:
 			svm_exit_cpuid(mach, vcpu, exit);
 			break;
