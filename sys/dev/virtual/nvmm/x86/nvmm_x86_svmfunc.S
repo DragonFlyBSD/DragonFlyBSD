@@ -64,7 +64,7 @@
 
 #define HOST_RESTORE_TR				\
 	popq	%rax				;\
-	movzwq	%ax,%rdx			;\
+	movzwl	%ax,%edx			;\
 	popq	%rax				;\
 	andq	$~0x0200,4(%rax,%rdx, 1)	;\
 	ltrw	%dx
@@ -129,7 +129,7 @@ ASM_FUNCTION(svm_vmrun)
 	HOST_SAVE_MSR(MSR_GSBASE)
 
 	/* Reset DS and ES. */
-	movq	$DS_ES_VALUE,%rax
+	movl	$DS_ES_VALUE,%eax
 	movw	%ax,%ds
 	movw	%ax,%es
 
@@ -162,7 +162,7 @@ ASM_FUNCTION(svm_vmrun)
 	HOST_RESTORE_LDT
 
 	/* Reset FS and GS. */
-	xorq	%rax,%rax
+	xorl	%eax,%eax
 	movw	%ax,%fs
 	movw	%ax,%gs
 
