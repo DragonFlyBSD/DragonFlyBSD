@@ -3735,6 +3735,8 @@ nvmm_dump_instr(struct nvmm_vcpu_exit *exit)
 
 #endif
 
+#define NVMM_MEM_BATCH_SIZE	8
+
 int
 nvmm_assist_mem(struct nvmm_machine *mach, struct nvmm_vcpu *vcpu)
 {
@@ -3743,6 +3745,7 @@ nvmm_assist_mem(struct nvmm_machine *mach, struct nvmm_vcpu *vcpu)
 	struct x86_instr instr;
 	emul_status_t es;
 	uint64_t cnt = 0; /* GCC */
+	size_t nbatch = 0;
 	bool is_rep;
 	int ret;
 
@@ -3788,14 +3791,17 @@ nvmm_assist_mem(struct nvmm_machine *mach, struct nvmm_vcpu *vcpu)
 		}
 	}
 
+again:
+
 	if (instr.opcode->movs) {
 		es = assist_mem_double_movs(mach, vcpu, &instr);
 	} else {
 		es = assist_mem_single(mach, vcpu, &instr);
 	}
 	if (__predict_false(es != EMUL_SUCCESS)) {
-		if (es == EMUL_FAULTED)
-			return 0;
+		if (es == EMUL_FAULTED) {
+			goto out;
+		}
 		goto error;
 	}
 
@@ -3804,6 +3810,11 @@ nvmm_assist_mem(struct nvmm_machine *mach, struct nvmm_vcpu *vcpu)
 		rep_set_cnt(state, instr.address_size, cnt);
 		if (cnt == 0) {
 			state->gprs[NVMM_X64_GPR_RIP] += instr.len;
+		} else if (instr.opcode->movs) {
+			nbatch++;
+			if (nbatch < NVMM_MEM_BATCH_SIZE) {
+				goto again;
+			}
 		}
 	} else {
 		state->gprs[NVMM_X64_GPR_RIP] += instr.len;
