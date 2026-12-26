@@ -2847,7 +2847,7 @@ vmx_vcpu_setstate(struct nvmm_cpu *vcpu)
 		memcpy(&cpudata->gxsave.fpu, &state->fpu, sizeof(state->fpu));
 
 		fpustate = (struct nvmm_x64_state_fpu *)&cpudata->gxsave.fpu;
-		fpustate->fx_mxcsr_mask &= x86_fpu_mxcsr_mask;
+		fpustate->fx_mxcsr_mask = x86_fpu_mxcsr_mask;
 		fpustate->fx_mxcsr &= fpustate->fx_mxcsr_mask;
 
 		if (cpudata->xcr0_valid != 0) {
