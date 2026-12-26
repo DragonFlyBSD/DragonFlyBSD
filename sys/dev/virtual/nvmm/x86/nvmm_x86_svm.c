@@ -229,12 +229,19 @@ svm_stgi(void)
 #define VMCB_EXITCODE_INVPCID		0x00A2
 #define VMCB_EXITCODE_MCOMMIT		0x00A3
 #define VMCB_EXITCODE_TLBSYNC		0x00A4
+#define VMCB_EXITCODE_BUSLOCK		0x00A5
+#define VMCB_EXITCODE_IDLE_HLT		0x00A6
 #define VMCB_EXITCODE_NPF		0x0400
 #define VMCB_EXITCODE_AVIC_INCOMP_IPI	0x0401
 #define VMCB_EXITCODE_AVIC_NOACCEL	0x0402
 #define VMCB_EXITCODE_VMGEXIT		0x0403
-#define VMCB_EXITCODE_BUSY		-2ULL
+#define VMCB_EXITCODE_PML_FULL		0x0407
 #define VMCB_EXITCODE_INVALID		-1ULL
+#define VMCB_EXITCODE_BUSY		-2ULL
+#define VMCB_EXITCODE_IDLE_REQUIRED	-3ULL
+#define VMCB_EXITCODE_INVALID_PMC	-4ULL
+#define VMCB_EXITCODE_ILLSIB		-5ULL
+#define VMCB_EXITCODE_ESMTP_TIMEOUT	-6ULL
 
 /* -------------------------------------------------------------------------- */
 
@@ -309,6 +316,8 @@ struct vmcb_ctrl {
 #define VMCB_CTRL_INTERCEPT_INVPCID	__BIT(2)
 #define VMCB_CTRL_INTERCEPT_MCOMMIT	__BIT(3)
 #define VMCB_CTRL_INTERCEPT_TLBSYNC	__BIT(4)
+#define VMCB_CTRL_INTERCEPT_BUS_LOCK	__BIT(5)
+#define VMCB_CTRL_INTERCEPT_IDLE_HLT	__BIT(6)
 
 	uint8_t  rsvd1[36];
 	uint16_t pause_filt_thresh;
@@ -322,15 +331,21 @@ struct vmcb_ctrl {
 #define VMCB_CTRL_TLB_CTRL_FLUSH_ALL			0x01
 #define VMCB_CTRL_TLB_CTRL_FLUSH_GUEST			0x03
 #define VMCB_CTRL_TLB_CTRL_FLUSH_GUEST_NONGLOBAL	0x07
+#define VMCB_CTRL_TLB_CTRL_ALLOW_LARGER_RAP		__BIT(8)
+#define VMCB_CTRL_TLB_CTRL_CLEAR_RAP			__BIT(9)
 
 	uint64_t v;
 #define VMCB_CTRL_V_TPR			__BITS(3,0)
 #define VMCB_CTRL_V_IRQ			__BIT(8)
 #define VMCB_CTRL_V_VGIF		__BIT(9)
+#define VMCB_CTRL_V_VNMI		__BIT(11)
+#define VMCB_CTRL_V_VNMI_MASK		__BIT(12)
 #define VMCB_CTRL_V_INTR_PRIO		__BITS(19,16)
 #define VMCB_CTRL_V_IGN_TPR		__BIT(20)
 #define VMCB_CTRL_V_INTR_MASKING	__BIT(24)
-#define VMCB_CTRL_V_GUEST_VGIF		__BIT(25)
+#define VMCB_CTRL_V_VGIF_EN		__BIT(25)
+#define VMCB_CTRL_V_VNMI_EN		__BIT(26)
+#define VMCB_CTRL_V_X2AVIC_EN		__BIT(30)
 #define VMCB_CTRL_V_AVIC_EN		__BIT(31)
 #define VMCB_CTRL_V_INTR_VECTOR		__BITS(39,32)
 
@@ -356,6 +371,12 @@ struct vmcb_ctrl {
 #define VMCB_CTRL_ENABLE_GMET		__BIT(3)
 #define VMCB_CTRL_ENABLE_SSS		__BIT(4)
 #define VMCB_CTRL_ENABLE_VTE		__BIT(5)
+#define VMCB_CTRL_ENABLE_ROGPT		__BIT(6)
+#define VMCB_CTRL_ENABLE_INVLPGB	__BIT(7)
+#define VMCB_CTRL_ENABLE_GAAT		__BIT(8)
+#define VMCB_CTRL_ENABLE_PAGING_WRITE	__BIT(9)
+#define VMCB_CTRL_ENABLE_VERIFY_PAGING_WRITE	__BIT(10)
+#define VMCB_CTRL_ENABLE_PML		__BIT(11)
 
 	uint64_t avic;
 #define VMCB_CTRL_AVIC_APIC_BAR		__BITS(51,0)
@@ -373,7 +394,9 @@ struct vmcb_ctrl {
 
 	uint64_t enable2;
 #define VMCB_CTRL_ENABLE_LBR		__BIT(0)
-#define VMCB_CTRL_ENABLE_VVMSAVE	__BIT(1)
+#define VMCB_CTRL_ENABLE_VMLOAD_VMSAVE	__BIT(1)
+#define VMCB_CTRL_ENABLE_IBS		__BIT(2)
+#define VMCB_CTRL_ENABLE_PMC		__BIT(3)
 
 	uint32_t vmcb_clean;
 #define VMCB_CTRL_VMCB_CLEAN_I		__BIT(0)
@@ -392,23 +415,103 @@ struct vmcb_ctrl {
 
 	uint32_t rsvd2;
 	uint64_t nrip;
-	uint8_t	inst_len;
-	uint8_t	inst_bytes[15];
+	uint8_t	 inst_len;
+	uint8_t	 inst_bytes[15];
 	uint64_t avic_abpp;
 	uint64_t rsvd3;
 	uint64_t avic_ltp;
 
 	uint64_t avic_phys;
 #define VMCB_CTRL_AVIC_PHYS_TABLE_PTR	__BITS(51,12)
-#define VMCB_CTRL_AVIC_PHYS_MAX_INDEX	__BITS(7,0)
+#define VMCB_CTRL_AVIC_PHYS_MAX_INDEX	__BITS(11,0)
 
 	uint64_t rsvd4;
 	uint64_t vmsa_ptr;
 
-	uint8_t	pad[752];
+	uint64_t vmgexit_rax;
+	uint8_t	 vmgexit_cpl;
+	uint8_t	 rsvd5[7];
+	uint16_t bus_lock_thresh;
+	uint8_t	 rsvd6[6];
+	uint64_t gaat_ptr;
+	uint32_t gaat_prefix_width;
+	uint32_t update_irr;
+	uint64_t allowed_sev_features;
+	uint64_t guest_sev_features;
+	uint64_t esmtp_timeout_ctl;
+	uint64_t requested_irr[4];
+	uint64_t exitintdata;
+	uint64_t eventinjdata;
+	uint64_t allowed_perf_ctl[6];
+	uint8_t	 rsvd7[16];
+	uint64_t allowed_perf_ctl_mask;
+	uint64_t pml_base;
+	uint16_t pml_index;
+	uint8_t	 rsvd8[2];
+	uint8_t  pad[524];
+	uint8_t  host_rsvd[32];
 } __packed;
 
-CTASSERT(sizeof(struct vmcb_ctrl) == 1024);
+CTASSERT(offsetof(struct vmcb_ctrl, intercept_cr)          == 0x000);
+CTASSERT(offsetof(struct vmcb_ctrl, intercept_dr)          == 0x004);
+CTASSERT(offsetof(struct vmcb_ctrl, intercept_vec)         == 0x008);
+CTASSERT(offsetof(struct vmcb_ctrl, intercept_misc1)       == 0x00C);
+CTASSERT(offsetof(struct vmcb_ctrl, intercept_misc2)       == 0x010);
+CTASSERT(offsetof(struct vmcb_ctrl, intercept_misc3)       == 0x014);
+CTASSERT(offsetof(struct vmcb_ctrl, rsvd1)                 == 0x018);
+CTASSERT(offsetof(struct vmcb_ctrl, pause_filt_thresh)     == 0x03C);
+CTASSERT(offsetof(struct vmcb_ctrl, pause_filt_cnt)        == 0x03E);
+CTASSERT(offsetof(struct vmcb_ctrl, iopm_base_pa)          == 0x040);
+CTASSERT(offsetof(struct vmcb_ctrl, msrpm_base_pa)         == 0x048);
+CTASSERT(offsetof(struct vmcb_ctrl, tsc_offset)            == 0x050);
+CTASSERT(offsetof(struct vmcb_ctrl, guest_asid)            == 0x058);
+CTASSERT(offsetof(struct vmcb_ctrl, tlb_ctrl)              == 0x05C);
+CTASSERT(offsetof(struct vmcb_ctrl, v)                     == 0x060);
+CTASSERT(offsetof(struct vmcb_ctrl, intr)                  == 0x068);
+CTASSERT(offsetof(struct vmcb_ctrl, exitcode)              == 0x070);
+CTASSERT(offsetof(struct vmcb_ctrl, exitinfo1)             == 0x078);
+CTASSERT(offsetof(struct vmcb_ctrl, exitinfo2)             == 0x080);
+CTASSERT(offsetof(struct vmcb_ctrl, exitintinfo)           == 0x088);
+CTASSERT(offsetof(struct vmcb_ctrl, enable1)               == 0x090);
+CTASSERT(offsetof(struct vmcb_ctrl, avic)                  == 0x098);
+CTASSERT(offsetof(struct vmcb_ctrl, ghcb)                  == 0x0A0);
+CTASSERT(offsetof(struct vmcb_ctrl, eventinj)              == 0x0A8);
+CTASSERT(offsetof(struct vmcb_ctrl, n_cr3)                 == 0x0B0);
+CTASSERT(offsetof(struct vmcb_ctrl, enable2)               == 0x0B8);
+CTASSERT(offsetof(struct vmcb_ctrl, vmcb_clean)            == 0x0C0);
+CTASSERT(offsetof(struct vmcb_ctrl, rsvd2)                 == 0x0C4);
+CTASSERT(offsetof(struct vmcb_ctrl, nrip)                  == 0x0C8);
+CTASSERT(offsetof(struct vmcb_ctrl, inst_len)              == 0x0D0);
+CTASSERT(offsetof(struct vmcb_ctrl, inst_bytes)            == 0x0D1);
+CTASSERT(offsetof(struct vmcb_ctrl, avic_abpp)             == 0x0E0);
+CTASSERT(offsetof(struct vmcb_ctrl, rsvd3)                 == 0x0E8);
+CTASSERT(offsetof(struct vmcb_ctrl, avic_ltp)              == 0x0F0);
+CTASSERT(offsetof(struct vmcb_ctrl, avic_phys)             == 0x0F8);
+CTASSERT(offsetof(struct vmcb_ctrl, rsvd4)                 == 0x100);
+CTASSERT(offsetof(struct vmcb_ctrl, vmsa_ptr)              == 0x108);
+CTASSERT(offsetof(struct vmcb_ctrl, vmgexit_rax)           == 0x110);
+CTASSERT(offsetof(struct vmcb_ctrl, vmgexit_cpl)           == 0x118);
+CTASSERT(offsetof(struct vmcb_ctrl, rsvd5)                 == 0x119);
+CTASSERT(offsetof(struct vmcb_ctrl, bus_lock_thresh)       == 0x120);
+CTASSERT(offsetof(struct vmcb_ctrl, rsvd6)                 == 0x122);
+CTASSERT(offsetof(struct vmcb_ctrl, gaat_ptr)              == 0x128);
+CTASSERT(offsetof(struct vmcb_ctrl, gaat_prefix_width)     == 0x130);
+CTASSERT(offsetof(struct vmcb_ctrl, update_irr)            == 0x134);
+CTASSERT(offsetof(struct vmcb_ctrl, allowed_sev_features)  == 0x138);
+CTASSERT(offsetof(struct vmcb_ctrl, guest_sev_features)    == 0x140);
+CTASSERT(offsetof(struct vmcb_ctrl, esmtp_timeout_ctl)     == 0x148);
+CTASSERT(offsetof(struct vmcb_ctrl, requested_irr)         == 0x150);
+CTASSERT(offsetof(struct vmcb_ctrl, exitintdata)           == 0x170);
+CTASSERT(offsetof(struct vmcb_ctrl, eventinjdata)          == 0x178);
+CTASSERT(offsetof(struct vmcb_ctrl, allowed_perf_ctl)      == 0x180);
+CTASSERT(offsetof(struct vmcb_ctrl, rsvd7)                 == 0x1B0);
+CTASSERT(offsetof(struct vmcb_ctrl, allowed_perf_ctl_mask) == 0x1C0);
+CTASSERT(offsetof(struct vmcb_ctrl, pml_base)              == 0x1C8);
+CTASSERT(offsetof(struct vmcb_ctrl, pml_index)             == 0x1D0);
+CTASSERT(offsetof(struct vmcb_ctrl, rsvd8)                 == 0x1D2);
+CTASSERT(offsetof(struct vmcb_ctrl, pad)                   == 0x1D4);
+CTASSERT(offsetof(struct vmcb_ctrl, host_rsvd)             == 0x3E0);
+CTASSERT(sizeof(struct vmcb_ctrl) == 0x400);
 
 struct vmcb_segment {
 	uint16_t selector;
@@ -417,7 +520,11 @@ struct vmcb_segment {
 	uint64_t base;		/* hidden */
 } __packed;
 
-CTASSERT(sizeof(struct vmcb_segment) == 16);
+CTASSERT(offsetof(struct vmcb_segment, selector) == 0x00);
+CTASSERT(offsetof(struct vmcb_segment, attrib)   == 0x02);
+CTASSERT(offsetof(struct vmcb_segment, limit)    == 0x04);
+CTASSERT(offsetof(struct vmcb_segment, base)     == 0x08);
+CTASSERT(sizeof(struct vmcb_segment) == 0x10);
 
 struct vmcb_state {
 	struct   vmcb_segment es;
@@ -434,7 +541,20 @@ struct vmcb_state {
 	uint8_t	 cpl;
 	uint8_t  rsvd2[4];
 	uint64_t efer;
-	uint8_t	 rsvd3[112];
+	uint8_t	 rsvd3[8];
+	uint64_t perf_ctl0;
+	uint64_t perf_ctr0;
+	uint64_t perf_ctl1;
+	uint64_t perf_ctr1;
+	uint64_t perf_ctl2;
+	uint64_t perf_ctr2;
+	uint64_t perf_ctl3;
+	uint64_t perf_ctr3;
+	uint64_t perf_ctl4;
+	uint64_t perf_ctr4;
+	uint64_t perf_ctl5;
+	uint64_t perf_ctr5;
+	uint8_t	 rsvd4[8];
 	uint64_t cr4;
 	uint64_t cr3;
 	uint64_t cr0;
@@ -442,7 +562,10 @@ struct vmcb_state {
 	uint64_t dr6;
 	uint64_t rflags;
 	uint64_t rip;
-	uint8_t	 rsvd4[88];
+	uint8_t	 rsvd5[64];
+	uint64_t instr_retired_ctr;
+	uint64_t perf_ctr_global_sts;
+	uint64_t perf_ctr_global_ctl;
 	uint64_t rsp;
 	uint64_t s_cet;
 	uint64_t ssp;
@@ -464,9 +587,130 @@ struct vmcb_state {
 	uint64_t br_to;
 	uint64_t int_from;
 	uint64_t int_to;
-	uint8_t	 pad[2408];
+	uint64_t dbgextnctl;
+	uint8_t	 rsvd7[64];
+	uint64_t spec_ctrl;
+	uint8_t	 rsvd8[904];
+	uint64_t lbr_stack[32];
+	uint64_t lbr_select;
+	uint64_t ibs_fetch_ctl;
+	uint64_t ibs_fetch_linaddr;
+	uint64_t ibs_op_ctl;
+	uint64_t ibs_op_rip;
+	uint64_t ibs_op_data;
+	uint64_t ibs_op_data2;
+	uint64_t ibs_op_data3;
+	uint64_t ibs_dc_linaddr;
+	uint64_t ibs_brtgt_rip;
+	uint64_t ibs_fetch_extd_ctl;
+	uint64_t ibs_fetch_ctl2;
+	uint64_t ibs_op_ctl2;
+	uint64_t ibs_buffer_base;
+	uint32_t ibs_buffer_size;
+	uint32_t ibs_buffer_tail;
+	uint8_t	 rsvd9[216];
+	uint64_t fred_rsp1;
+	uint64_t fred_rsp2;
+	uint64_t fred_rsp3;
+	uint64_t fred_stklvls;
+	uint64_t fred_ssp1;
+	uint64_t fred_ssp2;
+	uint64_t fred_ssp3;
+	uint64_t fred_config;
+	uint8_t	 pad[768];
 } __packed;
 
+CTASSERT(offsetof(struct vmcb_state, es)                  == 0x000);
+CTASSERT(offsetof(struct vmcb_state, cs)                  == 0x010);
+CTASSERT(offsetof(struct vmcb_state, ss)                  == 0x020);
+CTASSERT(offsetof(struct vmcb_state, ds)                  == 0x030);
+CTASSERT(offsetof(struct vmcb_state, fs)                  == 0x040);
+CTASSERT(offsetof(struct vmcb_state, gs)                  == 0x050);
+CTASSERT(offsetof(struct vmcb_state, gdt)                 == 0x060);
+CTASSERT(offsetof(struct vmcb_state, ldt)                 == 0x070);
+CTASSERT(offsetof(struct vmcb_state, idt)                 == 0x080);
+CTASSERT(offsetof(struct vmcb_state, tr)                  == 0x090);
+CTASSERT(offsetof(struct vmcb_state, rsvd1)               == 0x0A0);
+CTASSERT(offsetof(struct vmcb_state, cpl)                 == 0x0CB);
+CTASSERT(offsetof(struct vmcb_state, rsvd2)               == 0x0CC);
+CTASSERT(offsetof(struct vmcb_state, efer)                == 0x0D0);
+CTASSERT(offsetof(struct vmcb_state, rsvd3)               == 0x0D8);
+CTASSERT(offsetof(struct vmcb_state, perf_ctl0)           == 0x0E0);
+CTASSERT(offsetof(struct vmcb_state, perf_ctr0)           == 0x0E8);
+CTASSERT(offsetof(struct vmcb_state, perf_ctl1)           == 0x0F0);
+CTASSERT(offsetof(struct vmcb_state, perf_ctr1)           == 0x0F8);
+CTASSERT(offsetof(struct vmcb_state, perf_ctl2)           == 0x100);
+CTASSERT(offsetof(struct vmcb_state, perf_ctr2)           == 0x108);
+CTASSERT(offsetof(struct vmcb_state, perf_ctl3)           == 0x110);
+CTASSERT(offsetof(struct vmcb_state, perf_ctr3)           == 0x118);
+CTASSERT(offsetof(struct vmcb_state, perf_ctl4)           == 0x120);
+CTASSERT(offsetof(struct vmcb_state, perf_ctr4)           == 0x128);
+CTASSERT(offsetof(struct vmcb_state, perf_ctl5)           == 0x130);
+CTASSERT(offsetof(struct vmcb_state, perf_ctr5)           == 0x138);
+CTASSERT(offsetof(struct vmcb_state, rsvd4)               == 0x140);
+CTASSERT(offsetof(struct vmcb_state, cr4)                 == 0x148);
+CTASSERT(offsetof(struct vmcb_state, cr3)                 == 0x150);
+CTASSERT(offsetof(struct vmcb_state, cr0)                 == 0x158);
+CTASSERT(offsetof(struct vmcb_state, dr7)                 == 0x160);
+CTASSERT(offsetof(struct vmcb_state, dr6)                 == 0x168);
+CTASSERT(offsetof(struct vmcb_state, rflags)              == 0x170);
+CTASSERT(offsetof(struct vmcb_state, rip)                 == 0x178);
+CTASSERT(offsetof(struct vmcb_state, rsvd5)               == 0x180);
+CTASSERT(offsetof(struct vmcb_state, instr_retired_ctr)   == 0x1C0);
+CTASSERT(offsetof(struct vmcb_state, perf_ctr_global_sts) == 0x1C8);
+CTASSERT(offsetof(struct vmcb_state, perf_ctr_global_ctl) == 0x1D0);
+CTASSERT(offsetof(struct vmcb_state, rsp)                 == 0x1D8);
+CTASSERT(offsetof(struct vmcb_state, s_cet)               == 0x1E0);
+CTASSERT(offsetof(struct vmcb_state, ssp)                 == 0x1E8);
+CTASSERT(offsetof(struct vmcb_state, isst_addr)           == 0x1F0);
+CTASSERT(offsetof(struct vmcb_state, rax)                 == 0x1F8);
+CTASSERT(offsetof(struct vmcb_state, star)                == 0x200);
+CTASSERT(offsetof(struct vmcb_state, lstar)               == 0x208);
+CTASSERT(offsetof(struct vmcb_state, cstar)               == 0x210);
+CTASSERT(offsetof(struct vmcb_state, sfmask)              == 0x218);
+CTASSERT(offsetof(struct vmcb_state, kernelgsbase)        == 0x220);
+CTASSERT(offsetof(struct vmcb_state, sysenter_cs)         == 0x228);
+CTASSERT(offsetof(struct vmcb_state, sysenter_esp)        == 0x230);
+CTASSERT(offsetof(struct vmcb_state, sysenter_eip)        == 0x238);
+CTASSERT(offsetof(struct vmcb_state, cr2)                 == 0x240);
+CTASSERT(offsetof(struct vmcb_state, rsvd6)               == 0x248);
+CTASSERT(offsetof(struct vmcb_state, g_pat)               == 0x268);
+CTASSERT(offsetof(struct vmcb_state, dbgctl)              == 0x270);
+CTASSERT(offsetof(struct vmcb_state, br_from)             == 0x278);
+CTASSERT(offsetof(struct vmcb_state, br_to)               == 0x280);
+CTASSERT(offsetof(struct vmcb_state, int_from)            == 0x288);
+CTASSERT(offsetof(struct vmcb_state, int_to)              == 0x290);
+CTASSERT(offsetof(struct vmcb_state, dbgextnctl)          == 0x298);
+CTASSERT(offsetof(struct vmcb_state, rsvd7)               == 0x2A0);
+CTASSERT(offsetof(struct vmcb_state, spec_ctrl)           == 0x2E0);
+CTASSERT(offsetof(struct vmcb_state, rsvd8)               == 0x2E8);
+CTASSERT(offsetof(struct vmcb_state, lbr_stack)           == 0x670);
+CTASSERT(offsetof(struct vmcb_state, lbr_select)          == 0x770);
+CTASSERT(offsetof(struct vmcb_state, ibs_fetch_ctl)       == 0x778);
+CTASSERT(offsetof(struct vmcb_state, ibs_fetch_linaddr)   == 0x780);
+CTASSERT(offsetof(struct vmcb_state, ibs_op_ctl)          == 0x788);
+CTASSERT(offsetof(struct vmcb_state, ibs_op_rip)          == 0x790);
+CTASSERT(offsetof(struct vmcb_state, ibs_op_data)         == 0x798);
+CTASSERT(offsetof(struct vmcb_state, ibs_op_data2)        == 0x7A0);
+CTASSERT(offsetof(struct vmcb_state, ibs_op_data3)        == 0x7A8);
+CTASSERT(offsetof(struct vmcb_state, ibs_dc_linaddr)      == 0x7B0);
+CTASSERT(offsetof(struct vmcb_state, ibs_brtgt_rip)       == 0x7B8);
+CTASSERT(offsetof(struct vmcb_state, ibs_fetch_extd_ctl)  == 0x7C0);
+CTASSERT(offsetof(struct vmcb_state, ibs_fetch_ctl2)      == 0x7C8);
+CTASSERT(offsetof(struct vmcb_state, ibs_op_ctl2)         == 0x7D0);
+CTASSERT(offsetof(struct vmcb_state, ibs_buffer_base)     == 0x7D8);
+CTASSERT(offsetof(struct vmcb_state, ibs_buffer_size)     == 0x7E0);
+CTASSERT(offsetof(struct vmcb_state, ibs_buffer_tail)     == 0x7E4);
+CTASSERT(offsetof(struct vmcb_state, rsvd9)               == 0x7E8);
+CTASSERT(offsetof(struct vmcb_state, fred_rsp1)           == 0x8C0);
+CTASSERT(offsetof(struct vmcb_state, fred_rsp2)           == 0x8C8);
+CTASSERT(offsetof(struct vmcb_state, fred_rsp3)           == 0x8D0);
+CTASSERT(offsetof(struct vmcb_state, fred_stklvls)        == 0x8D8);
+CTASSERT(offsetof(struct vmcb_state, fred_ssp1)           == 0x8E0);
+CTASSERT(offsetof(struct vmcb_state, fred_ssp2)           == 0x8E8);
+CTASSERT(offsetof(struct vmcb_state, fred_ssp3)           == 0x8F0);
+CTASSERT(offsetof(struct vmcb_state, fred_config)         == 0x8F8);
+CTASSERT(offsetof(struct vmcb_state, pad)                 == 0x900);
 CTASSERT(sizeof(struct vmcb_state) == 0xC00);
 
 struct vmcb {
