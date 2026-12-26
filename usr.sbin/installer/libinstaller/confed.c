@@ -132,6 +132,18 @@ config_vars_write(const struct config_vars *cvs, int config_type,
 	vasprintf(&filename, fmt, args);
 	va_end(args);
 
+	/*
+	 * resolvconf(8) doesn't replace a resolv.conf it didn't write, so
+	 * a new one without a nameserver would keep out those from DHCP.
+	 * Without a "search" the resolver uses the hostname's domain.
+	 */
+	if (config_type == CONFIG_TYPE_RESOLV &&
+	    config_var_get(cvs, "nameserver")[0] == '\0' &&
+	    access(filename, F_OK) != 0) {
+		free(filename);
+		return(1);
+	}
+
 	f = fopen(filename, "a");
 	free(filename);
 	if (f == NULL)

@@ -7,6 +7,7 @@ usr.sbin/installer/libinstaller/storage1/storage1	userland	defaults
 usr.sbin/installer/flow/install_os/install_os	userland	timeout=600
 usr.sbin/installer/flow/utilities/utilities	userland	timeout=600
 usr.sbin/installer/flow/abort/abort		userland	timeout=600
+usr.sbin/installer/flow/configure/configure	userland	timeout=600
 
 lib/libc/gen/test-wordexp			userland	defaults
 
