@@ -452,19 +452,21 @@ const struct nvmm_x86_cpuid_mask nvmm_cpuid_80000008 = {
 	    CPUID_8_08_EBX_RstrFpErrPtrs |
 	    /* CPUID_8_08_EBX_INVLPGB excluded */
 	    /* CPUID_8_08_EBX_RDPRU excluded */
+	    /* CPUID_8_08_EBX_BE excluded */
 	    /* CPUID_8_08_EBX_MCOMMIT excluded */
 	    CPUID_8_08_EBX_WBNOINVD |
 	    /* CPUID_8_08_EBX_IBPB excluded */
 	    /* CPUID_8_08_EBX_INT_WBINVD excluded */
 	    /* CPUID_8_08_EBX_IBRS excluded */
-	    CPUID_8_08_EBX_EferLmsleUnsupp |
-	    /* CPUID_8_08_EBX_INVLPGBnestedPg excluded */
 	    /* CPUID_8_08_EBX_STIBP excluded */
 	    /* CPUID_8_08_EBX_IBRS_ALWAYSON excluded */
 	    /* CPUID_8_08_EBX_STIBP_ALWAYSON excluded */
 	    /* CPUID_8_08_EBX_PREFER_IBRS excluded */
+	    /* CPUID_8_08_EBX_IBRS_SAME_MODE excluded */
+	    CPUID_8_08_EBX_EferLmsleUnsupp |
+	    /* CPUID_8_08_EBX_INVLPGBnestedPg excluded */
 	    /* CPUID_8_08_EBX_SSBD excluded */
-	    /* CPUID_8_08_EBX_VIRT_SSBD excluded */
+	    /* CPUID_8_08_EBX_SsbdVirtSpecCtrl excluded */
 	    CPUID_8_08_EBX_SsbdNotRequired |
 	    /* CPUID_8_08_EBX_CPPC excluded */
 	    /* CPUID_8_08_EBX_PSFD excluded */
