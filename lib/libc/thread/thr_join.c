@@ -69,10 +69,12 @@ join_common(pthread_t pthread, void **thread_return,
 	const struct timespec *abstime)
 {
 	pthread_t curthread = tls_get_curthread();
-	struct timespec ts, ts2, *tsp;
+	const struct timespec poll_interval = { 0, 10000000 };
+	const struct timespec *timeout;
+	struct timespec now, remaining;
 	void *tmp;
-	long state;
 	int oldcancel;
+	int oldkernel;
 	int ret = 0;
 
 	if (pthread == NULL)
@@ -100,24 +102,30 @@ join_common(pthread_t pthread, void **thread_return,
 	THREAD_LIST_UNLOCK(curthread);
 
 	THR_CLEANUP_PUSH(curthread, backout_join, pthread);
+	oldkernel = getosreldate() < 600701;
 	oldcancel = _thr_cancel_enter(curthread);
 
-	while ((state = pthread->state) != PS_DEAD) {
+	while (pthread->terminated == 0) {
 		cpu_ccfence();
+		timeout = NULL;
 		if (abstime != NULL) {
-			clock_gettime(CLOCK_REALTIME, &ts);
-			timespecsub(abstime, &ts, &ts2);
-			if (ts2.tv_sec < 0) {
+			clock_gettime(CLOCK_REALTIME, &now);
+			if (timespeccmp(&now, abstime, >=)) {
 				ret = ETIMEDOUT;
 				break;
 			}
-			tsp = &ts2;
-		} else
-			tsp = NULL;
-		ret = _thr_umtx_wait(&pthread->state, state, tsp,
-				     CLOCK_REALTIME);
-		if (ret == ETIMEDOUT)
-			break;
+			timespecsub(abstime, &now, &remaining);
+			timeout = &remaining;
+		}
+
+		/* Older kernels set terminated without waking waiters. */
+		if (oldkernel && (timeout == NULL ||
+		    timespeccmp(timeout, &poll_interval, >)))
+			timeout = &poll_interval;
+
+		/* Recheck termination and the deadline even on timeout. */
+		_thr_umtx_wait(&pthread->terminated, 0, timeout,
+			       CLOCK_REALTIME);
 	}
 
 	_thr_cancel_leave(curthread, oldcancel);

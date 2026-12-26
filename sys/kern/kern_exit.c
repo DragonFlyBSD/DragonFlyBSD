@@ -142,6 +142,12 @@ sys_extexit(struct sysmsg *sysmsg, const struct extexit_args *uap)
 		error = copyout(&uap->status, uap->addr, sizeof(uap->status));
 		if (error)
 			return (error);
+		/*
+		 * Once the store is visible, a joiner may reclaim the
+		 * user stack.  Never return to it, even if the wake fails.
+		 */
+		if (who == EXTEXIT_LWP)
+			(void)kern_umtx_wakeup(uap->addr, 0);
 		break;
 	default:
 		return (EINVAL);

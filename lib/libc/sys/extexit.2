@@ -32,7 +32,7 @@
 .\"
 .\" $DragonFly: src/lib/libc/sys/extexit.2,v 1.5 2008/05/02 02:05:04 swildner Exp $
 .\"
-.Dd February 24, 2007
+.Dd December 26, 2026
 .Dt EXTEXIT 2
 .Os
 .Sh NAME
@@ -84,12 +84,18 @@ to the value of
 .Fa status .
 This is intended to enable other threads or processes to
 detect the termination of the calling lwp or process.
+When combined with
+.Dv EXTEXIT_LWP ,
+the kernel also wakes umtx waiters on
+.Fa addr
+after storing the exit status.
 .El
 .Sh RETURN VALUES
 The
 .Fn extexit
 function will only return if it was invoked
-with invalid arguments.  In this case,
+with invalid arguments.
+In this case,
 .Va errno
 will be set to
 .Er EINVAL .
