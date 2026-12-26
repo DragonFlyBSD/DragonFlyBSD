@@ -48,7 +48,7 @@ static struct nvmm_capability __capability;
 #include "libnvmm_x86.c"
 #endif
 
-#ifdef __DragonFly__
+#if defined(__DragonFly__)
 #define LIST_FOREACH_SAFE	LIST_FOREACH_MUTABLE
 #endif
 
