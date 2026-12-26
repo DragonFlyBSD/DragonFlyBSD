@@ -4,6 +4,9 @@
  *
  * This code is part of the NVMM hypervisor.
  *
+ * The code gated behind __DragonFly__ is derived from software contributed
+ * to The DragonFly Project by Aaron LI <aly@aaronly.me>.
+ *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
  * are met:

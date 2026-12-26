@@ -124,6 +124,7 @@ os_vmobj_map_user(os_vmmap_t *map, vaddr_t *addr, vsize_t size,
 		error = uvm_map_pageable(map, *addr, *addr + size, false, 0);
 		if (error) {
 			os_vmobj_unmap(map, *addr, *addr + size, false);
+			*addr = 0;
 			return error;
 		}
 	}
