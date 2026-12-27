@@ -1064,8 +1064,9 @@ cd9660_rename_filename(iso9660_disk *diskStructure, cd9660node *iter, int num,
 		}
 		*/
 
+		/* The names of directories have no version */
 		while (count < maxlength) {
-			if (*naming == ';')
+			if (*naming == ';' || *naming == '\0')
 				break;
 			naming++;
 			count++;
@@ -1076,6 +1077,8 @@ cd9660_rename_filename(iso9660_disk *diskStructure, cd9660node *iter, int num,
 		else
 			numbts = maxlength - (digits);
 		numbts -= delete_chars;
+		if (numbts < 0)
+			numbts = 0;
 
 		/* 8.3 rules - keep the extension, add before the dot */
 
@@ -1112,21 +1115,27 @@ cd9660_rename_filename(iso9660_disk *diskStructure, cd9660node *iter, int num,
 			powers = powers / 10;
 		}
 
-		while ((*naming != ';')  && (numbts < maxlength)) {
+		while (*naming != ';' && *naming != '\0' &&
+		    numbts < maxlength) {
 			tmp[numbts] = (*naming);
 			naming++;
 			numbts++;
 		}
 
-		tmp[numbts] = ';';
-		tmp[numbts+1] = '1';
-		tmp[numbts+2] = '\0';
+		if ((iter->type & CD9660_TYPE_DIR) == 0) {
+			tmp[numbts++] = ';';
+			tmp[numbts++] = '1';
+		}
 
 		/*
 		 * now tmp has exactly the identifier
 		 * we want so we'll copy it back to record
 		 */
-		memcpy((iter->isoDirRecord->name), tmp, numbts + 3);
+		memset(iter->isoDirRecord->name, 0,
+		    sizeof(iter->isoDirRecord->name));
+		memcpy(iter->isoDirRecord->name, tmp, numbts);
+		iter->isoDirRecord->name_len[0] = numbts;
+		iter->isoDirRecord->length[0] = roundup2(33 + numbts, 2);
 
 		iter = TAILQ_NEXT(iter, cn_next_child);
 		i++;
@@ -1445,6 +1454,8 @@ cd9660_convert_structure(iso9660_disk *diskStructure, fsnode *root,
 	/* TODO: need cleanup */
 	cd9660_copy_filenames(diskStructure, parent_node);
 
+	/* Names that are the same have to be next to each other */
+	cd9660_sorting_nodes(parent_node);
 	do {
 		flag = cd9660_handle_collisions(diskStructure, parent_node,
 		    counter);
