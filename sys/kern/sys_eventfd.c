@@ -25,6 +25,7 @@
  * SUCH DAMAGE.
  */
 
+#include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/event.h>
 #include <sys/eventfd.h>
@@ -34,99 +35,126 @@
 #include <sys/filedesc.h>
 #include <sys/filio.h>
 #include <sys/kernel.h>
-#include <sys/limits.h>
-#include <sys/lock.h>
 #include <sys/malloc.h>
-#include <sys/mutex.h>
-#include <sys/poll.h>
 #include <sys/proc.h>
 #include <sys/refcount.h>
-#include <sys/selinfo.h>
 #include <sys/stat.h>
+#include <sys/stdint.h>
+#include <sys/sysmsg.h>
 #include <sys/uio.h>
-#include <sys/user.h>
 
-#include <security/audit/audit.h>
+#include <sys/spinlock2.h>
 
 _Static_assert(EFD_CLOEXEC == O_CLOEXEC, "Mismatched EFD_CLOEXEC");
 _Static_assert(EFD_NONBLOCK == O_NONBLOCK, "Mismatched EFD_NONBLOCK");
 
-MALLOC_DEFINE(M_EVENTFD, "eventfd", "eventfd structures");
+static MALLOC_DEFINE(M_EVENTFD, "eventfd", "eventfd structures");
 
-static fo_rdwr_t	eventfd_read;
-static fo_rdwr_t	eventfd_write;
-static fo_ioctl_t	eventfd_ioctl;
-static fo_poll_t	eventfd_poll;
-static fo_kqfilter_t	eventfd_kqfilter;
-static fo_stat_t	eventfd_stat;
-static fo_close_t	eventfd_close;
-static fo_fill_kinfo_t	eventfd_fill_kinfo;
+static int	eventfd_read(struct file *, struct uio *, struct ucred *, int);
+static int	eventfd_write(struct file *, struct uio *, struct ucred *, int);
+static int	eventfd_ioctl(struct file *, u_long, caddr_t, struct ucred *,
+		    struct sysmsg *);
+static int	eventfd_kqfilter(struct file *, struct knote *);
+static int	eventfd_stat(struct file *, struct stat *, struct ucred *);
+static int	eventfd_close(struct file *);
 
-static const struct fileops eventfdops = {
+static struct fileops eventfdops = {
 	.fo_read = eventfd_read,
 	.fo_write = eventfd_write,
-	.fo_truncate = invfo_truncate,
 	.fo_ioctl = eventfd_ioctl,
-	.fo_poll = eventfd_poll,
 	.fo_kqfilter = eventfd_kqfilter,
 	.fo_stat = eventfd_stat,
 	.fo_close = eventfd_close,
-	.fo_chmod = invfo_chmod,
-	.fo_chown = invfo_chown,
-	.fo_sendfile = invfo_sendfile,
-	.fo_fill_kinfo = eventfd_fill_kinfo,
-	.fo_cmp = file_kcmp_generic,
-	.fo_flags = DFLAG_PASSABLE
+	.fo_shutdown = nofo_shutdown,
+	.fo_seek = badfo_seek
 };
 
 static void	filt_eventfddetach(struct knote *kn);
 static int	filt_eventfdread(struct knote *kn, long hint);
 static int	filt_eventfdwrite(struct knote *kn, long hint);
 
-static const struct filterops eventfd_rfiltops = {
-	.f_isfd = 1,
+static struct filterops eventfd_rfiltops = {
+	.f_flags = FILTEROP_ISFD | FILTEROP_MPSAFE,
 	.f_detach = filt_eventfddetach,
 	.f_event = filt_eventfdread,
-	.f_copy = knote_triv_copy,
 };
 
-
-static const struct filterops eventfd_wfiltops = {
-	.f_isfd = 1,
+static struct filterops eventfd_wfiltops = {
+	.f_flags = FILTEROP_ISFD | FILTEROP_MPSAFE,
 	.f_detach = filt_eventfddetach,
 	.f_event = filt_eventfdwrite,
-	.f_copy = knote_triv_copy,
 };
 
 struct eventfd {
 	eventfd_t	efd_count;
 	uint32_t	efd_flags;
-	struct selinfo	efd_sel;
-	struct mtx	efd_lock;
 	unsigned int	efd_refcount;
+	struct klist	efd_klist;
+	const struct eventfd_ops *efd_ops;
+	void		*efd_arg;
 };
 
 int
+sys_eventfd(struct sysmsg *sysmsg, const struct eventfd_args *uap)
+{
+	struct thread *td = curthread;
+	struct filedesc *fdp = td->td_proc->p_fd;
+	struct file *fp;
+	int error, fd;
+
+	if (uap->flags & ~(EFD_SEMAPHORE | EFD_NONBLOCK | EFD_CLOEXEC))
+		return (EINVAL);
+	error = falloc(td->td_lwp, &fp, &fd);
+	if (error)
+		return (error);
+	error = eventfd_create_file(td, fp, uap->initval, uap->flags,
+	    NULL, NULL);
+	if (error) {
+		fsetfd(fdp, NULL, fd);
+	} else {
+		if (uap->flags & EFD_CLOEXEC) {
+			spin_lock(&fdp->fd_spin);
+			fdp->fd_files[fd].fileflags |= UF_EXCLOSE;
+			spin_unlock(&fdp->fd_spin);
+		}
+		fsetfd(fdp, fp, fd);
+		sysmsg->sysmsg_result = fd;
+	}
+	fdrop(fp);
+	return (error);
+}
+
+/* The caller validates flags and publishes the initialized file. */
+int
 eventfd_create_file(struct thread *td, struct file *fp, uint32_t initval,
-    int flags)
+    int flags, const struct eventfd_ops *ops, void *arg)
 {
 	struct eventfd *efd;
 	int fflags;
 
-	AUDIT_ARG_FFLAGS(flags);
-	AUDIT_ARG_VALUE(initval);
+	if (ops != NULL && (ops->callback == NULL || initval != 0 ||
+	    (flags & EFD_SEMAPHORE) != 0))
+		return (EINVAL);
 
-	efd = malloc(sizeof(*efd), M_EVENTFD, M_WAITOK | M_ZERO);
-	efd->efd_flags = flags;
+	efd = kmalloc(sizeof(*efd), M_EVENTFD, M_WAITOK | M_NULLOK | M_ZERO);
+	if (efd == NULL)
+		return (ENOMEM);
+	efd->efd_flags = flags & EFD_SEMAPHORE;
 	efd->efd_count = initval;
-	mtx_init(&efd->efd_lock, "eventfd", NULL, MTX_DEF);
-	knlist_init_mtx(&efd->efd_sel.si_note, &efd->efd_lock);
+	efd->efd_ops = ops;
+	efd->efd_arg = arg;
+	SLIST_INIT(&efd->efd_klist);
 	refcount_init(&efd->efd_refcount, 1);
 
-	fflags = FREAD | FWRITE;
+	fflags = FWRITE;
+	if (ops == NULL)
+		fflags |= FREAD;
 	if ((flags & EFD_NONBLOCK) != 0)
 		fflags |= FNONBLOCK;
-	finit(fp, fflags, DTYPE_EVENTFD, efd, &eventfdops);
+	fp->f_type = DTYPE_EVENTFD;
+	fp->f_flag = fflags;
+	fp->f_data = efd;
+	fp->f_ops = &eventfdops;
 
 	return (0);
 }
@@ -140,6 +168,8 @@ eventfd_get(struct file *fp)
 		return (NULL);
 
 	efd = fp->f_data;
+	if (efd->efd_ops != NULL)
+		return (NULL);
 	refcount_acquire(&efd->efd_refcount);
 
 	return (efd);
@@ -151,35 +181,33 @@ eventfd_put(struct eventfd *efd)
 	if (!refcount_release(&efd->efd_refcount))
 		return;
 
-	seldrain(&efd->efd_sel);
-	knlist_destroy(&efd->efd_sel.si_note);
-	mtx_destroy(&efd->efd_lock);
-	free(efd, M_EVENTFD);
+	KKASSERT(SLIST_EMPTY(&efd->efd_klist));
+	if (efd->efd_ops != NULL && efd->efd_ops->release != NULL)
+		efd->efd_ops->release(efd->efd_arg);
+	kfree(efd, M_EVENTFD);
 }
 
 static void
 eventfd_wakeup(struct eventfd *efd)
 {
-	KNOTE_LOCKED(&efd->efd_sel.si_note, 0);
-	selwakeup(&efd->efd_sel);
 	wakeup(&efd->efd_count);
+	KNOTE(&efd->efd_klist, 0);
 }
 
 void
 eventfd_signal(struct eventfd *efd)
 {
-	mtx_lock(&efd->efd_lock);
+	eventfd_t count;
 
-	if (efd->efd_count < UINT64_MAX)
-		efd->efd_count++;
-
+	count = atomic_load_64(&efd->efd_count);
+	while (count != UINT64_MAX &&
+	    !atomic_fcmpset_64(&efd->efd_count, &count, count + 1))
+		;
 	eventfd_wakeup(efd);
-
-	mtx_unlock(&efd->efd_lock);
 }
 
 static int
-eventfd_close(struct file *fp, struct thread *td)
+eventfd_close(struct file *fp)
 {
 	struct eventfd *efd;
 
@@ -189,8 +217,16 @@ eventfd_close(struct file *fp, struct thread *td)
 }
 
 static int
+eventfd_nonblock(struct file *fp, int flags)
+{
+	if (flags & O_FBLOCKING)
+		return (0);
+	return ((flags & O_FNONBLOCKING) || (fp->f_flag & FNONBLOCK));
+}
+
+static int
 eventfd_read(struct file *fp, struct uio *uio, struct ucred *active_cred,
-    int flags, struct thread *td)
+    int flags)
 {
 	struct eventfd *efd;
 	eventfd_t count;
@@ -199,99 +235,94 @@ eventfd_read(struct file *fp, struct uio *uio, struct ucred *active_cred,
 	if (uio->uio_resid < sizeof(eventfd_t))
 		return (EINVAL);
 
-	error = 0;
 	efd = fp->f_data;
-	mtx_lock(&efd->efd_lock);
-	while (error == 0 && efd->efd_count == 0) {
-		if ((fp->f_flag & FNONBLOCK) != 0) {
-			mtx_unlock(&efd->efd_lock);
-			return (EAGAIN);
-		}
-		error = mtx_sleep(&efd->efd_count, &efd->efd_lock, PCATCH,
-		    "efdrd", 0);
-	}
-	if (error == 0) {
-		MPASS(efd->efd_count > 0);
-		if ((efd->efd_flags & EFD_SEMAPHORE) != 0) {
-			count = 1;
-			--efd->efd_count;
+	for (;;) {
+		count = atomic_load_64(&efd->efd_count);
+		if (count == 0) {
+			if (eventfd_nonblock(fp, flags))
+				return (EAGAIN);
+			/* Queue first, then recheck after a memory barrier. */
+			tsleep_interlock(&efd->efd_count, PCATCH);
+			if (atomic_fetchadd_64(&efd->efd_count, 0) != 0)
+				continue;
+			error = tsleep(&efd->efd_count, PCATCH | PINTERLOCKED,
+			    "efdrd", 0);
+			if (error)
+				return (error);
+		} else if (efd->efd_flags & EFD_SEMAPHORE) {
+			if (atomic_cmpset_64(&efd->efd_count, count,
+			    count - 1)) {
+				count = 1;
+				break;
+			}
 		} else {
-			count = efd->efd_count;
-			efd->efd_count = 0;
+			count = atomic_swap_64(&efd->efd_count, 0);
+			if (count != 0)
+				break;
 		}
-		KNOTE_LOCKED(&efd->efd_sel.si_note, 0);
-		selwakeup(&efd->efd_sel);
-		wakeup(&efd->efd_count);
-		mtx_unlock(&efd->efd_lock);
-		error = uiomove(&count, sizeof(eventfd_t), uio);
-	} else
-		mtx_unlock(&efd->efd_lock);
-
-	return (error);
+	}
+	eventfd_wakeup(efd);
+	return (uiomove((caddr_t)&count, sizeof(count), uio));
 }
 
 static int
 eventfd_write(struct file *fp, struct uio *uio, struct ucred *active_cred,
-    int flags, struct thread *td)
+    int flags)
 {
 	struct eventfd *efd;
-	eventfd_t count;
+	eventfd_t count, value;
+	size_t resid = uio->uio_resid;
 	int error;
 
-	if (uio->uio_resid < sizeof(eventfd_t))
+	if (resid < sizeof(eventfd_t))
 		return (EINVAL);
 
-	error = uiomove(&count, sizeof(eventfd_t), uio);
+	error = uiomove((caddr_t)&count, sizeof(eventfd_t), uio);
 	if (error != 0)
-		return (error);
-	if (count == UINT64_MAX)
-		return (EINVAL);
+		goto fail;
+	if (count == UINT64_MAX) {
+		error = EINVAL;
+		goto fail;
+	}
 
+	/* Callback descriptors always have a zero count. */
 	efd = fp->f_data;
-	mtx_lock(&efd->efd_lock);
-retry:
-	if (UINT64_MAX - efd->efd_count <= count) {
-		if ((fp->f_flag & FNONBLOCK) != 0) {
-			mtx_unlock(&efd->efd_lock);
-			/* Do not not return the number of bytes written */
-			uio->uio_resid += sizeof(eventfd_t);
-			return (EAGAIN);
+	if (efd->efd_ops != NULL) {
+		if (count != 0)
+			efd->efd_ops->callback(efd->efd_arg, count);
+		return (0);
+	}
+
+	for (;;) {
+		value = atomic_load_64(&efd->efd_count);
+		if (UINT64_MAX - value > count) {
+			if (count == 0)
+				return (0);
+			if (atomic_cmpset_64(&efd->efd_count, value,
+			    value + count))
+				break;
+			continue;
 		}
-		error = mtx_sleep(&efd->efd_count, &efd->efd_lock,
-		    PCATCH, "efdwr", 0);
-		if (error == 0)
-			goto retry;
+		if (eventfd_nonblock(fp, flags)) {
+			error = EAGAIN;
+			goto fail;
+		}
+		tsleep_interlock(&efd->efd_count, PCATCH);
+		value = atomic_fetchadd_64(&efd->efd_count, 0);
+		if (UINT64_MAX - value > count)
+			continue;
+		error = tsleep(&efd->efd_count, PCATCH | PINTERLOCKED,
+		    "efdwr", 0);
+		if (error)
+			goto fail;
 	}
-	if (error == 0) {
-		MPASS(UINT64_MAX - efd->efd_count > count);
-		efd->efd_count += count;
-		eventfd_wakeup(efd);
-	}
-	mtx_unlock(&efd->efd_lock);
+	eventfd_wakeup(efd);
+	return (0);
 
+fail:
+	/* dofilewrite treats a partial transfer as success on interruption. */
+	uio->uio_resid = resid;
 	return (error);
-}
-
-static int
-eventfd_poll(struct file *fp, int events, struct ucred *active_cred,
-    struct thread *td)
-{
-	struct eventfd *efd;
-	int revents;
-
-	efd = fp->f_data;
-	revents = 0;
-	mtx_lock(&efd->efd_lock);
-	if ((events & (POLLIN | POLLRDNORM)) != 0 && efd->efd_count > 0)
-		revents |= events & (POLLIN | POLLRDNORM);
-	if ((events & (POLLOUT | POLLWRNORM)) != 0 && UINT64_MAX - 1 >
-	    efd->efd_count)
-		revents |= events & (POLLOUT | POLLWRNORM);
-	if (revents == 0)
-		selrecord(td, &efd->efd_sel);
-	mtx_unlock(&efd->efd_lock);
-
-	return (revents);
 }
 
 static int
@@ -299,7 +330,6 @@ eventfd_kqfilter(struct file *fp, struct knote *kn)
 {
 	struct eventfd *efd = fp->f_data;
 
-	mtx_lock(&efd->efd_lock);
 	switch (kn->kn_filter) {
 	case EVFILT_READ:
 		kn->kn_fop = &eventfd_rfiltops;
@@ -308,13 +338,10 @@ eventfd_kqfilter(struct file *fp, struct knote *kn)
 		kn->kn_fop = &eventfd_wfiltops;
 		break;
 	default:
-		mtx_unlock(&efd->efd_lock);
-		return (EINVAL);
+		return (EOPNOTSUPP);
 	}
 
-	kn->kn_hook = efd;
-	knlist_add(&efd->efd_sel.si_note, kn, 1);
-	mtx_unlock(&efd->efd_lock);
+	knote_insert(&efd->efd_klist, kn);
 
 	return (0);
 }
@@ -322,42 +349,37 @@ eventfd_kqfilter(struct file *fp, struct knote *kn)
 static void
 filt_eventfddetach(struct knote *kn)
 {
-	struct eventfd *efd = kn->kn_hook;
+	struct eventfd *efd = kn->kn_fp->f_data;
 
-	mtx_lock(&efd->efd_lock);
-	knlist_remove(&efd->efd_sel.si_note, kn, 1);
-	mtx_unlock(&efd->efd_lock);
+	knote_remove(&efd->efd_klist, kn);
 }
 
 static int
 filt_eventfdread(struct knote *kn, long hint)
 {
-	struct eventfd *efd = kn->kn_hook;
-	int ret;
+	struct eventfd *efd = kn->kn_fp->f_data;
+	eventfd_t count;
 
-	mtx_assert(&efd->efd_lock, MA_OWNED);
-	kn->kn_data = (int64_t)efd->efd_count;
-	ret = efd->efd_count > 0;
-
-	return (ret);
+	count = atomic_load_64(&efd->efd_count);
+	kn->kn_data = (int64_t)count;
+	return (count > 0 && (kn->kn_sfflags & NOTE_HUPONLY) == 0);
 }
 
 static int
 filt_eventfdwrite(struct knote *kn, long hint)
 {
-	struct eventfd *efd = kn->kn_hook;
-	int ret;
+	struct eventfd *efd = kn->kn_fp->f_data;
+	eventfd_t count;
 
-	mtx_assert(&efd->efd_lock, MA_OWNED);
-	kn->kn_data = (int64_t)(UINT64_MAX - 1 - efd->efd_count);
-	ret = UINT64_MAX - 1 > efd->efd_count;
-
-	return (ret);
+	count = atomic_load_64(&efd->efd_count);
+	kn->kn_data = count < UINT64_MAX - 1 ?
+	    (int64_t)(UINT64_MAX - 1 - count) : 0;
+	return (count < UINT64_MAX - 1);
 }
 
 static int
-eventfd_ioctl(struct file *fp, u_long cmd, void *data,
-    struct ucred *active_cred, struct thread *td)
+eventfd_ioctl(struct file *fp, u_long cmd, caddr_t data,
+    struct ucred *active_cred, struct sysmsg *msg)
 {
 	switch (cmd) {
 	case FIONBIO:
@@ -373,19 +395,5 @@ eventfd_stat(struct file *fp, struct stat *st, struct ucred *active_cred)
 {
 	bzero((void *)st, sizeof *st);
 	st->st_mode = S_IFIFO;
-	return (0);
-}
-
-static int
-eventfd_fill_kinfo(struct file *fp, struct kinfo_file *kif, struct filedesc *fdp)
-{
-	struct eventfd *efd = fp->f_data;
-
-	kif->kf_type = KF_TYPE_EVENTFD;
-	mtx_lock(&efd->efd_lock);
-	kif->kf_un.kf_eventfd.kf_eventfd_value = efd->efd_count;
-	kif->kf_un.kf_eventfd.kf_eventfd_flags = efd->efd_flags;
-	kif->kf_un.kf_eventfd.kf_eventfd_addr = (uintptr_t)efd;
-	mtx_unlock(&efd->efd_lock);
 	return (0);
 }

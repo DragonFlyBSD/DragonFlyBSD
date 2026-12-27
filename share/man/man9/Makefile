@@ -82,6 +82,7 @@ MAN=	accept_filter.9 \
 	DRIVER_MODULE.9 \
 	efirt.9 \
 	errno.9 \
+	eventfd.9 \
 	EVENTHANDLER.9 \
 	extattr.9 \
 	fetch.9 \
@@ -476,6 +477,10 @@ MLINKS+=efirt.9 efi_get_table.9 \
 	efirt.9 efi_var_get.9 \
 	efirt.9 efi_var_nextname.9 \
 	efirt.9 efi_var_set.9
+MLINKS+=eventfd.9 eventfd_create_file.9 \
+	eventfd.9 eventfd_get.9 \
+	eventfd.9 eventfd_put.9 \
+	eventfd.9 eventfd_signal.9
 MLINKS+=EVENTHANDLER.9 EVENTHANDLER_DECLARE.9 \
 	EVENTHANDLER.9 EVENTHANDLER_DEREGISTER.9 \
 	EVENTHANDLER.9 eventhandler_deregister.9 \

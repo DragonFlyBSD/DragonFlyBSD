@@ -1,0 +1,99 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd January 2, 2027
+.Dt EVENTFD 9
+.Os
+.Sh NAME
+.Nm eventfd ,
+.Nm eventfd_create_file ,
+.Nm eventfd_get ,
+.Nm eventfd_put ,
+.Nm eventfd_signal
+.Nd signal and consume event counter notifications in the kernel
+.Sh SYNOPSIS
+.In sys/eventfd.h
+.Ft int
+.Fo eventfd_create_file
+.Fa "struct thread *td"
+.Fa "struct file *fp"
+.Fa "uint32_t initval"
+.Fa "int flags"
+.Fa "const struct eventfd_ops *ops"
+.Fa "void *arg"
+.Fc
+.Ft struct eventfd *
+.Fn eventfd_get "struct file *fp"
+.Ft void
+.Fn eventfd_put "struct eventfd *efd"
+.Ft void
+.Fn eventfd_signal "struct eventfd *efd"
+.Sh DESCRIPTION
+.Fn eventfd_create_file
+initializes an allocated file as an
+.Xr eventfd 2
+descriptor.
+The caller validates the flags, applies descriptor flags such as
+.Dv EFD_CLOEXEC ,
+and publishes the file after successful initialization.
+.Pp
+With a
+.Dv NULL
+.Fa ops
+pointer, the file is a normal read/write counter.
+.Fn eventfd_get
+acquires a reference to the counter associated with a held file.
+This reference can outlive the file.
+.Fn eventfd_put
+releases the reference.
+.Pp
+.Fn eventfd_signal
+posts an increment of one without waiting for counter space.
+The counter saturates at
+.Dv UINT64_MAX .
+Notifying kqueue listeners may block.
+.Ss Kernel consumers
+To create a write-only descriptor, supply an operations table at creation.
+.Bd -literal -offset indent
+struct eventfd_ops {
+	void (*callback)(void *arg, eventfd_t count);
+	void (*release)(void *arg);
+};
+.Ed
+.Pp
+.Fa initval
+must be zero and
+.Dv EFD_SEMAPHORE
+must be clear.
+Each successful nonzero write calls
+.Fn callback
+synchronously with
+.Fa arg
+and the entire value written.
+Concurrent writes may invoke the callback in parallel.
+Zero writes have no effect.
+The descriptor is always writable and never readable.
+No count accumulates and no waiters or kqueue listeners are notified.
+.Pp
+The operations table and argument are fixed for the lifetime of the file.
+Keep the table and its code resident and the argument valid until the
+last file reference is dropped, including references held by other
+processes and writes in progress.
+At that point, the optional
+.Fn release
+function is called once with
+.Fa arg .
+The caller retains responsibility for the argument if creation fails.
+.Sh RETURN VALUES
+.Fn eventfd_get
+returns a referenced counter or
+.Dv NULL
+for a write-only callback descriptor or any other file without a counter.
+.Fn eventfd_create_file
+returns zero on success,
+.Er ENOMEM
+if allocation fails, or
+.Er EINVAL
+if a non-null operations table has no callback, the initial count is
+nonzero in callback mode, or semaphore mode is requested with a callback.
+.Sh SEE ALSO
+.Xr eventfd 2 ,
+.Xr kqueue 2

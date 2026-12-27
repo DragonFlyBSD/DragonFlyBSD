@@ -34,14 +34,22 @@ typedef uint64_t eventfd_t;
 
 #define	EFD_SEMAPHORE	0x00000001
 #define	EFD_NONBLOCK	0x00000004
-#define	EFD_CLOEXEC	0x00100000
+#define	EFD_CLOEXEC	0x00020000
 
 #ifdef _KERNEL
 
+struct thread;
+struct file;
 struct eventfd;
 
+/* Fixed at creation.  Concurrent writes may invoke callback in parallel. */
+struct eventfd_ops {
+	void	(*callback)(void *, eventfd_t);
+	void	(*release)(void *);
+};
+
 int eventfd_create_file(struct thread *td, struct file *fp, uint32_t initval,
-    int flags);
+    int flags, const struct eventfd_ops *ops, void *arg);
 struct eventfd *eventfd_get(struct file *fp);
 void eventfd_put(struct eventfd *efd);
 void eventfd_signal(struct eventfd *efd);
