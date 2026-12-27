@@ -24,7 +24,6 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  *
- * $FreeBSD: src/sys/dev/acpi_support/acpi_panasonic.c,v 1.15 2009/06/05 18:44:36 jkim
  */
 
 #include "opt_acpi.h"
@@ -62,6 +61,22 @@ ACPI_MODULE_NAME("Panasonic")
 #define	HKEY_LCD_BRIGHTNESS_BITS	4
 #define	HKEY_LCD_BRIGHTNESS_DIV		((1 << HKEY_LCD_BRIGHTNESS_BITS) - 1)
 
+/* HINF event codes, Fn+F1 through Fn+F10; bit 7 set on press */
+enum hkey_event {
+	HKEY_EVENT_LCD_BRIGHTNESS_DOWN = 1,
+	HKEY_EVENT_LCD_BRIGHTNESS_UP,
+	HKEY_EVENT_DISPLAY_SWITCH,
+	HKEY_EVENT_SOUND_MUTE,
+	HKEY_EVENT_VOLUME_DOWN,
+	HKEY_EVENT_VOLUME_UP,
+	HKEY_EVENT_SUSPEND,
+	HKEY_EVENT_CPU_BOOST,
+	HKEY_EVENT_BATTERY,
+	HKEY_EVENT_HIBERNATE,
+};
+#define	HKEY_EVENT_PRESSED	0x80
+#define	HKEY_EVENT_CODE		0x7f
+
 struct acpi_panasonic_softc {
 	device_t	dev;
 	ACPI_HANDLE	handle;
@@ -79,6 +94,7 @@ static int	acpi_panasonic_probe(device_t dev);
 static int	acpi_panasonic_attach(device_t dev);
 static int	acpi_panasonic_detach(device_t dev);
 static int	acpi_panasonic_shutdown(device_t dev);
+static void	acpi_panasonic_clear_rfkill(device_t dev);
 static int	acpi_panasonic_sysctl(SYSCTL_HANDLER_ARGS);
 static UINT64	acpi_panasonic_sinf(ACPI_HANDLE h, UINT64 index);
 static void	acpi_panasonic_sset(ACPI_HANDLE h, UINT64 index, UINT64 val);
@@ -172,6 +188,8 @@ acpi_panasonic_attach(device_t dev)
 		    sc, i, acpi_panasonic_sysctl, "I", "");
 	}
 
+	acpi_panasonic_clear_rfkill(dev);
+
 #if 0
 	/* Activate hotkeys */
 	status = AcpiEvaluateObject(sc->handle, "", NULL, NULL);
@@ -228,8 +246,33 @@ acpi_panasonic_shutdown(device_t dev)
 	/* Mute the main audio during reboot to prevent static burst to speaker. */
 	sc = device_get_softc(dev);
 	mute = 1;
+	ACPI_SERIAL_BEGIN(panasonic);
 	hkey_sound_mute(sc->handle, HKEY_SET, &mute);
+	ACPI_SERIAL_END(panasonic);
 	return (0);
+}
+
+static void
+acpi_panasonic_clear_rfkill(device_t dev)
+{
+	ACPI_HANDLE wlsw_handle;
+	ACPI_STATUS status;
+
+	/*
+	 * Call WLSW.SHRF to clear wireless RF_KILL on models that have it.
+	 * On FZ-Y1 and similar models, the EC latches RF_KILL on shutdown
+	 * and suspend, causing the wireless card to boot with hard block
+	 * enabled.  The SHRF method sets the EC state to deassert RF_KILL
+	 * GPIO on mini-PCIe pin 20 via SMI (ASRV call with function
+	 * 0x0F/0x03).
+	 */
+	status = AcpiGetHandle(NULL, "\\_SB.WLSW", &wlsw_handle);
+	if (ACPI_SUCCESS(status)) {
+		status = AcpiEvaluateObject(wlsw_handle, "SHRF", NULL, NULL);
+		if (ACPI_FAILURE(status) && bootverbose)
+			device_printf(dev, "WLSW.SHRF failed: %s\n",
+			    AcpiFormatException(status));
+	}
 }
 
 static int
@@ -300,18 +343,18 @@ acpi_panasonic_sset(ACPI_HANDLE h, UINT64 index, UINT64 val)
 }
 
 static int
-hkey_lcd_brightness_max(ACPI_HANDLE h, int op, UINT32 *val)
+hkey_lcd_brightness_limit(ACPI_HANDLE h, int op, UINT32 *val, int reg_ac,
+    int reg_dc)
 {
 	int reg;
 
 	ACPI_SERIAL_ASSERT(panasonic);
 	reg = (power_profile_get_state() == POWER_PROFILE_PERFORMANCE) ?
-	    HKEY_REG_LCD_BRIGHTNESS_MAX_AC : HKEY_REG_LCD_BRIGHTNESS_MAX_DC;
+	    reg_ac : reg_dc;
 
 	switch (op) {
 	case HKEY_SET:
 		return (EPERM);
-		break;
 	case HKEY_GET:
 		*val = acpi_panasonic_sinf(h, reg);
 		break;
@@ -320,25 +363,21 @@ hkey_lcd_brightness_max(ACPI_HANDLE h, int op, UINT32 *val)
 	return (0);
 }
 
+
+static int
+hkey_lcd_brightness_max(ACPI_HANDLE h, int op, UINT32 *val)
+{
+
+	return (hkey_lcd_brightness_limit(h, op, val,
+	    HKEY_REG_LCD_BRIGHTNESS_MAX_AC, HKEY_REG_LCD_BRIGHTNESS_MAX_DC));
+}
+
 static int
 hkey_lcd_brightness_min(ACPI_HANDLE h, int op, UINT32 *val)
 {
-	int reg;
 
-	ACPI_SERIAL_ASSERT(panasonic);
-	reg = (power_profile_get_state() == POWER_PROFILE_PERFORMANCE) ?
-	    HKEY_REG_LCD_BRIGHTNESS_MIN_AC : HKEY_REG_LCD_BRIGHTNESS_MIN_DC;
-
-	switch (op) {
-	case HKEY_SET:
-		return (EPERM);
-		break;
-	case HKEY_GET:
-		*val = acpi_panasonic_sinf(h, reg);
-		break;
-	}
-
-	return (0);
+	return (hkey_lcd_brightness_limit(h, op, val,
+	    HKEY_REG_LCD_BRIGHTNESS_MIN_AC, HKEY_REG_LCD_BRIGHTNESS_MIN_DC));
 }
 
 static int
@@ -409,10 +448,11 @@ acpi_panasonic_hkey_event(struct acpi_panasonic_softc *sc, ACPI_HANDLE h,
 	val = res->Integer.Value;
 #ifdef ACPI_PANASONIC_DEBUG
 	device_printf(sc->dev, "%s button Fn+F%d\n",
-		      (val & 0x80) ? "Pressed" : "Released",
-		      (int)(val & 0x7f));
+		      (val & HKEY_EVENT_PRESSED) ? "Pressed" : "Released",
+		      (int)(val & HKEY_EVENT_CODE));
 #endif
-	if ((val & 0x7f) > 0 && (val & 0x7f) < 11) {
+	if ((val & HKEY_EVENT_CODE) >= HKEY_EVENT_LCD_BRIGHTNESS_DOWN &&
+	    (val & HKEY_EVENT_CODE) <= HKEY_EVENT_HIBERNATE) {
 		*arg = val;
 		status = 0;
 	}
@@ -434,32 +474,23 @@ acpi_panasonic_hkey_action(struct acpi_panasonic_softc *sc, ACPI_HANDLE h,
 
 	ACPI_SERIAL_ASSERT(panasonic);
 	switch (key) {
-	case 1:
-		/* Decrease LCD brightness. */
+	case HKEY_EVENT_LCD_BRIGHTNESS_DOWN:
+	case HKEY_EVENT_LCD_BRIGHTNESS_UP:
 		hkey_lcd_brightness_max(h, HKEY_GET, &max);
 		hkey_lcd_brightness_min(h, HKEY_GET, &min);
 		hkey_lcd_brightness(h, HKEY_GET, &arg);
-		arg -= max / HKEY_LCD_BRIGHTNESS_DIV;
+		if (key == HKEY_EVENT_LCD_BRIGHTNESS_DOWN)
+			arg -= max / HKEY_LCD_BRIGHTNESS_DIV;
+		else
+			arg += max / HKEY_LCD_BRIGHTNESS_DIV;
 		if (arg < min)
 			arg = min;
 		else if (arg > max)
 			arg = max;
 		hkey_lcd_brightness(h, HKEY_SET, &arg);
 		break;
-	case 2:
-		/* Increase LCD brightness. */
-		hkey_lcd_brightness_max(h, HKEY_GET, &max);
-		hkey_lcd_brightness_min(h, HKEY_GET, &min);
-		hkey_lcd_brightness(h, HKEY_GET, &arg);
-		arg += max / HKEY_LCD_BRIGHTNESS_DIV;
-		if (arg < min)
-			arg = min;
-		else if (arg > max)
-			arg = max;
-		hkey_lcd_brightness(h, HKEY_SET, &arg);
-		break;
-	case 4:
-		/* Toggle sound mute. */
+
+	case HKEY_EVENT_SOUND_MUTE:
 		hkey_sound_mute(h, HKEY_GET, &arg);
 		if (arg)
 			arg = 0;
@@ -467,8 +498,7 @@ acpi_panasonic_hkey_action(struct acpi_panasonic_softc *sc, ACPI_HANDLE h,
 			arg = 1;
 		hkey_sound_mute(h, HKEY_SET, &arg);
 		break;
-	case 7:
-		/* Suspend. */
+	case HKEY_EVENT_SUSPEND:
 		acpi_event_sleep_button_sleep(acpi_sc);
 		break;
 	}
@@ -491,6 +521,10 @@ acpi_panasonic_notify(ACPI_HANDLE h, UINT32 notify, void *context)
 		}
 		ACPI_SERIAL_END(panasonic);
 		break;
+	case 0x81:
+		if (!bootverbose)
+			break;
+		/* FALLTHROUGH */
 	default:
 		device_printf(sc->dev, "unknown notify: %#x\n", notify);
 		break;
