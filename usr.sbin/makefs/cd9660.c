@@ -203,8 +203,6 @@ cd9660_set_defaults(iso9660_disk *diskStructure)
 
 	diskStructure->chrp_boot = 0;
 
-	diskStructure->include_padding_areas = 1;
-
 	/* Spec breaking functionality */
 	diskStructure->allow_deep_trees =
 	    diskStructure->allow_start_dot =
@@ -281,8 +279,8 @@ cd9660_prep_opts(fsinfo_t *fsopts)
 		    "Omit trailing periods in filenames"),
 		OPT_BOOL('\0', "allow-lowercase", allow_lowercase,
 		    "Allow lowercase characters in filenames"),
-		OPT_BOOL('\0', "no-trailing-padding", include_padding_areas,
-		    "Include padding areas"),
+		OPT_BOOL('\0', "no-trailing-padding", no_trailing_padding,
+		    "Do not pad the image"),
 
 		OPT_STR('A', "applicationid", "Application Identifier"),
 		OPT_STR('P', "publisher", "Publisher Identifier"),
@@ -603,7 +601,7 @@ cd9660_makefs(const char *image, const char *dir, fsnode *root,
 	 * Add padding sectors at the end
 	 * TODO: Clean this up and separate padding
 	 */
-	if (diskStructure->include_padding_areas)
+	if (!diskStructure->no_trailing_padding)
 		diskStructure->totalSectors += 150;
 
 	ret = cd9660_write_image(diskStructure, image);
