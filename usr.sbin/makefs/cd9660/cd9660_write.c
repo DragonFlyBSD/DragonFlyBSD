@@ -488,10 +488,7 @@ cd9660_write_rr(iso9660_disk *diskStructure, FILE *fd, cd9660node *writenode,
 				 * Point the offset to the start of this
 				 * record's CE area
 				 */
-				if (fseeko(fd, ((off_t)diskStructure->
-				    susp_continuation_area_start_sector *
-				    diskStructure->sectorSize)
-				    + writenode->susp_entry_ce_start,
+				if (fseeko(fd, writenode->susp_entry_ce_start,
 				    SEEK_SET) == -1)
 					err(1, "fseeko");
 				in_ca = 1;

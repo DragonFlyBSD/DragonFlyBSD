@@ -239,10 +239,6 @@ typedef struct _iso9660_disk {
 	int keep_bad_images;
 
 	/* SUSP options and variables */
-	int64_t susp_continuation_area_start_sector;
-	int64_t susp_continuation_area_size;
-	int64_t susp_continuation_area_current_free;
-
 	int rock_ridge_enabled;
 	/* Other Rock Ridge Variables */
 	char *rock_ridge_renamed_dir_name;

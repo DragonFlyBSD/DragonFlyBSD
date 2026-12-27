@@ -146,6 +146,8 @@ static int cd9660_convert_filename(iso9660_disk *, const char *, char *, size_t,
     int);
 static void cd9660_populate_dot_records(iso9660_disk *, cd9660node *);
 static int64_t cd9660_compute_offsets(iso9660_disk *, cd9660node *, int64_t);
+static int64_t cd9660_compute_file_offsets(iso9660_disk *, cd9660node *,
+    int64_t);
 #if 0
 static int cd9660_copy_stat_info(cd9660node *, cd9660node *, int);
 #endif
@@ -563,20 +565,21 @@ cd9660_makefs(const char *image, const char *dir, fsnode *root,
 
 	startoffset = diskStructure->sectorSize*diskStructure->dataFirstSector;
 
+	/*
+	 * All directories come first, then the files.  libarchive reads an
+	 * image in order: it has to know all names of a file, and where a
+	 * relocated directory belongs, before it gets to the file's data.
+	 */
 	totalSpace = cd9660_compute_offsets(diskStructure, real_root, startoffset);
+	totalSpace += cd9660_compute_file_offsets(diskStructure, real_root,
+	    startoffset + totalSpace);
 
 	diskStructure->totalSectors = diskStructure->dataFirstSector +
 		CD9660_BLOCKS(diskStructure->sectorSize, totalSpace);
 
 	/* Disabled until pass 1 is done */
-	if (diskStructure->rock_ridge_enabled) {
-		diskStructure->susp_continuation_area_start_sector =
-		    diskStructure->totalSectors;
-		diskStructure->totalSectors +=
-		    CD9660_BLOCKS(diskStructure->sectorSize,
-			diskStructure->susp_continuation_area_size);
+	if (diskStructure->rock_ridge_enabled)
 		cd9660_susp_finalize(diskStructure, diskStructure->rootNode);
-	}
 
 
 	cd9660_finalize_PVD(diskStructure);
@@ -1751,8 +1754,8 @@ cd9660_populate_dot_records(iso9660_disk *diskStructure, cd9660node *node)
 /*
  * @param struct cd9660node *node The node
  * @param int The offset (in bytes) - SHOULD align to the beginning of a sector
- * @returns int The total size of files and directory entries (should be
- *              a multiple of sector size)
+ * @returns int The total size of the directory entries and their
+ *              continuation areas (should be a multiple of sector size)
 */
 static int64_t
 cd9660_compute_offsets(iso9660_disk *diskStructure, cd9660node *node,
@@ -1766,7 +1769,6 @@ cd9660_compute_offsets(iso9660_disk *diskStructure, cd9660node *node,
 	int64_t used_bytes = 0;
 	int64_t current_sector_usage = 0;
 	cd9660node *child;
-	fsinode *inode;
 	int64_t r;
 
 	assert(node != NULL);
@@ -1817,6 +1819,25 @@ cd9660_compute_offsets(iso9660_disk *diskStructure, cd9660node *node,
 		 */
 		used_bytes += node->fileSectorsUsed * diskStructure->sectorSize;
 
+		/*
+		 * The continuation area comes right after the directory, as
+		 * libarchive needs the whole name of a subdirectory before it
+		 * gets there.  No entry may cross the end of a sector.
+		 */
+		TAILQ_FOREACH(child, &node->cn_children, cn_next_child) {
+			if (child->susp_entry_ce_length == 0)
+				continue;
+			if (used_bytes % diskStructure->sectorSize +
+			    child->susp_entry_ce_length >
+			    diskStructure->sectorSize) {
+				used_bytes = roundup(used_bytes,
+				    diskStructure->sectorSize);
+			}
+			child->susp_entry_ce_start = startOffset + used_bytes;
+			used_bytes += child->susp_entry_ce_length;
+		}
+		used_bytes = roundup(used_bytes, diskStructure->sectorSize);
+
 		for (child = TAILQ_NEXT(node->dot_dot_record, cn_next_child);
 		     child != NULL; child = TAILQ_NEXT(child, cn_next_child)) {
 			/* Directories need recursive call */
@@ -1833,14 +1854,33 @@ cd9660_compute_offsets(iso9660_disk *diskStructure, cd9660node *node,
 
 		/* Explicitly set the . and .. records */
 		cd9660_populate_dot_records(diskStructure, node);
+	}
 
-		/* Finally, do another iteration to write the file data*/
+	return used_bytes;
+}
+
+/*
+ * Set the extents of the files in a directory and in those below it.
+ * Returns the space that the files' data takes.
+ */
+static int64_t
+cd9660_compute_file_offsets(iso9660_disk *diskStructure, cd9660node *node,
+    int64_t startOffset)
+{
+	int64_t used_bytes = 0;
+	cd9660node *child;
+	fsinode *inode;
+
+	if (node->type & CD9660_TYPE_DIR) {
 		for (child = TAILQ_NEXT(node->dot_dot_record, cn_next_child);
 		     child != NULL;
 		     child = TAILQ_NEXT(child, cn_next_child)) {
-			/* Files need extent set */
-			if (S_ISDIR(child->node->type))
+			if (S_ISDIR(child->node->type)) {
+				used_bytes += cd9660_compute_file_offsets(
+				    diskStructure, child,
+				    used_bytes + startOffset);
 				continue;
+			}
 			child->fileRecordSize =
 			    cd9660_compute_record_size(diskStructure, child);
 
