@@ -346,6 +346,14 @@ DF602.0 {
     fdatasync;
 };
 
+DF608.0 {
+    eventfd_read;
+    eventfd_write;
+
+/*  SYSCALLS  */
+    eventfd;
+};
+
 DFprivate_1.0 {
     __fork;
 
@@ -393,6 +401,7 @@ DFprivate_1.0 {
     __sys_dup;
     __sys_dup2;
     __sys_eaccess;
+    __sys_eventfd;
     __sys_exec_sys_register;
     __sys_exec_sys_unregister;
     __sys_execve;
@@ -701,6 +710,7 @@ DFprivate_1.0 {
     _dup;
     _dup2;
     _eaccess;
+    _eventfd;
     _exec_sys_register;
     _exec_sys_unregister;
     _execve;
