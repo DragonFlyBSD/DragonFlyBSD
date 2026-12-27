@@ -233,7 +233,7 @@ typedef struct _iso9660_disk {
 	/* OPTIONS GO HERE */
 	int	isoLevel;
 
-	int include_padding_areas;
+	int no_trailing_padding;
 
 	int verbose_level;
 	int keep_bad_images;

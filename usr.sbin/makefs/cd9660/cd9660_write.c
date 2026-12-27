@@ -117,10 +117,20 @@ cd9660_write_image(iso9660_disk *diskStructure, const char* image)
 		cd9660_write_boot(diskStructure, fd);
 	}
 
-	/* Write padding bits. This is temporary */
-	memset(buf, 0, CD9660_SECTOR_SIZE);
-	cd9660_write_filedata(diskStructure, fd,
-	    diskStructure->totalSectors - 1, buf, 1);
+	if (diskStructure->no_trailing_padding) {
+		/* The last file may not fill its last sector */
+		if (fflush(fd) != 0 || ftruncate(fileno(fd),
+		    diskStructure->totalSectors *
+		    diskStructure->sectorSize) == -1) {
+			warn("%s: Error extending image", __func__);
+			goto cleanup_bad_image;
+		}
+	} else {
+		/* Write padding bits. This is temporary */
+		memset(buf, 0, CD9660_SECTOR_SIZE);
+		cd9660_write_filedata(diskStructure, fd,
+		    diskStructure->totalSectors - 1, buf, 1);
+	}
 
 	if (diskStructure->verbose_level > 0)
 		printf("Files written\n");
