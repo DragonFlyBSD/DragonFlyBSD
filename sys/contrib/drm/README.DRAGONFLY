@@ -1,0 +1,36 @@
+OpenBSD DRM 6.18.67
+===================
+
+Source          https://github.com/openbsd/src.git
+Revision        e8d6995b14cb9f7513866bf4bb63748b3cd2914b
+Directory       sys/dev/pci/drm
+Source tree     7f447fbb7d712d263fd97db7f09aca93a3f77747
+Vendor branch   vendor/DRM
+Vendor commit   2107fa780ee5aa3cd24346b4d8b7cf80287955aa
+Imported tree   7c17c6a158104b3d2ecbbb087d979b7ee315e346
+
+The source tree is the Git tree of the OpenBSD directory above.  The
+imported tree is the Git tree of sys/contrib/drm on vendor/DRM after
+removing the paths listed in README.DELETED.  Paths in that list are
+relative to the OpenBSD directory.  A trailing slash denotes an entire
+directory and its contents.
+
+To see local changes, run this from the root of the DragonFly tree:
+
+    git diff vendor/DRM HEAD -- sys/contrib/drm
+
+Updating the import
+-------------------
+
+Start with a fresh copy of the OpenBSD directory.  Review README.DELETED
+against the new revision and check for renamed files and new dependencies.
+Keep files.drm, inputs used to generate source files, and the upstream
+originals of files replaced by DragonFly code.
+
+On vendor/DRM, replace sys/contrib/drm with the selected files, keeping
+their contents and relative paths intact.  Record the OpenBSD revision,
+path and both tree IDs in the commit message as in c091b80e7c.  Keep
+DragonFly changes and both README files off the vendor branch.
+
+Merge vendor/DRM into the target branch, resolve any local changes and
+update README.DRAGONFLY and README.DELETED there after the merge.
