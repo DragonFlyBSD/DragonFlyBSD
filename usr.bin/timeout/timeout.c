@@ -343,6 +343,19 @@ main(int argc, char **argv)
 	if (sigprocmask(SIG_BLOCK, &allmask, &oldmask) == -1)
 		err(EXIT_FAILURE, "sigprocmask()");
 
+	memset(&sa, 0, sizeof(sa));
+	sigfillset(&sa.sa_mask);
+	sa.sa_handler = sig_handler;
+	sa.sa_flags = SA_RESTART;
+
+	/*
+	 * Catch SIGCHLD before the child can exit.  It is ignored by default,
+	 * and ignored signals are discarded even if they are blocked.  The
+	 * child gets the default back with execvp().
+	 */
+	if (sigaction(SIGCHLD, &sa, NULL) == -1)
+		err(EXIT_FAILURE, "sigaction(SIGCHLD)");
+
 	pid = fork();
 	if (pid == -1) {
 		err(EXIT_FAILURE, "fork()");
@@ -366,10 +379,6 @@ main(int argc, char **argv)
 	/* parent continues here */
 
 	/* Catch all signals in order to propagate them. */
-	memset(&sa, 0, sizeof(sa));
-	sigfillset(&sa.sa_mask);
-	sa.sa_handler = sig_handler;
-	sa.sa_flags = SA_RESTART;
 	for (sig = 1; sig < sys_nsig; sig++) {
 		if (sig == SIGKILL || sig == SIGSTOP || sig == SIGCONT ||
 		    sig == SIGTTIN || sig == SIGTTOU)
