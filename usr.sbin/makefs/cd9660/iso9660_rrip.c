@@ -483,133 +483,87 @@ cd9660_rrip_RE(struct ISO_SUSP_ATTRIBUTES *p, cd9660node *node __unused)
 	return 1;
 }
 
+/* Space for components in an SL entry, whose length is 255 at most */
+#define SL_COMPONENTS_MAX	250
+
+static struct ISO_SUSP_ATTRIBUTES *
+cd9660_new_SL(cd9660node *node)
+{
+	struct ISO_SUSP_ATTRIBUTES *sl;
+
+	sl = cd9660node_susp_create_node(SUSP_TYPE_RRIP,
+	    SUSP_ENTRY_RRIP_SL, "SL", SUSP_LOC_ENTRY);
+	sl->attr.rr_entry.SL.h.length[0] = 5;
+	sl->attr.rr_entry.SL.h.version[0] = 1;
+	sl->attr.rr_entry.SL.flags[0] = SL_FLAGS_NONE;
+	TAILQ_INSERT_TAIL(&node->head, sl, rr_ll);
+	return sl;
+}
+
+/*
+ * Add a component to the target of a symlink.  If it doesn't fit in the
+ * SL entry, continue it in a new one.  An entry can't end between two
+ * components, as libarchive wouldn't put a slash there.  So always leave
+ * room for the header of a component that continues.
+ */
+static struct ISO_SUSP_ATTRIBUTES *
+cd9660_add_SL_component(cd9660node *node, struct ISO_SUSP_ATTRIBUTES *sl,
+    int flags, const char *name, size_t len)
+{
+	u_char *component;
+	size_t used, n;
+
+	for (;;) {
+		used = sl->attr.rr_entry.SL.h.length[0] - 5;
+		component = &sl->attr.rr_entry.SL.component[used];
+		if (used + 2 + len <= SL_COMPONENTS_MAX - 2)
+			break;
+
+		n = MIN(len, SL_COMPONENTS_MAX - 2 - used);
+		component[0] = SL_FLAGS_CONTINUE;
+		component[1] = n;
+		memcpy(&component[2], name, n);
+		sl->attr.rr_entry.SL.h.length[0] += 2 + n;
+		sl->attr.rr_entry.SL.flags[0] = SL_FLAGS_CONTINUE;
+		name += n;
+		len -= n;
+		sl = cd9660_new_SL(node);
+	}
+	component[0] = flags;
+	component[1] = len;
+	memcpy(&component[2], name, len);
+	sl->attr.rr_entry.SL.h.length[0] += 2 + len;
+	return sl;
+}
+
 void
 cd9660_createSL(cd9660node *node)
 {
-	struct ISO_SUSP_ATTRIBUTES* current;
-	int path_count, dir_count, done, i, j, dir_copied;
-	char temp_cr[255];
-	char temp_sl[255]; /* used in copying continuation entry*/
-	char* sl_ptr;
+	struct ISO_SUSP_ATTRIBUTES *sl;
+	const char *name;
+	size_t len;
 
-	sl_ptr = node->node->symlink;
+	name = node->node->symlink;
+	sl = cd9660_new_SL(node);
+	if (*name == '/')
+		sl = cd9660_add_SL_component(node, sl, SL_FLAGS_ROOT, name, 0);
 
-	done = 0;
-	path_count = 0;
-	dir_count = 0;
-	dir_copied = 0;
-	current = cd9660node_susp_create_node(SUSP_TYPE_RRIP,
-	    SUSP_ENTRY_RRIP_SL, "SL", SUSP_LOC_ENTRY);
-
-	current->attr.rr_entry.SL.h.version[0] = 1;
-	current->attr.rr_entry.SL.flags[0] = SL_FLAGS_NONE;
-
-	if (*sl_ptr == '/') {
-		temp_cr[0] = SL_FLAGS_ROOT;
-		temp_cr[1] = 0;
-		memcpy(current->attr.rr_entry.SL.component + path_count,
-		    temp_cr, 2);
-		path_count += 2;
-		sl_ptr++;
-	}
-
-	for (i = 0; i < (dir_count + 2); i++)
-		temp_cr[i] = '\0';
-
-	while (!done) {
-		while ((*sl_ptr != '/') && (*sl_ptr != '\0')) {
-			dir_copied = 1;
-			if (*sl_ptr == '.') {
-				if ((*(sl_ptr + 1) == '/') || (*(sl_ptr + 1)
-				     == '\0')) {
-					temp_cr[0] = SL_FLAGS_CURRENT;
-					sl_ptr++;
-				} else if(*(sl_ptr + 1) == '.') {
-					if ((*(sl_ptr + 2) == '/') ||
-					    (*(sl_ptr + 2) == '\0')) {
-						temp_cr[0] = SL_FLAGS_PARENT;
-						sl_ptr += 2;
-					}
-				} else {
-					temp_cr[dir_count+2] = *sl_ptr;
-					sl_ptr++;
-					dir_count++;
-				}
-			} else {
-				temp_cr[dir_count + 2] = *sl_ptr;
-				sl_ptr++;
-				dir_count++;
-			}
-		}
-
-		if ((path_count + dir_count) >= 249) {
-			current->attr.rr_entry.SL.flags[0] |= SL_FLAGS_CONTINUE;
-
-			j = 0;
-
-			if (path_count <= 249) {
-				while(j != (249 - path_count)) {
-					temp_sl[j] = temp_cr[j];
-					j++;
-				}
-				temp_sl[0] = SL_FLAGS_CONTINUE;
-				temp_sl[1] = j - 2;
-				memcpy(
-				    current->attr.rr_entry.SL.component +
-					path_count,
-				    temp_sl, j);
-			}
-
-			path_count += j;
-			current->attr.rr_entry.SL.h.length[0] = path_count + 5;
-			TAILQ_INSERT_TAIL(&node->head, current, rr_ll);
-			current= cd9660node_susp_create_node(SUSP_TYPE_RRIP,
-			       SUSP_ENTRY_RRIP_SL, "SL", SUSP_LOC_ENTRY);
-			current->attr.rr_entry.SL.h.version[0] = 1;
-			current->attr.rr_entry.SL.flags[0] = SL_FLAGS_NONE;
-
-			path_count = 0;
-
-			if (dir_count > 2) {
-				while (j != dir_count + 2) {
-					current->attr.rr_entry.SL.component[
-					    path_count + 2] = temp_cr[j];
-					j++;
-					path_count++;
-				}
-				current->attr.rr_entry.SL.component[1]
-				    = path_count;
-				path_count+= 2;
-			} else {
-				while(j != dir_count) {
-					current->attr.rr_entry.SL.component[
-					    path_count+2] = temp_cr[j];
-					j++;
-					path_count++;
-				}
-			}
+	for (;;) {
+		name += strspn(name, "/");
+		if (*name == '\0')
+			break;
+		len = strcspn(name, "/");
+		if (len == 1 && name[0] == '.') {
+			sl = cd9660_add_SL_component(node, sl,
+			    SL_FLAGS_CURRENT, name, 0);
+		} else if (len == 2 && name[0] == '.' && name[1] == '.') {
+			sl = cd9660_add_SL_component(node, sl,
+			    SL_FLAGS_PARENT, name, 0);
 		} else {
-			if (dir_copied == 1) {
-				temp_cr[1] = dir_count;
-				memcpy(current->attr.rr_entry.SL.component +
-					path_count,
-				    temp_cr, dir_count + 2);
-				path_count += dir_count + 2;
-			}
+			sl = cd9660_add_SL_component(node, sl,
+			    SL_FLAGS_NONE, name, len);
 		}
-
-		if (*sl_ptr == '\0') {
-			done = 1;
-			current->attr.rr_entry.SL.h.length[0] = path_count + 5;
-			TAILQ_INSERT_TAIL(&node->head, current, rr_ll);
-		} else {
-			sl_ptr++;
-			dir_count = 0;
-			dir_copied = 0;
-			for(i = 0; i < 255; i++) {
-				temp_cr[i] = '\0';
-			}
-		}
+		name += len;
 	}
 }
 
