@@ -780,14 +780,13 @@ sys_socketpair(struct sysmsg *sysmsg, const struct socketpair_args *uap)
 	return (error);
 }
 
-int
-kern_sendmsg(int s, struct sockaddr *sa, struct uio *auio,
-	     struct mbuf *control, int flags, size_t *res)
+static int
+kern_sendmsg_fp(struct thread *td, int s, struct file *fp,
+	struct sockaddr *sa, struct uio *auio, struct mbuf *control, int flags,
+	size_t *res)
 {
-	struct thread *td = curthread;
 	struct lwp *lp = td->td_lwp;
 	struct proc *p = td->td_proc;
-	struct file *fp;
 	size_t len;
 	int error;
 	struct socket *so;
@@ -796,9 +795,6 @@ kern_sendmsg(int s, struct sockaddr *sa, struct uio *auio,
 	struct uio ktruio;
 #endif
 
-	error = holdsock(td, s, &fp);
-	if (error)
-		return (error);
 #ifdef KTRACE
 	if (KTRPOINT(td, KTR_GENIO)) {
 		int iovlen = auio->uio_iovcnt * sizeof (struct iovec);
@@ -835,8 +831,22 @@ kern_sendmsg(int s, struct sockaddr *sa, struct uio *auio,
 #endif
 	if (error == 0)
 		*res  = len - auio->uio_resid;
-	dropfp(td, s, fp);
+	return (error);
+}
 
+int
+kern_sendmsg(int s, struct sockaddr *sa, struct uio *auio,
+	     struct mbuf *control, int flags, size_t *res)
+{
+	struct thread *td = curthread;
+	struct file *fp;
+	int error;
+
+	error = holdsock(td, s, &fp);
+	if (error)
+		return (error);
+	error = kern_sendmsg_fp(td, s, fp, sa, auio, control, flags, res);
+	dropfp(td, s, fp);
 	return (error);
 }
 
@@ -881,15 +891,10 @@ sys_sendto(struct sysmsg *sysmsg, const struct sendto_args *uap)
 	return (error);
 }
 
-/*
- * sendmsg_args(int s, caddr_t msg, int flags)
- *
- * MPALMOSTSAFE
- */
-int
-sys_sendmsg(struct sysmsg *sysmsg, const struct sendmsg_args *uap)
+static int
+sendmsg_user(struct thread *td, int s, struct file *fp, const void *umsg,
+	int flags, size_t *res, bool *shortp)
 {
-	struct thread *td = curthread;
 	struct msghdr msg;
 	struct uio auio;
 	struct iovec aiov[UIO_SMALLIOV], *iov = NULL;
@@ -897,7 +902,9 @@ sys_sendmsg(struct sysmsg *sysmsg, const struct sendmsg_args *uap)
 	struct mbuf *control = NULL;
 	int error;
 
-	error = copyin(uap->msg, (caddr_t)&msg, sizeof(msg));
+	if (shortp != NULL)
+		*shortp = false;
+	error = copyin(umsg, (caddr_t)&msg, sizeof(msg));
 	if (error)
 		return (error);
 
@@ -908,7 +915,7 @@ sys_sendmsg(struct sysmsg *sysmsg, const struct sendmsg_args *uap)
 		error = getsockaddr(&sa, msg.msg_name, msg.msg_namelen);
 		if (error)
 			return (error);
-		if (!prison_remote_ip(curthread, sa)) {
+		if (!prison_remote_ip(td, sa)) {
 			kfree(sa, M_SONAME);
 			return EAFNOSUPPORT;
 		}
@@ -947,8 +954,9 @@ sys_sendmsg(struct sysmsg *sysmsg, const struct sendmsg_args *uap)
 		}
 	}
 
-	error = kern_sendmsg(uap->s, sa, &auio, control, uap->flags,
-			     &sysmsg->sysmsg_szresult);
+	error = kern_sendmsg_fp(td, s, fp, sa, &auio, control, flags, res);
+	if (error == 0 && shortp != NULL)
+		*shortp = (auio.uio_resid != 0);
 
 cleanup:
 	iovec_free(&iov, aiov);
@@ -959,16 +967,83 @@ cleanup2:
 }
 
 /*
+ * sendmsg_args(int s, caddr_t msg, int flags)
+ *
+ * MPALMOSTSAFE
+ */
+int
+sys_sendmsg(struct sysmsg *sysmsg, const struct sendmsg_args *uap)
+{
+	struct thread *td = curthread;
+	struct file *fp;
+	int error;
+
+	error = holdsock(td, uap->s, &fp);
+	if (error)
+		return (error);
+	error = sendmsg_user(td, uap->s, fp, uap->msg, uap->flags,
+			     &sysmsg->sysmsg_szresult, NULL);
+	dropfp(td, uap->s, fp);
+	return (error);
+}
+
+/*
+ * sendmmsg_args(int s, struct mmsghdr *mmsg, unsigned int vlen, int flags)
+ *
+ * MPALMOSTSAFE
+ */
+int
+sys_sendmmsg(struct sysmsg *sysmsg, const struct sendmmsg_args *uap)
+{
+	struct thread *td = curthread;
+	struct file *fp;
+	unsigned int vlen, dgrams, msglen;
+	size_t retsnd;
+	bool short_send;
+	int error;
+
+	vlen = uap->vlen;
+	if (vlen > UIO_MAXIOV)
+		vlen = UIO_MAXIOV;
+
+	error = holdsock(td, uap->s, &fp);
+	if (error)
+		return (error);
+
+	error = 0;
+	for (dgrams = 0; dgrams < vlen; ) {
+		error = sendmsg_user(td, uap->s, fp,
+				     &uap->mmsg[dgrams].msg_hdr, uap->flags,
+				     &retsnd, &short_send);
+		if (error)
+			break;
+		msglen = (unsigned int)retsnd;
+		error = copyout(&msglen, &uap->mmsg[dgrams].msg_len,
+				sizeof(msglen));
+		if (error)
+			break;
+		dgrams++;
+		lwkt_user_yield();
+		if (short_send)
+			break;
+	}
+	dropfp(td, uap->s, fp);
+	if (error && dgrams > 0)
+		error = 0;
+	sysmsg->sysmsg_result = dgrams;
+	return (error);
+}
+
+/*
  * kern_recvmsg() takes a handle to sa and control.  If the handle is non-
  * null, it returns a dynamically allocated struct sockaddr and an mbuf.
  * Don't forget to FREE() and m_free() these if they are returned.
  */
-int
-kern_recvmsg(int s, struct sockaddr **sa, struct uio *auio,
-	     struct mbuf **control, int *flags, size_t *res)
+static int
+kern_recvmsg_fp(struct thread *td, int s, struct file *fp,
+	struct sockaddr **sa, struct uio *auio, struct mbuf **control,
+	int *flags, size_t *res)
 {
-	struct thread *td = curthread;
-	struct file *fp;
 	size_t len;
 	int error;
 	int lflags;
@@ -978,9 +1053,6 @@ kern_recvmsg(int s, struct sockaddr **sa, struct uio *auio,
 	struct uio ktruio;
 #endif
 
-	error = holdsock(td, s, &fp);
-	if (error)
-		return (error);
 #ifdef KTRACE
 	if (KTRPOINT(td, KTR_GENIO)) {
 		int iovlen = auio->uio_iovcnt * sizeof (struct iovec);
@@ -1022,8 +1094,22 @@ kern_recvmsg(int s, struct sockaddr **sa, struct uio *auio,
 #endif
 	if (error == 0)
 		*res = len - auio->uio_resid;
-	dropfp(td, s, fp);
+	return (error);
+}
 
+int
+kern_recvmsg(int s, struct sockaddr **sa, struct uio *auio,
+	     struct mbuf **control, int *flags, size_t *res)
+{
+	struct thread *td = curthread;
+	struct file *fp;
+	int error;
+
+	error = holdsock(td, s, &fp);
+	if (error)
+		return (error);
+	error = kern_recvmsg_fp(td, s, fp, sa, auio, control, flags, res);
+	dropfp(td, s, fp);
 	return (error);
 }
 
@@ -1086,15 +1172,10 @@ sys_recvfrom(struct sysmsg *sysmsg, const struct recvfrom_args *uap)
 	return (error);
 }
 
-/*
- * recvmsg_args(int s, struct msghdr *msg, int flags)
- *
- * MPALMOSTSAFE
- */
-int
-sys_recvmsg(struct sysmsg *sysmsg, const struct recvmsg_args *uap)
+static int
+recvmsg_user(struct thread *td, int s, struct file *fp, struct msghdr *umsg,
+	int flags, size_t *res, int *outflags, int stripflags)
 {
-	struct thread *td = curthread;
 	struct msghdr msg;
 	struct uio auio;
 	struct iovec aiov[UIO_SMALLIOV], *iov = NULL;
@@ -1102,12 +1183,12 @@ sys_recvmsg(struct sysmsg *sysmsg, const struct recvmsg_args *uap)
 	struct sockaddr *sa = NULL;
 	caddr_t ctlbuf;
 	socklen_t *ufromlenp, *ucontrollenp;
-	int error, fromlen, controllen, len, flags, *uflagsp;
+	int error, fromlen, controllen, len, *uflagsp;
 
 	/*
 	 * This copyin handles everything except the iovec.
 	 */
-	error = copyin(uap->msg, &msg, sizeof(msg));
+	error = copyin(umsg, &msg, sizeof(msg));
 	if (error)
 		return (error);
 
@@ -1116,11 +1197,11 @@ sys_recvmsg(struct sysmsg *sysmsg, const struct recvmsg_args *uap)
 	if (msg.msg_control && msg.msg_controllen < 0)
 		return (EINVAL);
 
-	ufromlenp = (socklen_t *)((caddr_t)uap->msg + offsetof(struct msghdr,
+	ufromlenp = (socklen_t *)((caddr_t)umsg + offsetof(struct msghdr,
 		    msg_namelen));
-	ucontrollenp = (socklen_t *)((caddr_t)uap->msg + offsetof(struct msghdr,
+	ucontrollenp = (socklen_t *)((caddr_t)umsg + offsetof(struct msghdr,
 		       msg_controllen));
-	uflagsp = (int *)((caddr_t)uap->msg + offsetof(struct msghdr,
+	uflagsp = (int *)((caddr_t)umsg + offsetof(struct msghdr,
 							msg_flags));
 
 	/*
@@ -1137,12 +1218,10 @@ sys_recvmsg(struct sysmsg *sysmsg, const struct recvmsg_args *uap)
 	auio.uio_rw = UIO_READ;
 	auio.uio_td = td;
 
-	flags = uap->flags;
-
-	error = kern_recvmsg(uap->s,
+	error = kern_recvmsg_fp(td, s, fp,
 			     (msg.msg_name ? &sa : NULL), &auio,
 			     (msg.msg_control ? &control : NULL), &flags,
-			     &sysmsg->sysmsg_szresult);
+			     res);
 
 	/*
 	 * Conditionally copyout the name and populate the namelen field.
@@ -1151,7 +1230,7 @@ sys_recvmsg(struct sysmsg *sysmsg, const struct recvmsg_args *uap)
 		/* note: sa may still be NULL */
 		if (sa != NULL) {
 			fromlen = MIN(msg.msg_namelen, sa->sa_len);
-			prison_local_ip(curthread, sa);
+			prison_local_ip(td, sa);
 			error = copyout(sa, msg.msg_name, fromlen);
 		} else {
 			fromlen = 0;
@@ -1192,8 +1271,12 @@ sys_recvmsg(struct sysmsg *sysmsg, const struct recvmsg_args *uap)
 		    sizeof(*ucontrollenp));
 	}
 
-	if (error == 0)
+	if (error == 0) {
+		flags &= ~stripflags;
 		error = copyout(&flags, uflagsp, sizeof(*uflagsp));
+		if (error == 0 && outflags != NULL)
+			*outflags = flags;
+	}
 
 cleanup:
 	if (sa)
@@ -1201,6 +1284,176 @@ cleanup:
 	iovec_free(&iov, aiov);
 	if (control)
 		m_freem(control);
+	return (error);
+}
+
+static void
+recvmmsg_record_error(struct socket *so, int error)
+{
+	so->so_error = error;
+}
+
+/*
+ * recvmsg_args(int s, struct msghdr *msg, int flags)
+ *
+ * MPALMOSTSAFE
+ */
+int
+sys_recvmsg(struct sysmsg *sysmsg, const struct recvmsg_args *uap)
+{
+	struct thread *td = curthread;
+	struct file *fp;
+	int error;
+
+	error = holdsock(td, uap->s, &fp);
+	if (error)
+		return (error);
+	error = recvmsg_user(td, uap->s, fp, uap->msg, uap->flags,
+			     &sysmsg->sysmsg_szresult, NULL, 0);
+	dropfp(td, uap->s, fp);
+	return (error);
+}
+
+/*
+ * recvmmsg_args(int s, struct mmsghdr *mmsg, unsigned int vlen, int flags,
+ *		 const struct timespec *timeout)
+ *
+ * MPALMOSTSAFE
+ */
+int
+sys_recvmmsg(struct sysmsg *sysmsg, const struct recvmmsg_args *uap)
+{
+	struct thread *td = curthread;
+	struct timespec ts, start, now, elapsed, remaining;
+	struct file *fp;
+	struct socket *so;
+	unsigned int vlen, dgrams, msglen;
+	size_t retrec;
+	int error, flags, recv_flags, outflags, store_error, stripflags;
+	bool have_timeout, timeout_zero, timeout_zero_empty;
+	bool nonblock, internal_nb;
+
+	flags = uap->flags;
+	have_timeout = (uap->timeout != NULL);
+	timeout_zero = false;
+	if (have_timeout) {
+		error = copyin(uap->timeout, &ts, sizeof(ts));
+		if (error)
+			return (error);
+		if (ts.tv_sec < 0 || ts.tv_nsec < 0 ||
+		    ts.tv_nsec >= 1000000000L)
+			return (EINVAL);
+		if (ts.tv_sec == 0 && ts.tv_nsec == 0)
+			timeout_zero = true;
+		nanouptime(&start);
+	}
+
+	error = holdsock(td, uap->s, &fp);
+	if (error)
+		return (error);
+	so = (struct socket *)fp->f_data;
+	nonblock = (fp->f_flag & FNONBLOCK) != 0;
+
+	vlen = uap->vlen;
+	if (vlen > UIO_MAXIOV)
+		vlen = UIO_MAXIOV;
+	if (vlen == 0) {
+		dropfp(td, uap->s, fp);
+		sysmsg->sysmsg_result = 0;
+		return (0);
+	}
+
+	timeout_zero_empty = false;
+	if (timeout_zero) {
+		if (!nonblock &&
+		    (flags & (MSG_DONTWAIT | MSG_FNONBLOCKING)) == 0) {
+			flags |= MSG_DONTWAIT;
+			timeout_zero_empty = true;
+		}
+		have_timeout = false;
+	}
+
+	error = 0;
+	store_error = 0;
+	for (dgrams = 0; dgrams < vlen; ) {
+		internal_nb = false;
+		if (have_timeout && !nonblock &&
+		    (flags & (MSG_DONTWAIT | MSG_FNONBLOCKING)) == 0) {
+			internal_nb = true;
+		}
+		recv_flags = flags & ~MSG_WAITFORONE;
+		stripflags = 0;
+		if (internal_nb) {
+			recv_flags |= MSG_FNONBLOCKING;
+			stripflags = MSG_FNONBLOCKING;
+		}
+		outflags = 0;
+		store_error = 0;
+		error = recvmsg_user(td, uap->s, fp,
+				     &uap->mmsg[dgrams].msg_hdr,
+				     recv_flags, &retrec, &outflags,
+				     stripflags);
+		if (error) {
+			if (internal_nb && error == EWOULDBLOCK) {
+				nanouptime(&now);
+				timespecsub(&now, &start, &elapsed);
+				if (elapsed.tv_sec < 0)
+					timespecclear(&elapsed);
+				if (timespeccmp(&elapsed, &ts, >=)) {
+					error = 0;
+					break;
+				}
+				timespecsub(&ts, &elapsed, &remaining);
+				if (remaining.tv_sec == 0 &&
+				    remaining.tv_nsec == 0) {
+					error = 0;
+					break;
+				}
+				lwkt_gettoken(&so->so_rcv.ssb_token);
+				if (!soreadable(so) || (flags & MSG_WAITALL))
+					error = ssb_wait_timo(&so->so_rcv,
+							tstohz_high(&remaining));
+				else
+					error = 0;
+				lwkt_reltoken(&so->so_rcv.ssb_token);
+				if (error == EWOULDBLOCK) {
+					error = 0;
+					break;
+				}
+				if (error)
+					break;
+				continue;
+			}
+			if (error != EWOULDBLOCK)
+				store_error = 1;
+			break;
+		}
+		msglen = (unsigned int)retrec;
+		error = copyout(&msglen, &uap->mmsg[dgrams].msg_len,
+				sizeof(msglen));
+		if (error)
+			break;
+		dgrams++;
+		lwkt_user_yield();
+		if (flags & MSG_WAITFORONE)
+			flags |= MSG_DONTWAIT;
+		if (outflags & MSG_OOB)
+			break;
+	}
+
+	if (have_timeout && error == ERESTART)
+		error = EINTR;
+	if (error && dgrams > 0) {
+		if (store_error && error != EWOULDBLOCK &&
+		    error != EINTR && error != ERESTART && error != EFAULT &&
+		    error != EINVAL && error != EMSGSIZE)
+			recvmmsg_record_error(so, error);
+		error = 0;
+	}
+	if (error == EWOULDBLOCK && dgrams == 0 && timeout_zero_empty)
+		error = 0;
+	dropfp(td, uap->s, fp);
+	sysmsg->sysmsg_result = dgrams;
 	return (error);
 }
 

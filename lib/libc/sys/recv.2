@@ -28,13 +28,14 @@
 .\"     @(#)recv.2	8.3 (Berkeley) 2/21/94
 .\" $FreeBSD: src/lib/libc/sys/recv.2,v 1.8.2.8 2001/12/14 18:34:01 ru Exp $
 .\"
-.Dd July 3, 2025
+.Dd December 25, 2026
 .Dt RECV 2
 .Os
 .Sh NAME
 .Nm recv ,
 .Nm recvfrom ,
-.Nm recvmsg
+.Nm recvmsg ,
+.Nm recvmmsg
 .Nd receive a message from a socket
 .Sh LIBRARY
 .Lb libc
@@ -47,6 +48,8 @@
 .Fn recvfrom "int s" "void *buf" "size_t len" "int flags" "struct sockaddr *from" "socklen_t *fromlen"
 .Ft ssize_t
 .Fn recvmsg "int s" "struct msghdr *msg" "int flags"
+.Ft int
+.Fn recvmmsg "int s" "struct mmsghdr *mmsg" "unsigned int vlen" "int flags" "const struct timespec *timeout"
 .Sh DESCRIPTION
 The
 .Fn recvfrom
@@ -84,8 +87,12 @@ null pointer passed as its
 .Fa from
 argument.
 .Pp
-All three routines return the length of the message on successful
-completion.
+The
+.Fn recv ,
+.Fn recvfrom
+and
+.Fn recvmsg
+calls return the length of the message on successful completion.
 If a message is too long to fit in the supplied buffer,
 excess bytes may be discarded depending on the type of socket
 the message is received from (see
@@ -128,6 +135,8 @@ one or more of the values:
 .It Dv MSG_DONTWAIT Ta do not block
 .It Dv MSG_CMSG_CLOEXEC Ta set received fds close-on-exec
 .It Dv MSG_CMSG_CLOFORK Ta set received fds close-on-fork
+.It Dv MSG_WAITFORONE Ta do not block after first message
+.Pq Fn recvmmsg
 .El
 .Pp
 The
@@ -278,11 +287,46 @@ control data were discarded due to lack of space in the buffer
 for ancillary data.
 .Dv MSG_OOB
 is returned to indicate that expedited or out-of-band data were received.
+.Pp
+The
+.Fn recvmmsg
+system call receives up to
+.Fa vlen
+messages, but at most 1024, into the array
+.Fa mmsg .
+Its elements have the following form, as defined in
+.In sys/socket.h :
+.Bd -literal
+struct mmsghdr {
+	struct msghdr	msg_hdr;	/* message header */
+	unsigned int	msg_len;	/* number of bytes transferred */
+};
+.Ed
+.Pp
+Each message is received as by
+.Fn recvmsg .
+If
+.Fa timeout
+is not a null pointer, it specifies the maximum interval to wait for
+messages, measured from the start of the call.
+It has no effect if the socket is non-blocking or
+.Dv MSG_DONTWAIT
+is set.
 .Sh RETURN VALUES
 Upon successful completion the number of bytes which were received is
-returned.  Otherwise -1 is returned and the global variable
+returned.
+.Fn recvmmsg
+returns the number of messages received instead, which is 0 if
+.Fa timeout
+expired before a message arrived.
+Otherwise -1 is returned and the global variable
 .Va errno
 is set to indicate the error.
+.Pp
+If an error occurs after
+.Fn recvmmsg
+has received at least one message, the number of messages is returned.
+A socket error is then returned by the next call.
 .Sh ERRORS
 The calls fail if:
 .Bl -tag -width Er
@@ -310,6 +354,11 @@ and the timeout expired before data were received.
 .It Bq Er EINTR
 The receive was interrupted by delivery of a signal before
 any data were available.
+.It Bq Er EINVAL
+The
+.Fa timeout
+argument specified a negative value or a nanosecond value of
+1000 million or more.
 .It Bq Er EFAULT
 The receive buffer pointer(s) point outside the process's
 address space.
@@ -319,6 +368,7 @@ address space.
 .Xr getsockopt 2 ,
 .Xr read 2 ,
 .Xr select 2 ,
+.Xr send 2 ,
 .Xr socket 2 ,
 .Xr unix 4
 .Sh HISTORY
@@ -326,3 +376,8 @@ The
 .Fn recv
 function appeared in
 .Bx 4.2 .
+.Pp
+The
+.Fn recvmmsg
+system call appeared in Linux 2.6.33 and
+.Dx 6.7 .

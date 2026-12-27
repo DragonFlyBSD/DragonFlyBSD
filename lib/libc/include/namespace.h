@@ -212,6 +212,7 @@
 #define		read				_read
 #define		readv				_readv
 #define		recvfrom			_recvfrom
+#define		recvmmsg			_recvmmsg
 #define		recvmsg				_recvmsg
 #define		select				_select
 #define		sem_close			_sem_close
@@ -224,6 +225,7 @@
 #define		sem_trywait			_sem_trywait
 #define		sem_unlink			_sem_unlink
 #define		sem_wait			_sem_wait
+#define		sendmmsg			_sendmmsg
 #define		sendmsg				_sendmsg
 #define		sendto				_sendto
 #define		setsockopt			_setsockopt

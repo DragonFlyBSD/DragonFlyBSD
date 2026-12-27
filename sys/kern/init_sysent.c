@@ -570,4 +570,6 @@ struct sysent sysent[] = {
 	{ AS(posix_fallocate_args), 4, (sy_call_t *)sys_posix_fallocate },	/* 553 = posix_fallocate */
 	{ AS(fdatasync_args), 4, (sy_call_t *)sys_fdatasync },	/* 554 = fdatasync */
 	{ AS(futimesat_args), 4, (sy_call_t *)sys_futimesat },	/* 555 = futimesat */
+	{ AS(recvmmsg_args), 4, (sy_call_t *)sys_recvmmsg },	/* 556 = recvmmsg */
+	{ AS(sendmmsg_args), 4, (sy_call_t *)sys_sendmmsg },	/* 557 = sendmmsg */
 };

@@ -7,6 +7,8 @@ io/select_2/select_2			userland	defaults
 io/select_3/select_3			userland	defaults
 io/select_4/select_4			userland	defaults
 io/sendfd_1/sendfd_1			userland	timeout=20
+io/sendmmsg_1/sendmmsg_1			userland	timeout=60
+io/recvmmsg_1/recvmmsg_1			userland	timeout=60
 
 mem/mmap_madvise_1/mmap_madvise_1	userland	defaults
 mem/mmap_1/mmap_1			userland	timeout=300		200000

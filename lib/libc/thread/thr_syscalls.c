@@ -111,10 +111,13 @@ extern int	__sys_ppoll(struct pollfd *, unsigned, const struct timespec *,
 			const sigset_t *);
 extern ssize_t	__sys_recv(int, void *, size_t, int);
 extern ssize_t	__sys_recvfrom(int, void *, size_t, int, struct sockaddr *, socklen_t *);
+extern int	__sys_recvmmsg(int, struct mmsghdr *, unsigned int, int,
+			const struct timespec *);
 extern ssize_t	__sys_recvmsg(int, struct msghdr *, int);
 extern int	__sys_select(int, fd_set *, fd_set *, fd_set *, struct timeval *);
 extern int	__sys_sendfile(int, int, off_t, size_t, struct sf_hdtr *,
 			off_t *, int);
+extern int	__sys_sendmmsg(int, struct mmsghdr *, unsigned int, int);
 extern ssize_t	__sys_sendmsg(int, const struct msghdr *, int);
 extern ssize_t	__sys_sendto(int, const void *,size_t, int, const struct sockaddr *, socklen_t);
 extern ssize_t	__sys_readv(int, const struct iovec *, int);
@@ -141,8 +144,11 @@ int	__ppoll(struct pollfd *, unsigned int, const struct timespec *,
 ssize_t	__read(int, void *buf, size_t);
 ssize_t	__readv(int, const struct iovec *, int);
 ssize_t	__recvfrom(int, void *, size_t, int f, struct sockaddr *, socklen_t *);
+int	__recvmmsg(int, struct mmsghdr *, unsigned int, int,
+		const struct timespec *);
 ssize_t	__recvmsg(int, struct msghdr *, int);
 int	__select(int, fd_set *, fd_set *, fd_set *, struct timeval *);
+int	__sendmmsg(int, struct mmsghdr *, unsigned int, int);
 ssize_t	__sendmsg(int, const struct msghdr *, int);
 ssize_t	__sendto(int, const void *, size_t, int,
 		const struct sockaddr *, socklen_t);
@@ -558,6 +564,22 @@ __recvfrom(int s, void *b, size_t l, int f, struct sockaddr *from,
 
 __strong_reference(__recvfrom, recvfrom);
 
+int
+__recvmmsg(int s, struct mmsghdr *m, unsigned int vlen, int f,
+    const struct timespec *timeout)
+{
+	pthread_t curthread = tls_get_curthread();
+	int oldcancel;
+	int ret;
+
+	oldcancel = _thr_cancel_enter(curthread);
+	ret = __sys_recvmmsg(s, m, vlen, f, timeout);
+	_thr_cancel_leave(curthread, oldcancel);
+	return (ret);
+}
+
+__strong_reference(__recvmmsg, recvmmsg);
+
 ssize_t
 __recvmsg(int s, struct msghdr *m, int f)
 {
@@ -603,6 +625,21 @@ __sendmsg(int s, const struct msghdr *m, int f)
 }
 
 __strong_reference(__sendmsg, sendmsg);
+
+int
+__sendmmsg(int s, struct mmsghdr *m, unsigned int vlen, int f)
+{
+	pthread_t curthread = tls_get_curthread();
+	int oldcancel;
+	int ret;
+
+	oldcancel = _thr_cancel_enter(curthread);
+	ret = __sys_sendmmsg(s, m, vlen, f);
+	_thr_cancel_leave(curthread, oldcancel);
+	return (ret);
+}
+
+__strong_reference(__sendmmsg, sendmmsg);
 
 ssize_t
 __sendto(int s, const void *m, size_t l, int f, const struct sockaddr *t,

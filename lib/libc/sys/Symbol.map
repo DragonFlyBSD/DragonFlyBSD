@@ -346,6 +346,12 @@ DF602.0 {
     fdatasync;
 };
 
+DF608.0 {
+/*  SYSCALLS  */
+    recvmmsg;
+    sendmmsg;
+};
+
 DFprivate_1.0 {
     __fork;
 
@@ -560,6 +566,7 @@ DFprivate_1.0 {
     __sys_readv;
     __sys_reboot;
     __sys_recvfrom;
+    __sys_recvmmsg;
     __sys_recvmsg;
     __sys_rename;
     __sys_renameat;
@@ -579,6 +586,7 @@ DFprivate_1.0 {
     __sys_semget;
     __sys_semop;
     __sys_sendfile;
+    __sys_sendmmsg;
     __sys_sendmsg;
     __sys_sendto;
     __sys_set_tls_area;
@@ -868,6 +876,7 @@ DFprivate_1.0 {
     _readv;
     _reboot;
     _recvfrom;
+    _recvmmsg;
     _recvmsg;
     _rename;
     _renameat;
@@ -887,6 +896,7 @@ DFprivate_1.0 {
     _semget;
     _semop;
     _sendfile;
+    _sendmmsg;
     _sendmsg;
     _sendto;
     _set_tls_area;

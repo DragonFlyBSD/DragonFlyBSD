@@ -418,6 +418,7 @@ int	ssb_reserve (struct signalsockbuf *ssb, u_long cc, struct socket *so,
 		   struct rlimit *rl);
 void	ssbtoxsockbuf (struct signalsockbuf *sb, struct xsockbuf *xsb);
 int	ssb_wait (struct signalsockbuf *sb);
+int	ssb_wait_timo (struct signalsockbuf *sb, int timo);
 int	_ssb_lock (struct signalsockbuf *sb);
 
 void	soabort_async (struct socket *so, boolean_t clr_head);

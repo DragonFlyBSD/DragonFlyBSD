@@ -193,6 +193,7 @@
 #undef		read
 #undef		readv
 #undef		recvfrom
+#undef		recvmmsg
 #undef		recvmsg
 #undef		select
 #undef		sem_close
@@ -205,6 +206,7 @@
 #undef		sem_trywait
 #undef		sem_unlink
 #undef		sem_wait
+#undef		sendmmsg
 #undef		sendmsg
 #undef		sendto
 #undef		setsockopt

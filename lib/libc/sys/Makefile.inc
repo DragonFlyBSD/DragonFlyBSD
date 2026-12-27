@@ -179,6 +179,7 @@ MLINKS+=read.2 extpread.2 \
 	read.2 readv.2
 MLINKS+=readlink.2 readlinkat.2
 MLINKS+=recv.2 recvfrom.2 \
+	recv.2 recvmmsg.2 \
 	recv.2 recvmsg.2
 MLINKS+=rename.2 renameat.2
 MLINKS+=rtprio.2 lwp_rtprio.2
@@ -203,7 +204,8 @@ MLINKS+=select.2 FD_CLR.2 \
 MLINKS+=semctl.2 semctl.3
 MLINKS+=semget.2 semget.3
 MLINKS+=semop.2 semop.3
-MLINKS+=send.2 sendmsg.2 \
+MLINKS+=send.2 sendmmsg.2 \
+	send.2 sendmsg.2 \
 	send.2 sendto.2
 MLINKS+=setpgid.2 setpgrp.3
 MLINKS+=setresuid.2 getresgid.2 \

@@ -371,6 +371,13 @@ struct msghdr {
 	int		 msg_flags;		/* flags on received message */
 };
 
+#if __BSD_VISIBLE
+struct mmsghdr {
+	struct msghdr	msg_hdr;		/* message header */
+	unsigned int	msg_len;		/* number of bytes transferred */
+};
+#endif
+
 #define	MSG_OOB		0x00000001	/* process out-of-band data */
 #define	MSG_PEEK	0x00000002	/* peek at incoming message */
 #define	MSG_DONTROUTE	0x00000004	/* send without using routing tables */
@@ -389,7 +396,7 @@ struct msghdr {
 #define	MSG_CMSG_CLOEXEC 0x00001000	/* make received fds close-on-exec */
 #define	MSG_CMSG_CLOFORK 0x00002000	/* make received fds close-on-fork */
 /* 0x2000 unused */
-/* 0x4000 unused */
+#define	MSG_WAITFORONE	0x00004000	/* nonblocking after one message */
 /* 0x8000 unused */
 /*
  * These override FIONBIO.  MSG_FNONBLOCKING is functionally equivalent to
@@ -530,7 +537,11 @@ int	accept4(int, struct sockaddr *, socklen_t *, int);
 int	extaccept(int, int, struct sockaddr *, socklen_t *);
 int	extconnect(int, int, struct sockaddr *, socklen_t);
 void	pfctlinput(int, struct sockaddr *);
+struct timespec;
+int	recvmmsg(int, struct mmsghdr *, unsigned int, int,
+	    const struct timespec *);
 int	sendfile(int, int, off_t, size_t, struct sf_hdtr *, off_t *, int);
+int	sendmmsg(int, struct mmsghdr *, unsigned int, int);
 #endif
 __END_DECLS
 
