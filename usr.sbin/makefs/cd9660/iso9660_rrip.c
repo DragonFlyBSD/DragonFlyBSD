@@ -105,9 +105,6 @@ cd9660_susp_finalize(iso9660_disk *diskStructure, cd9660node *node)
 
 	assert(node != NULL);
 
-	if (node == diskStructure->rootNode)
-		diskStructure->susp_continuation_area_current_free = 0;
-
 	if ((r = cd9660_susp_finalize_node(diskStructure, node)) < 0)
 		return r;
 	if ((r = cd9660_rrip_finalize_node(node)) < 0)
@@ -138,28 +135,15 @@ cd9660_susp_finalize_node(iso9660_disk *diskStructure, cd9660node *node)
 {
 	struct ISO_SUSP_ATTRIBUTES *t;
 
-	/* Handle CE counters */
-	if (node->susp_entry_ce_length > 0) {
-		node->susp_entry_ce_start =
-		    diskStructure->susp_continuation_area_current_free;
-		diskStructure->susp_continuation_area_current_free +=
-		    node->susp_entry_ce_length;
-	}
-
 	TAILQ_FOREACH(t, &node->head, rr_ll) {
 		if (t->susp_type != SUSP_TYPE_SUSP ||
 		    t->entry_type != SUSP_ENTRY_SUSP_CE)
 			continue;
 		cd9660_bothendian_dword(
-			diskStructure->
-			  susp_continuation_area_start_sector,
+			node->susp_entry_ce_start / diskStructure->sectorSize,
 			t->attr.su_entry.CE.ca_sector);
-
 		cd9660_bothendian_dword(
-			diskStructure->
-			  susp_continuation_area_start_sector,
-			t->attr.su_entry.CE.ca_sector);
-		cd9660_bothendian_dword(node->susp_entry_ce_start,
+			node->susp_entry_ce_start % diskStructure->sectorSize,
 			t->attr.su_entry.CE.offset);
 		cd9660_bothendian_dword(node->susp_entry_ce_length,
 			t->attr.su_entry.CE.length);
@@ -201,7 +185,7 @@ cd9660_rrip_finalize_node(cd9660node *node)
 }
 
 static int
-cd9660_susp_handle_continuation_common(iso9660_disk *diskStructure,
+cd9660_susp_handle_continuation_common(iso9660_disk *diskStructure __unused,
     cd9660node *node, int space)
 {
 	int ca_used, susp_used, susp_used_pre_ce, working;
@@ -275,7 +259,6 @@ cd9660_susp_handle_continuation_common(iso9660_disk *diskStructure,
 	node->susp_entry_size = susp_used;
 	node->susp_entry_ce_length = ca_used;
 
-	diskStructure->susp_continuation_area_size += ca_used;
 	return 1;
 }
 
