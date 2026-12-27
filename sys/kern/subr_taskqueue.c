@@ -408,7 +408,9 @@ taskqueue_run(struct taskqueue *queue, int lock_held)
 
 		TQ_UNLOCK(queue);
 		task->ta_func(task->ta_context, pending);
+		TQ_LOCK(queue);
 		queue->tq_running = NULL;
+		TQ_UNLOCK(queue);
 		wakeup(task);
 		TQ_LOCK(queue);
 	}
