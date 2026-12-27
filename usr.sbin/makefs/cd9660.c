@@ -810,11 +810,11 @@ cd9660_translate_node_common(iso9660_disk *diskStructure, cd9660node *newnode)
 	cd9660_populate_iso_dir_record(newnode->isoDirRecord, 0,
 	    flag, strlen(temp), temp);
 
-	cd9660_bothendian_dword(newnode->fileDataLength,
-	    newnode->isoDirRecord->size);
 	/* If the file is a link, we want to set the size to 0 */
 	if (S_ISLNK(newnode->node->type))
 		newnode->fileDataLength = 0;
+	cd9660_bothendian_dword(newnode->fileDataLength,
+	    newnode->isoDirRecord->size);
 
 	return 1;
 }
