@@ -1205,7 +1205,14 @@ exec_copyout_strings(struct image_params *imgp)
 	/*
 	 * Calculate base for argv[], envp[], and ELF_Auxargs.
 	 */
-	vectp = (char **)destp - (AT_COUNT * 2);
+	vectp = (char **)destp;
+	if (imgp->auxargs != NULL) {
+		uintptr_t auxv;
+
+		auxv = (uintptr_t)destp - AT_COUNT * sizeof(Elf_Auxinfo);
+		auxv = rounddown2(auxv, sizeof(void *));
+		vectp = (char **)auxv;
+	}
 	vectp -= imgp->args->argc + imgp->args->envc + 2;
 
 	stack_base = (register_t *)vectp;
