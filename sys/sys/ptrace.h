@@ -72,6 +72,7 @@ struct ptrace_io_desc {
 #define	PIOD_WRITE_D	2	/* Write to D space */
 #define	PIOD_READ_I	3	/* Read from I space */
 #define	PIOD_WRITE_I	4	/* Write to I space */
+#define	PIOD_READ_AUXV	5	/* Read the ELF auxiliary vector */
 
 #ifdef _KERNEL
 

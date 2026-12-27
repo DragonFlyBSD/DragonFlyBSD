@@ -272,9 +272,10 @@
  * 600523 - add MNTK_NOMMAP to <sys/mount.h>
  * 600524 - add KERN_TRY_AGAIN_USER to <vm/vm_param.h>
  * 600600 - 6.6 release
+ * 600601 - add PIOD_READ_AUXV to ptrace(2)
  */
 #undef __DragonFly_version
-#define __DragonFly_version 600600	/* propagated to newvers */
+#define __DragonFly_version 600601	/* propagated to newvers */
 
 #include <sys/_null.h>
 
