@@ -28,7 +28,7 @@
 .\"     From: @(#)ifconfig.8	8.3 (Berkeley) 1/5/94
 .\" $FreeBSD: src/sbin/ifconfig/ifconfig.8,v 1.124 2006/10/10 09:44:08 ru Exp $
 .\"
-.Dd December 15, 2023
+.Dd December 28, 2026
 .Dt IFCONFIG 8
 .Os
 .Sh NAME
@@ -1444,9 +1444,6 @@ If the
 .Fl v
 flag is used all the information elements and their
 contents will be shown.
-Specifying the
-.Fl v
-flag also enables display of long SSIDs.
 The
 .Cm list ap
 command is another way of requesting this information.
@@ -1515,10 +1512,6 @@ for examining parameters when WME mode is disabled.
 See the description of the
 .Cm wme
 directive for information on the various parameters.
-.It Cm lscan
-A variant of
-.Cm scan
-(see below) that displays long SSIDs.
 .It Cm maxretry Ar count
 Set the maximum number of tries to use in sending unicast frames.
 The default setting is 6 but drivers may override this with a value
