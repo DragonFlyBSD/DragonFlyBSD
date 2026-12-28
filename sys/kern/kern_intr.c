@@ -133,7 +133,7 @@ static void ithread_emergency(void *arg);
 static void report_stray_interrupt(struct intr_info *info, const char *func);
 static void int_moveto_destcpu(int *, int);
 static void int_moveto_origcpu(int, int);
-static void sched_ithd_intern(struct intr_info *info);
+static void sched_ithd_intern(struct intr_info *info, int preempt);
 
 static struct systimer emergency_intr_timer[MAXCPU];
 static struct thread *emergency_intr_thread[MAXCPU];
@@ -564,22 +564,22 @@ next_registered_randintr(int intr)
  * we are not on the interrupt thread's cpu we have to send a message
  * to the correct cpu that will issue the desired action (interlocking
  * with the interrupt thread's critical section).  We do NOT attempt to
- * reschedule interrupts whos i_running bit is already set because
+ * reschedule interrupts whose i_running bit is already set because
  * this would prematurely wakeup a livelock-limited interrupt thread.
  *
  * i_running is only tested/set on the same cpu as the interrupt thread.
  *
- * We are NOT in a critical section, which will allow the scheduled
- * interrupt to preempt us.  The MP lock might *NOT* be held here.
+ * Only local interrupt dispatch may preempt.  An IPIQ callback must
+ * finish processing the queue before switching threads.
  */
 static void
 sched_ithd_remote(void *arg)
 {
-    sched_ithd_intern(arg);
+    sched_ithd_intern(arg, 0);
 }
 
 static void
-sched_ithd_intern(struct intr_info *info)
+sched_ithd_intern(struct intr_info *info, int preempt)
 {
     ++info->i_count;
     if (info->i_state != ISTATE_NOTHREAD) {
@@ -589,8 +589,12 @@ sched_ithd_intern(struct intr_info *info)
 	    if (info->i_thread->td_gd == mycpu) {
 		if (info->i_running == 0) {
 		    info->i_running = 1;
-		    if (info->i_state != ISTATE_LIVELOCKED)
-			lwkt_schedule(info->i_thread); /* MIGHT PREEMPT */
+		    if (info->i_state != ISTATE_LIVELOCKED) {
+			if (preempt)
+			    lwkt_schedule_intr(info->i_thread);
+			else
+			    lwkt_schedule(info->i_thread);
+		    }
 		}
 	    } else {
 		lwkt_send_ipiq(info->i_thread->td_gd, sched_ithd_remote, info);
@@ -610,7 +614,7 @@ sched_ithd_soft(int intr)
 
 	info = swi_info_ary[intr - FIRST_SOFTINT];
 	if (info != NULL) {
-		sched_ithd_intern(info);
+		sched_ithd_intern(info, 1);
 	} else {
 		kprintf("unregistered softint %d got scheduled on cpu%d\n",
 		    intr, mycpuid);
@@ -621,7 +625,7 @@ void
 sched_ithd_hard(int intr)
 {
 	KKASSERT(intr >= 0 && intr < MAX_HARDINTS);
-	sched_ithd_intern(&intr_block->ary[mycpuid][intr]);
+	sched_ithd_intern(&intr_block->ary[mycpuid][intr], 1);
 }
 
 #ifdef _KERNEL_VIRTUAL
@@ -630,7 +634,7 @@ void
 sched_ithd_hard_virtual(int intr)
 {
 	KKASSERT(intr >= 0 && intr < MAX_HARDINTS);
-	sched_ithd_intern(&intr_block->ary[0][intr]);
+	sched_ithd_intern(&intr_block->ary[0][intr], 1);
 }
 
 void *
@@ -683,23 +687,22 @@ ithread_livelock_wakeup(systimer_t st, int in_ipi __unused,
 /*
  * Schedule ithread within fast intr handler
  *
- * Temporarily bump the current thread's td_nest_count to prevent deep
- * preemptions and splz/doreti stacks.
+ * Keep the dispatcher's critical section until the switch.  Dropping
+ * it here lets doreti recursively dispatch pending interrupts on this
+ * stack before we even reach lwkt_preempt().
  */
 static __inline void
 ithread_fast_sched(int intr, thread_t td)
 {
     ++td->td_nest_count;
-    crit_exit_quick(td);
     sched_ithd_hard(intr);
-    crit_enter_quick(td);
     --td->td_nest_count;
 }
 
 /*
  * This function is called directly from the ICU or APIC vector code assembly
  * to process an interrupt.  The critical section and interrupt deferral
- * checks have already been done but the function is entered WITHOUT
+ * checks have already been done but the function is entered WITH
  * a critical section held.  The BGL may or may not be held.
  *
  * Must return non-zero if we do not want the vector code to re-enable

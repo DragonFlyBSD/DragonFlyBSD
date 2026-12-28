@@ -921,11 +921,9 @@ lwkt_switch_return(thread_t otd)
  *	  current cpu.
  *	- The current thread is not holding any spin-locks.
  *
- * THE CALLER OF LWKT_PREEMPT() MUST BE IN A CRITICAL SECTION.  Typically
- * this is called via lwkt_schedule() through the td_preemptable callback.
- * critcount is the managed critical priority that we should ignore in order
- * to determine whether preemption is possible (aka usually just the crit
- * priority of lwkt_schedule() itself).
+ * THE CALLER OF LWKT_PREEMPT() MUST BE IN A CRITICAL SECTION.
+ * critcount accounts for the scheduler and, on pc64, the local interrupt
+ * dispatcher.  Any additional critical section belongs to the caller.
  *
  * Preemption is typically limited to interrupt threads.
  *
@@ -970,7 +968,7 @@ lwkt_preempt(thread_t ntd, int critcount)
 #endif
 	return;
     }
-    if (td->td_critcount > critcount) {
+    if (td->td_critcount != critcount) {
 #ifdef DEBUG_LWKT_THREAD
 	++preempt_miss;
 #endif
@@ -1284,7 +1282,7 @@ _lwkt_schedule_post(globaldata_t gd, thread_t ntd, int ccount)
 
 static __inline
 void
-_lwkt_schedule(thread_t td)
+_lwkt_schedule(thread_t td, int critcount)
 {
     globaldata_t mygd = mycpu;
 
@@ -1305,7 +1303,7 @@ _lwkt_schedule(thread_t td)
 	 */
 	if (td->td_gd == mygd) {
 	    _lwkt_enqueue(td);
-	    _lwkt_schedule_post(mygd, td, 1);
+	    _lwkt_schedule_post(mygd, td, critcount);
 	} else {
 	    lwkt_send_ipiq3(td->td_gd, lwkt_schedule_remote, td, 0);
 	}
@@ -1316,13 +1314,34 @@ _lwkt_schedule(thread_t td)
 void
 lwkt_schedule(thread_t td)
 {
-    _lwkt_schedule(td);
+    /* _lwkt_schedule() enters one critical section. */
+    _lwkt_schedule(td, 1);
+}
+
+/*
+ * Only the local interrupt dispatcher owns the extra critical section.
+ * A timer or IPIQ waking the same thread uses lwkt_schedule().
+ */
+void
+lwkt_schedule_intr(thread_t td)
+{
+    KKASSERT(td->td_gd == mycpu);
+#ifdef _KERNEL_VIRTUAL
+    /* signalintr() uses td_nest_count instead of a critical section. */
+    _lwkt_schedule(td, 1);
+#else
+    /*
+     * The interrupt dispatcher (e.g. doreti) holds one critical
+     * section and _lwkt_schedule() enters another.
+     */
+    _lwkt_schedule(td, 2);
+#endif
 }
 
 void
 lwkt_schedule_noresched(thread_t td)	/* XXX not impl */
 {
-    _lwkt_schedule(td);
+    _lwkt_schedule(td, 1);
 }
 
 /*
@@ -1340,10 +1359,10 @@ lwkt_schedule_remote(void *arg, int arg2, struct intrframe *frame)
 
     if (frame && ntd->td_preemptable) {
 	crit_exit_noyield(td);
-	_lwkt_schedule(ntd);
+	_lwkt_schedule(ntd, 1);
 	crit_enter_quick(td);
     } else {
-	_lwkt_schedule(ntd);
+	_lwkt_schedule(ntd, 1);
     }
 }
 

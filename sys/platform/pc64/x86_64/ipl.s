@@ -264,9 +264,8 @@ doreti_fast:
 	/*
 	 *  SOFT interrupt pending
 	 *
-	 *  Temporarily back-out our critical section to allow an interrupt
-	 *  preempt us when we schedule it.  Bump intr_nesting_level to
-	 *  prevent the switch code from recursing via splz too deeply.
+	 *  Keep the dispatch critical section across scheduling so a
+	 *  nested interrupt cannot re-enter the dispatcher on this stack.
 	 */
 	ALIGN_TEXT
 doreti_soft:
@@ -278,9 +277,7 @@ doreti_soft:
 	pushq	%rax
 	movl	%ecx,%edi		/* argument to C call */
 	incl	TD_NEST_COUNT(%rbx)	/* prevent doreti/splz nesting */
-	decl	TD_CRITCOUNT(%rbx)	/* so we can preempt */
-	call	sched_ithd_soft		/* YYY must pull in imasks */
-	incl	TD_CRITCOUNT(%rbx)
+	call	sched_ithd_soft
 	decl	TD_NEST_COUNT(%rbx)
 	popq	%rax
 	jmp	doreti_next
@@ -421,8 +418,8 @@ splz_fast:
 	/*
 	 *  SOFT interrupt pending
 	 *
-	 *  Temporarily back-out our critical section to allow the interrupt
-	 *  preempt us.
+	 *  Keep the dispatch critical section across scheduling so a
+	 *  nested interrupt cannot re-enter the dispatcher on this stack.
 	 */
 	ALIGN_TEXT
 splz_soft:
@@ -435,9 +432,7 @@ splz_soft:
 	pushq	%rax
 	movl	%ecx,%edi		/* C argument */
 	incl	TD_NEST_COUNT(%rbx)	/* prevent doreti/splz nesting */
-	decl	TD_CRITCOUNT(%rbx)
-	call	sched_ithd_soft		/* YYY must pull in imasks */
-	incl	TD_CRITCOUNT(%rbx)
+	call	sched_ithd_soft
 	decl	TD_NEST_COUNT(%rbx)	/* prevent doreti/splz nesting */
 	popq	%rax
 	jmp	splz_next
