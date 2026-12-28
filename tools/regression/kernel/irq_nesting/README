@@ -1,0 +1,28 @@
+Nested interrupt dispatch on pc64
+=================================
+
+Run this test only in a disposable QEMU guest.  An affected kernel can
+exhaust an interrupt thread's stack and take a double fault.
+
+Serial console output keeps IRQ 4 busy.  If interrupt dispatch drops
+its critical section while scheduling an interrupt thread, a nested
+interrupt can return through doreti and dispatch pending work again
+on the same stack.
+
+Boot an eight-vCPU guest with -smp 8 -serial file:serial.log.  Set
+console="comconsole" and kernel_options="-h" in /boot/loader.conf.
+Check that dmesg shows sio0 on IRQ 4 as the console.  Use ssh to run
+the test so that the serial output goes to the log.
+
+Build against the guest kernel's source tree.  From this directory
+in the guest, run as root (adjust SYSDIR for your checkout)
+
+    make SYSDIR=/usr/src/sys
+    vmstat -i | grep sio0
+    kldload ./serialburst.ko && kldunload serialburst
+    vmstat -i | grep sio0
+
+Check that the sio0 interrupt count increased, serial.log contains
+both SERIALBURST begin and SERIALBURST done, and the guest remains
+responsive.  Repeat the load and unload to exercise more interrupt
+timings.  A single successful run can miss the race.
