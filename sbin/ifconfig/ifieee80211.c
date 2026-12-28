@@ -3445,12 +3445,12 @@ printmimo(const struct ieee80211_mimo_info *mi)
 }
 
 static void
-list_scan(int s, int long_ssids)
+list_scan(int s)
 {
 	uint8_t buf[24*1024];
 	char ssid[IEEE80211_NWID_LEN+1];
 	const uint8_t *cp;
-	size_t len, ssidmax, idlen;
+	size_t len, idlen;
 
 	if (get80211len(s, IEEE80211_IOC_SCAN_RESULTS, buf, sizeof(buf), &len) < 0)
 		errx(1, "unable to get scan results");
@@ -3459,9 +3459,8 @@ list_scan(int s, int long_ssids)
 
 	getchaninfo(s);
 
-	ssidmax = (verbose || long_ssids) ? IEEE80211_NWID_LEN - 1 : 14;
 	printf("%-*.*s  %-17.17s  %4s %4s  %-7s  %3s %4s\n"
-		, (int)ssidmax, (int)ssidmax, "SSID/MESH ID"
+		, IEEE80211_NWID_LEN, IEEE80211_NWID_LEN, "SSID/MESH ID"
 		, "BSSID"
 		, "CHAN"
 		, "RATE"
@@ -3484,8 +3483,8 @@ list_scan(int s, int long_ssids)
 			idlen = sr->isr_ssid_len;
 		}
 		printf("%-*.*s  %s  %3d  %3dM %3d:%-3d  %3d %-4.4s"
-			, (int)ssidmax
-			, copy_essid(ssid, ssidmax, idp, idlen)
+			, IEEE80211_NWID_LEN
+			, copy_essid(ssid, IEEE80211_NWID_LEN, idp, idlen)
 			, ssid
 			, ether_ntoa((const struct ether_addr *) sr->isr_bssid)
 			, ieee80211_mhz2ieee(sr->isr_freq, sr->isr_flags)
@@ -3552,7 +3551,7 @@ set80211scan(const char *val __unused, int d __unused, int s,
 	     const struct afswtch *afp __unused)
 {
 	scan_and_wait(s);
-	list_scan(s, 0);
+	list_scan(s);
 }
 
 static enum ieee80211_opmode get80211opmode(int s);
@@ -4298,9 +4297,7 @@ set80211list(const char *arg, int d __unused, int s,
 	if (iseq(arg, "sta"))
 		list_stations(s);
 	else if (iseq(arg, "scan") || iseq(arg, "ap"))
-		list_scan(s, 0);
-	else if (iseq(arg, "lscan"))
-		list_scan(s, 1);
+		list_scan(s);
 	else if (iseq(arg, "chan") || iseq(arg, "freq"))
 		list_channels(s, true);
 	else if (iseq(arg, "active"))
