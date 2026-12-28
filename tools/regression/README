@@ -8,6 +8,7 @@ system to check that we have not reintroduced an old bug.
 
 Please make a subdir per program, and add a brief description to this file.
 
+kernel/irq_nesting	Exercise nested interrupt dispatch in a pc64 QEMU guest
 nfsmmap		Some tests to exercise some tricky cases in NFS and mmap
 p1003_1b	Exercise 1003.1B scheduler
 sysvmsg 	SysV IPC Message Queue Regression Utility
