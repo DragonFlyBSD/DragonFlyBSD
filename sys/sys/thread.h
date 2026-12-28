@@ -507,6 +507,7 @@ void lwkt_switch(void);
 void lwkt_switch_return(struct thread *);
 void lwkt_preempt(thread_t, int);
 void lwkt_schedule(thread_t);
+void lwkt_schedule_intr(thread_t);
 void lwkt_schedule_noresched(thread_t);
 void lwkt_schedule_self(thread_t);
 void lwkt_deschedule(thread_t);
