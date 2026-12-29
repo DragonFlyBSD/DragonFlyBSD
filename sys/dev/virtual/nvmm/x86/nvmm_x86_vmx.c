@@ -1535,21 +1535,16 @@ vmx_inkernel_handle_cpuid(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 	case 0x0000000E: /* Empty */
 	case 0x0000000F: /* Intel RDT Monitoring Enumeration */
 	case 0x00000010: /* Intel RDT Allocation Enumeration */
-		cpudata->gprs[NVMM_X64_GPR_RAX] = 0;
-		cpudata->gprs[NVMM_X64_GPR_RBX] = 0;
-		cpudata->gprs[NVMM_X64_GPR_RCX] = 0;
-		cpudata->gprs[NVMM_X64_GPR_RDX] = 0;
-		break;
 	case 0x00000011: /* Empty */
 	case 0x00000012: /* Intel SGX Capability Enumeration */
 	case 0x00000013: /* Empty */
 	case 0x00000014: /* Intel Processor Trace Enumeration */
+	case 0x00000015: /* TSC and Nominal Core Crystal Clock Information */
 		cpudata->gprs[NVMM_X64_GPR_RAX] = 0;
 		cpudata->gprs[NVMM_X64_GPR_RBX] = 0;
 		cpudata->gprs[NVMM_X64_GPR_RCX] = 0;
 		cpudata->gprs[NVMM_X64_GPR_RDX] = 0;
 		break;
-	case 0x00000015: /* TSC and Nominal Core Crystal Clock Information */
 	case 0x00000016: /* Processor Frequency Information */
 		break;
 
