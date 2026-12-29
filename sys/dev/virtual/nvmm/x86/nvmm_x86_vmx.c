@@ -1366,7 +1366,7 @@ vmx_inkernel_handle_cpuid(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 {
 	struct vmx_cpudata *cpudata = vcpu->cpudata;
 	unsigned int nvcpus;
-	uint32_t clevel;
+	uint32_t clevel, physbits;
 	uint64_t cr4;
 
 	switch (eax) {
@@ -1581,6 +1581,13 @@ vmx_inkernel_handle_cpuid(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 		break;
 	case 0x80000008: /* Address Sizes */
 		cpudata->gprs[NVMM_X64_GPR_RAX] &= nvmm_cpuid_80000008.eax;
+		physbits = __SHIFTOUT(cpudata->gprs[NVMM_X64_GPR_RAX],
+		    CPUID_8_08_EAX_PhysAddrSize);
+		physbits = uimin(physbits, ilog2(NVMM_MAX_RAM - 1) + 1);
+		cpudata->gprs[NVMM_X64_GPR_RAX] &= ~CPUID_8_08_EAX_PhysAddrSize;
+		cpudata->gprs[NVMM_X64_GPR_RAX] |=
+		    __SHIFTIN(physbits, CPUID_8_08_EAX_PhysAddrSize);
+
 		cpudata->gprs[NVMM_X64_GPR_RBX] &= nvmm_cpuid_80000008.ebx;
 		cpudata->gprs[NVMM_X64_GPR_RCX] &= nvmm_cpuid_80000008.ecx;
 		cpudata->gprs[NVMM_X64_GPR_RDX] &= nvmm_cpuid_80000008.edx;

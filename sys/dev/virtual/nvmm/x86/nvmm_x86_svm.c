@@ -1110,7 +1110,7 @@ svm_inkernel_handle_cpuid(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 {
 	struct svm_cpudata *cpudata = vcpu->cpudata;
 	unsigned int nvcpus;
-	uint32_t clevel;
+	uint32_t clevel, physbits;
 	uint64_t cr4;
 
 	switch (eax) {
@@ -1242,7 +1242,15 @@ svm_inkernel_handle_cpuid(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 		break;
 	case 0x80000008: /* Processor Capacity Parameters and Ext Feat Ident */
 		nvcpus = os_atomic_load_uint(&mach->ncpus);
+
 		cpudata->vmcb->state.rax &= nvmm_cpuid_80000008.eax;
+		physbits = __SHIFTOUT(cpudata->vmcb->state.rax,
+		    CPUID_8_08_EAX_PhysAddrSize);
+		physbits = uimin(physbits, ilog2(NVMM_MAX_RAM - 1) + 1);
+		cpudata->vmcb->state.rax &= ~CPUID_8_08_EAX_PhysAddrSize;
+		cpudata->vmcb->state.rax |=
+		    __SHIFTIN(physbits, CPUID_8_08_EAX_PhysAddrSize);
+
 		cpudata->gprs[NVMM_X64_GPR_RBX] &= nvmm_cpuid_80000008.ebx;
 		cpudata->gprs[NVMM_X64_GPR_RBX] |= CPUID_8_08_EBX_EferLmsleUnsupp;
 		cpudata->gprs[NVMM_X64_GPR_RCX] =
