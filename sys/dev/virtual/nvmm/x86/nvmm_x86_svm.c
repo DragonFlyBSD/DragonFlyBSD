@@ -2989,10 +2989,16 @@ svm_tlb_flush(struct pmap *pm)
 }
 #endif
 
-static void
+static int
 svm_machine_create(struct nvmm_machine *mach)
 {
 	struct svm_machdata *machdata;
+
+	machdata = os_mem_zalloc(sizeof(struct svm_machdata));
+	if (machdata == NULL) {
+		return ENOMEM;
+	}
+	mach->machdata = machdata;
 
 	/* Fill in pmap info. */
 #if defined(__NetBSD__)
@@ -3002,11 +3008,9 @@ svm_machine_create(struct nvmm_machine *mach)
 	pmap_npt_transform(vmspace_pmap(mach->vm), 0);
 #endif
 
-	machdata = os_mem_zalloc(sizeof(struct svm_machdata));
-	mach->machdata = machdata;
-
 	/* Start with an hTLB flush everywhere. */
 	machdata->mach_htlb_gen = 1;
+	return 0;
 }
 
 static void
@@ -3085,12 +3089,10 @@ svm_ident(void)
 	return true;
 }
 
-static void
+static int
 svm_init_asid(uint32_t maxasid)
 {
 	size_t i, j, allocsz;
-
-	os_mtx_init(&svm_asidlock);
 
 	/* Arbitrarily limit. */
 	maxasid = uimin(maxasid, 8192);
@@ -3098,6 +3100,9 @@ svm_init_asid(uint32_t maxasid)
 	svm_maxasid = maxasid;
 	allocsz = roundup(maxasid, 8) / 8;
 	svm_asidmap = os_mem_zalloc(allocsz);
+	if (svm_asidmap == NULL) {
+		return ENOMEM;
+	}
 
 	/* ASID 0 is reserved for the host. */
 	svm_asidmap[0] |= __BIT(0);
@@ -3106,6 +3111,20 @@ svm_init_asid(uint32_t maxasid)
 	i = (maxasid - 1) / 8;
 	j = (maxasid - 1) % 8;
 	svm_asidmap[i] |= __BIT(j);
+
+	os_mtx_init(&svm_asidlock);
+	return 0;
+}
+
+static void
+svm_fini_asid(void)
+{
+	size_t allocsz;
+
+	allocsz = roundup(svm_maxasid, 8) / 8;
+	os_mem_free(svm_asidmap, allocsz);
+
+	os_mtx_destroy(&svm_asidlock);
 }
 
 static
@@ -3136,15 +3155,19 @@ OS_IPI_FUNC(svm_change_cpu)
 	}
 }
 
-static void
+static int
 svm_init(void)
 {
 	cpuid_desc_t descs;
 	os_cpu_t *cpu;
-	size_t max_cpus;
+	size_t i, max_cpus;
+	int error;
 
 	max_cpus = OS_MAXCPUS;
 	hsave = os_mem_zalloc(max_cpus * sizeof(struct svm_hsave));
+	if (hsave == NULL) {
+		return ENOMEM;
+	}
 
 	x86_get_cpuid(0x8000000a, &descs);
 
@@ -3156,7 +3179,10 @@ svm_init(void)
 	}
 
 	/* Init the ASID. */
-	svm_init_asid(descs.ebx);
+	error = svm_init_asid(descs.ebx);
+	if (error) {
+		goto error;
+	}
 
 	/* Init the XCR0 mask. */
 	svm_xcr0_mask_supported = SVM_XCR0_MASK_SUPPORTED & x86_xsave_features;
@@ -3180,20 +3206,27 @@ svm_init(void)
 
 	OS_CPU_FOREACH(cpu) {
 		hsave[os_cpu_number(cpu)].pa = os_pa_zalloc();
+		if (hsave[os_cpu_number(cpu)].pa == 0) {
+			error = ENOMEM;
+			goto error;
+		}
 	}
 
 	os_ipi_broadcast(svm_change_cpu, (void *)true);
-}
+	return 0;
 
-static void
-svm_fini_asid(void)
-{
-	size_t allocsz;
-
-	allocsz = roundup(svm_maxasid, 8) / 8;
-	os_mem_free(svm_asidmap, allocsz);
-
-	os_mtx_destroy(&svm_asidlock);
+error:
+	if (svm_asidmap != NULL) {
+		svm_fini_asid();
+	}
+	for (i = 0; i < max_cpus; i++) {
+		if (hsave[i].pa != 0) {
+			os_pa_free(hsave[i].pa);
+			hsave[i].pa = 0;
+		}
+	}
+	os_mem_free(hsave, max_cpus * sizeof(struct svm_hsave));
+	return error;
 }
 
 static void
@@ -3205,8 +3238,10 @@ svm_fini(void)
 
 	max_cpus = OS_MAXCPUS;
 	for (i = 0; i < max_cpus; i++) {
-		if (hsave[i].pa != 0)
+		if (hsave[i].pa != 0) {
 			os_pa_free(hsave[i].pa);
+			hsave[i].pa = 0;
+		}
 	}
 
 	os_mem_free(hsave, max_cpus * sizeof(struct svm_hsave));

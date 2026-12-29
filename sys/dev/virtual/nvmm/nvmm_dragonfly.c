@@ -371,9 +371,9 @@ nvmm_attach(void)
 
 	error = nvmm_init();
 	if (error)
-		panic("%s: impossible", __func__);
-	os_printf("nvmm: attached, using backend %s\n", nvmm_impl->name);
+		return error;
 
+	os_printf("nvmm: attached, using backend %s\n", nvmm_impl->name);
 	return 0;
 }
 
@@ -400,8 +400,10 @@ nvmm_modevent(module_t mod __unused, int type, void *data __unused)
 			return ENOTSUP;
 		}
 		error = nvmm_attach();
-		if (error)
+		if (error) {
+			os_printf("nvmm: unable to attach: error=%d\n", error);
 			return error;
+		}
 
 		dev = make_dev(&nvmm_ops, 0, UID_ROOT, GID_NVMM, 0640, "nvmm");
 		if (dev == NULL) {
