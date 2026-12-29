@@ -445,7 +445,10 @@ const struct nvmm_x86_cpuid_mask nvmm_cpuid_80000007 = {
 };
 
 const struct nvmm_x86_cpuid_mask nvmm_cpuid_80000008 = {
-	.eax = ~0,
+	.eax =
+	    CPUID_8_08_EAX_PhysAddrSize |
+	    CPUID_8_08_EAX_LinAddrSize,
+	    /* CPUID_8_08_EAX_GuestPhysAddrSize */
 	.ebx =
 	    CPUID_8_08_EBX_CLZERO |
 	    /* CPUID_8_08_EBX_InstRetCntMsr excluded */

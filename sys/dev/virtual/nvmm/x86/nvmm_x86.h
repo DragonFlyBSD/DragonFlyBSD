@@ -613,6 +613,11 @@ struct nvmm_vcpu_conf_tpr {
 #define CPUID_8_07_EDX_ProcFeedbackIntf	__BIT(11)
 #define CPUID_8_07_EDX_ProcPowerReport	__BIT(12)
 
+/* Fn8000_0008:EAX */
+#define CPUID_8_08_EAX_PhysAddrSize	__BITS(7,0)
+#define CPUID_8_08_EAX_LinAddrSize	__BITS(15,8)
+#define CPUID_8_08_EAX_GuestPhysAddrSize	__BITS(23,16)
+
 /* Fn8000_0008:EBX */
 #define CPUID_8_08_EBX_CLZERO		__BIT(0)
 #define CPUID_8_08_EBX_InstRetCntMsr	__BIT(1)
