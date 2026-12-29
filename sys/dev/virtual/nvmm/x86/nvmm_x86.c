@@ -510,3 +510,94 @@ nvmm_x86_xsave_size(uint64_t xcr0 __unused)
 
 	return size;
 }
+
+/* -------------------------------------------------------------------------- */
+
+static enum {
+	X86_FPU_SAVE_XSAVEOPT,
+	X86_FPU_SAVE_XSAVE,
+	X86_FPU_SAVE_FXSAVE
+} x86_fpu_save_instr __read_mostly;
+
+static enum {
+	X86_FPU_RESTORE_XRSTOR,
+	X86_FPU_RESTORE_FXRSTOR
+} x86_fpu_restore_instr __read_mostly;
+
+uint64_t nvmm_x86_xcr0_mask __read_mostly;
+static uint64_t nvmm_x86_xsave_mask __read_mostly;
+
+bool
+nvmm_x86_fpu_ident(void)
+{
+	cpuid_desc_t descs;
+	uint64_t cr4, xcr0;
+
+	cr4 = x86_get_cr4();
+
+	if ((cr4 & (CR4_OSXSAVE | CR4_OSFXSR)) == 0) {
+		os_printf("nvmm: FPU not supported by the host\n");
+		return false;
+	}
+
+	x86_get_cpuid(0x00000001, &descs);
+	if ((descs.ecx & CPUID_0_01_ECX_XSAVE) &&
+	    !(cr4 & CR4_OSXSAVE)) {
+		os_printf("nvmm: XSAVE disabled by the host\n");
+		return false;
+	}
+
+	if (cr4 & CR4_OSXSAVE) {
+		x86_fpu_save_instr = X86_FPU_SAVE_XSAVE;
+		x86_fpu_restore_instr = X86_FPU_RESTORE_XRSTOR;
+
+		x86_get_cpuid(0x00000000, &descs);
+		if (descs.eax >= 0x0000000D) {
+			x86_get_cpuid2(0x0000000D, 0, &descs);
+
+			xcr0 = (((uint64_t)descs.edx << 32) | descs.eax);
+			if ((xcr0 & NVMM_XCR0_MASK_SUPPORTED) !=
+			    (x86_get_xcr(0) & NVMM_XCR0_MASK_SUPPORTED)) {
+				os_printf("nvmm: XSAVE states not supported by "
+				    "the host\n");
+				return false;
+			}
+
+			nvmm_x86_xcr0_mask = xcr0 & NVMM_XCR0_MASK_SUPPORTED;
+
+			x86_get_cpuid2(0x0000000D, 0x1, &descs);
+			if (descs.eax & CPUID_0_0D_ECX1_EAX_XSAVEOPT) {
+				x86_fpu_save_instr = X86_FPU_SAVE_XSAVEOPT;
+			}
+		}
+	} else {
+		x86_fpu_save_instr = X86_FPU_SAVE_FXSAVE;
+		x86_fpu_restore_instr = X86_FPU_RESTORE_FXRSTOR;
+	}
+
+	nvmm_x86_xsave_mask = nvmm_x86_xcr0_mask;
+
+	return true;
+}
+
+void
+nvmm_x86_fpu_save(void *addr)
+{
+	if (__predict_true(x86_fpu_save_instr == X86_FPU_SAVE_XSAVEOPT)) {
+		x86_xsaveopt64(addr, nvmm_x86_xsave_mask);
+	} else if (__predict_true(x86_fpu_save_instr == X86_FPU_SAVE_XSAVE)) {
+		x86_xsave64(addr, nvmm_x86_xsave_mask);
+	} else {
+		x86_fxsave64(addr);
+	}
+}
+
+void
+nvmm_x86_fpu_restore(void *addr)
+{
+	if (__predict_true(x86_fpu_restore_instr == X86_FPU_RESTORE_XRSTOR)) {
+		x86_xrstor64(addr, nvmm_x86_xsave_mask);
+	} else {
+		x86_fxrstor64(addr);
+	}
+}
