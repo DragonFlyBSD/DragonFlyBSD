@@ -842,10 +842,6 @@ static uint8_t *vmx_asidmap __read_mostly;
 static uint32_t vmx_maxasid __read_mostly;
 static os_mtx_t vmx_asidlock __cacheline_aligned;
 
-#define VMX_XCR0_MASK_INIT	(XCR0_X87 | XCR0_SSE)
-#define VMX_XCR0_MASK_SUPPORTED	(XCR0_X87 | XCR0_SSE)
-static uint64_t vmx_xcr0_mask_supported __read_mostly;
-
 #define VMX_NCPUIDS	32
 
 #define VMCS_NPAGES	1
@@ -934,7 +930,6 @@ struct vmx_cpudata {
 	/* Limits. */
 	uint64_t cr4_valid;
 	uint64_t efer_valid;
-	uint64_t xcr0_valid;
 
 	/* VCPU configuration. */
 	bool cpuidpresent[VMX_NCPUIDS];
@@ -1503,18 +1498,18 @@ vmx_inkernel_handle_cpuid(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 		cpudata->gprs[NVMM_X64_GPR_RDX] = 0;
 		break;
 	case 0x0000000D: /* Processor Extended State Enumeration */
-		if (cpudata->xcr0_valid == 0) {
+		if (nvmm_x86_xcr0_mask == 0) {
 			break;
 		}
 		switch (ecx) {
 		case 0:
 			/* Supported XCR0 bits. */
-			cpudata->gprs[NVMM_X64_GPR_RAX] = cpudata->xcr0_valid & 0xFFFFFFFF;
-			cpudata->gprs[NVMM_X64_GPR_RDX] = cpudata->xcr0_valid >> 32;
+			cpudata->gprs[NVMM_X64_GPR_RAX] = nvmm_x86_xcr0_mask & 0xFFFFFFFF;
+			cpudata->gprs[NVMM_X64_GPR_RDX] = nvmm_x86_xcr0_mask >> 32;
 			/* XSAVE size for currently enabled XCR0 features. */
 			cpudata->gprs[NVMM_X64_GPR_RBX] = nvmm_x86_xsave_size(cpudata->gxcr0);
 			/* XSAVE size for all supported XCR0 features. */
-			cpudata->gprs[NVMM_X64_GPR_RCX] = nvmm_x86_xsave_size(cpudata->xcr0_valid);
+			cpudata->gprs[NVMM_X64_GPR_RCX] = nvmm_x86_xsave_size(nvmm_x86_xcr0_mask);
 			break;
 		case 1:
 			cpudata->gprs[NVMM_X64_GPR_RAX] &=
@@ -2114,7 +2109,7 @@ vmx_exit_xsetbv(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 
 	if (__predict_false(ecx != 0)) {
 		goto error;
-	} else if (__predict_false((val & ~cpudata->xcr0_valid) != 0)) {
+	} else if (__predict_false((val & ~nvmm_x86_xcr0_mask) != 0)) {
 		goto error;
 	} else if (__predict_false((val & XCR0_X87) == 0)) {
 		goto error;
@@ -2167,8 +2162,8 @@ vmx_vcpu_guest_fpu_enter(struct nvmm_cpu *vcpu)
 
 	x86_curthread_save_fpu();
 
-	x86_restore_fpu(&cpudata->gxsave, cpudata->xcr0_valid);
-	if (cpudata->xcr0_valid != 0) {
+	nvmm_x86_fpu_restore(&cpudata->gxsave);
+	if (nvmm_x86_xcr0_mask != 0) {
 		x86_set_xcr(0, cpudata->gxcr0);
 	}
 }
@@ -2178,10 +2173,10 @@ vmx_vcpu_guest_fpu_leave(struct nvmm_cpu *vcpu)
 {
 	struct vmx_cpudata *cpudata = vcpu->cpudata;
 
-	if (cpudata->xcr0_valid != 0) {
+	if (nvmm_x86_xcr0_mask != 0) {
 		x86_set_xcr(0, vmx_global_hstate.xcr0);
 	}
-	x86_save_fpu(&cpudata->gxsave, cpudata->xcr0_valid);
+	nvmm_x86_fpu_save(&cpudata->gxsave);
 
 	x86_curthread_restore_fpu();
 }
@@ -2760,10 +2755,10 @@ vmx_vcpu_setstate(struct nvmm_cpu *vcpu)
 
 		cpudata->gcr8 = state->crs[NVMM_X64_CR_CR8];
 
-		if (cpudata->xcr0_valid != 0) {
+		if (nvmm_x86_xcr0_mask != 0) {
 			/* Clear illegal XCR0 bits, set mandatory X87 bit. */
 			cpudata->gxcr0 = state->crs[NVMM_X64_CR_XCR0];
-			cpudata->gxcr0 &= cpudata->xcr0_valid;
+			cpudata->gxcr0 &= nvmm_x86_xcr0_mask;
 			cpudata->gxcr0 |= XCR0_X87;
 		}
 	}
@@ -2852,9 +2847,9 @@ vmx_vcpu_setstate(struct nvmm_cpu *vcpu)
 		fpustate->fx_mxcsr_mask = x86_fpu_mxcsr_mask;
 		fpustate->fx_mxcsr &= fpustate->fx_mxcsr_mask;
 
-		if (cpudata->xcr0_valid != 0) {
+		if (nvmm_x86_xcr0_mask != 0) {
 			/* Reset XSTATE_BV, to force a reload. */
-			cpudata->gxsave.hdr.xstate_bv = cpudata->xcr0_valid;
+			cpudata->gxsave.hdr.xstate_bv |= XCR0_X87 | XCR0_SSE;
 		}
 	}
 
@@ -2958,7 +2953,34 @@ vmx_vcpu_getstate(struct nvmm_cpu *vcpu)
 
 	CTASSERT(sizeof(cpudata->gxsave.fpu) == sizeof(state->fpu));
 	if (flags & NVMM_X64_STATE_FPU) {
-		memcpy(&state->fpu, &cpudata->gxsave.fpu, sizeof(state->fpu));
+		/* x87. */
+		if (nvmm_x86_xcr0_mask &&
+		    !(cpudata->gxsave.hdr.xstate_bv & XCR0_X87)) {
+			memset(&state->fpu, 0,
+			    offsetof(struct nvmm_x64_state_fpu, fx_mxcsr));
+			state->fpu.fx_cw = 0x037F;
+
+			state->fpu.fx_mxcsr = cpudata->gxsave.fpu.fx_mxcsr;
+			state->fpu.fx_mxcsr_mask =
+			    cpudata->gxsave.fpu.fx_mxcsr_mask;
+
+			memset(state->fpu.fx_87_ac, 0,
+			    sizeof(state->fpu.fx_87_ac));
+		} else {
+			memcpy(&state->fpu, &cpudata->gxsave.fpu,
+			    offsetof(struct nvmm_x64_state_fpu, fx_xmm));
+		}
+
+		/* SSE. */
+		if (nvmm_x86_xcr0_mask &&
+		    !(cpudata->gxsave.hdr.xstate_bv & XCR0_SSE)) {
+			memset(state->fpu.fx_xmm, 0,
+			    sizeof(state->fpu.fx_xmm));
+		} else {
+			memcpy(&state->fpu.fx_xmm,
+			    &cpudata->gxsave.fpu.fx_xmm,
+			    sizeof(state->fpu.fx_xmm));
+		}
 	}
 
 	vmx_vmcs_leave(vcpu);
@@ -3077,8 +3099,6 @@ vmx_vcpu_init(struct nvmm_machine *mach, struct nvmm_cpu *vcpu)
 	    /* EFER_AIBRSE excluded */
 	    /* EFER_ETLBI excluded */;
 
-	cpudata->xcr0_valid = VMX_XCR0_MASK_INIT & vmx_xcr0_mask_supported;
-
 	rev = vmx_get_revision();
 
 	memset(vmcs, 0, VMCS_SIZE);
@@ -3175,7 +3195,7 @@ vmx_vcpu_init(struct nvmm_machine *mach, struct nvmm_cpu *vcpu)
 	    (IA32_MISC_BTS_UNAVAIL|IA32_MISC_PEBS_UNAVAIL);
 
 	/* Init XSAVE header. */
-	cpudata->gxsave.hdr.xstate_bv = cpudata->xcr0_valid;
+	cpudata->gxsave.hdr.xstate_bv = nvmm_x86_xcr0_mask;
 	cpudata->gxsave.hdr.xcomp_bv = 0;
 
 	/* Install the RESET state. */
@@ -3502,6 +3522,10 @@ vmx_ident(void)
 		return false;
 	}
 
+	if (!nvmm_x86_fpu_ident()) {
+		return false;
+	}
+
 	msr = rdmsr(MSR_IA32_FEATURE_CONTROL);
 	if ((msr & IA32_FEATURE_CONTROL_LOCK) != 0 &&
 	    (msr & IA32_FEATURE_CONTROL_OUT_SMX) == 0) {
@@ -3741,9 +3765,6 @@ vmx_init(void)
 		goto error;
 	}
 
-	/* Init the XCR0 mask. */
-	vmx_xcr0_mask_supported = VMX_XCR0_MASK_SUPPORTED & x86_xsave_features;
-
 	/* Init the max basic CPUID leaf. */
 	x86_get_cpuid(0x00000000, &descs);
 	vmx_cpuid_max_basic = uimin(descs.eax, VMX_CPUID_MAX_BASIC);
@@ -3774,7 +3795,7 @@ vmx_init(void)
 	vmx_init_l1tf();
 
 	/* Init the global host state. */
-	if (vmx_xcr0_mask_supported != 0) {
+	if (nvmm_x86_xcr0_mask != 0) {
 		vmx_global_hstate.xcr0 = x86_get_xcr(0);
 	}
 	vmx_global_hstate.star = rdmsr(MSR_STAR);
@@ -3840,7 +3861,7 @@ vmx_capability(struct nvmm_capability *cap)
 	cap->arch.vcpu_conf_support =
 	    NVMM_CAP_ARCH_VCPU_CONF_CPUID |
 	    NVMM_CAP_ARCH_VCPU_CONF_TPR;
-	cap->arch.xcr0_mask = vmx_xcr0_mask_supported;
+	cap->arch.xcr0_mask = nvmm_x86_xcr0_mask;
 	cap->arch.mxcsr_mask = x86_fpu_mxcsr_mask;
 	cap->arch.conf_cpuid_maxops = VMX_NCPUIDS;
 }

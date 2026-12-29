@@ -374,6 +374,12 @@ extern const struct nvmm_x86_cpuid_mask nvmm_cpuid_80000008;
 
 bool nvmm_x86_pat_validate(uint64_t);
 uint32_t nvmm_x86_xsave_size(uint64_t);
+bool nvmm_x86_fpu_ident(void);
+void nvmm_x86_fpu_save(void *);
+void nvmm_x86_fpu_restore(void *);
+
+#define NVMM_XCR0_MASK_SUPPORTED	(XCR0_X87 | XCR0_SSE)
+extern uint64_t nvmm_x86_xcr0_mask;
 
 /* -------------------------------------------------------------------------- */
 
@@ -473,24 +479,11 @@ x86_curthread_restore_dbregs(void)
 #if defined(__NetBSD__)
 #define x86_curthread_save_fpu()	fpu_kern_enter()
 #define x86_curthread_restore_fpu()	fpu_kern_leave()
-#define x86_save_fpu(a, m)		fpu_area_save(a, m, true)
-#define x86_restore_fpu(a, m)		fpu_area_restore(a, m, true)
 #elif defined(__DragonFly__)
 #include <machine/npx.h>
-#define x86_xsave_features		npx_xcr0_mask
 #define x86_fpu_mxcsr_mask		npx_mxcsr_mask
 #define x86_curthread_save_fpu()	kernel_fpu_begin()
 #define x86_curthread_restore_fpu()	kernel_fpu_end()
-#define x86_save_fpu(a, m)				\
-	({						\
-		fpusave((union savefpu *)(a), m);	\
-		fpu_disable();				\
-	})
-#define x86_restore_fpu(a, m)				\
-	({						\
-		fpu_enable();				\
-		fpurstor((union savefpu *)(a), m);	\
-	})
 #endif
 
 /* XCRs. */
@@ -518,6 +511,86 @@ x86_set_xcr(uint32_t xcr, uint64_t val)
 		"xsetbv"
 		:
 		: "a" (low), "d" (high), "c" (xcr)
+		: "memory"
+	);
+}
+
+static inline void
+x86_fninit(void)
+{
+	__asm volatile ("fninit" ::: "memory");
+}
+
+static inline void
+x86_fxsave64(void *addr)
+{
+	uint8_t *area = addr;
+
+	__asm volatile (
+		"fxsave64	%[area]"
+		: [area] "=m" (*area)
+		:
+		: "memory"
+	);
+}
+
+static inline void
+x86_fxrstor64(const void *addr)
+{
+	const uint8_t *area = addr;
+
+	__asm volatile (
+		"fxrstor64 %[area]"
+		:
+		: [area] "m" (*area)
+		: "memory"
+	);
+}
+
+static inline void
+x86_xsave64(void *addr, uint64_t mask)
+{
+	uint8_t *area = addr;
+	uint32_t low, high;
+
+	low = mask;
+	high = mask >> 32;
+	__asm volatile (
+		"xsave64	%[area]"
+		: [area] "=m" (*area)
+		: "a" (low), "d" (high)
+		: "memory"
+	);
+}
+
+static inline void
+x86_xsaveopt64(void *addr, uint64_t mask)
+{
+	uint8_t *area = addr;
+	uint32_t low, high;
+
+	low = mask;
+	high = mask >> 32;
+	__asm volatile (
+		"xsaveopt64	%[area]"
+		: [area] "=m" (*area)
+		: "a" (low), "d" (high)
+		: "memory"
+	);
+}
+
+static inline void
+x86_xrstor64(const void *addr, uint64_t mask)
+{
+	const uint8_t *area = addr;
+	uint32_t low, high;
+
+	low = mask;
+	high = mask >> 32;
+	__asm volatile (
+		"xrstor64	%[area]"
+		:
+		: [area] "m" (*area), "a" (low), "d" (high)
 		: "memory"
 	);
 }

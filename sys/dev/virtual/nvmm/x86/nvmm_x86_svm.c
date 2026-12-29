@@ -749,11 +749,8 @@ static uint32_t svm_maxasid __read_mostly;
 static os_mtx_t svm_asidlock __cacheline_aligned;
 
 static bool svm_decode_assist __read_mostly;
+static bool svm_fpu_leaks_ptrs __read_mostly;
 static uint32_t svm_ctrl_tlb_flush __read_mostly;
-
-#define SVM_XCR0_MASK_INIT	(XCR0_X87 | XCR0_SSE)
-#define SVM_XCR0_MASK_SUPPORTED	(XCR0_X87 | XCR0_SSE)
-static uint64_t svm_xcr0_mask_supported __read_mostly;
 
 #define SVM_NCPUIDS	32
 
@@ -838,7 +835,6 @@ struct svm_cpudata {
 	/* Limits. */
 	uint64_t cr4_valid;
 	uint64_t efer_valid;
-	uint64_t xcr0_valid;
 
 	/* VCPU configuration. */
 	bool cpuidpresent[SVM_NCPUIDS];
@@ -1177,20 +1173,20 @@ svm_inkernel_handle_cpuid(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 		cpudata->gprs[NVMM_X64_GPR_RDX] = 0;
 		break;
 	case 0x0000000D: /* Processor Extended State Enumeration */
-		if (cpudata->xcr0_valid == 0) {
+		if (nvmm_x86_xcr0_mask == 0) {
 			break;
 		}
 		switch (ecx) {
 		case 0:
 			/* Supported XCR0 bits. */
-			cpudata->vmcb->state.rax = cpudata->xcr0_valid & 0xFFFFFFFF;
-			cpudata->gprs[NVMM_X64_GPR_RDX] = cpudata->xcr0_valid >> 32;
+			cpudata->vmcb->state.rax = nvmm_x86_xcr0_mask & 0xFFFFFFFF;
+			cpudata->gprs[NVMM_X64_GPR_RDX] = nvmm_x86_xcr0_mask >> 32;
 			/* XSAVE size for currently enabled XCR0 features. */
 			cpudata->gprs[NVMM_X64_GPR_RBX] =
 			    nvmm_x86_xsave_size(cpudata->gxcr0);
 			/* XSAVE size for all supported XCR0 features. */
 			cpudata->gprs[NVMM_X64_GPR_RCX] =
-			    nvmm_x86_xsave_size(cpudata->xcr0_valid);
+			    nvmm_x86_xsave_size(nvmm_x86_xcr0_mask);
 			break;
 		case 1:
 			cpudata->vmcb->state.rax &=
@@ -1763,7 +1759,7 @@ svm_exit_xsetbv(struct nvmm_machine *mach, struct nvmm_cpu *vcpu,
 		goto error;
 	} else if (__predict_false(vmcb->state.cpl != 0)) {
 		goto error;
-	} else if (__predict_false((val & ~cpudata->xcr0_valid) != 0)) {
+	} else if (__predict_false((val & ~nvmm_x86_xcr0_mask) != 0)) {
 		goto error;
 	} else if (__predict_false((val & XCR0_X87) == 0)) {
 		goto error;
@@ -1794,8 +1790,12 @@ svm_vcpu_guest_fpu_enter(struct nvmm_cpu *vcpu)
 
 	x86_curthread_save_fpu();
 
-	x86_restore_fpu(&cpudata->gxsave, cpudata->xcr0_valid);
-	if (cpudata->xcr0_valid != 0) {
+	if (__predict_false(svm_fpu_leaks_ptrs)) {
+		x86_fninit();
+	}
+
+	nvmm_x86_fpu_restore(&cpudata->gxsave);
+	if (__predict_true(nvmm_x86_xcr0_mask != 0)) {
 		x86_set_xcr(0, cpudata->gxcr0);
 	}
 }
@@ -1805,10 +1805,10 @@ svm_vcpu_guest_fpu_leave(struct nvmm_cpu *vcpu)
 {
 	struct svm_cpudata *cpudata = vcpu->cpudata;
 
-	if (cpudata->xcr0_valid != 0) {
+	if (__predict_true(nvmm_x86_xcr0_mask != 0)) {
 		x86_set_xcr(0, svm_global_hstate.xcr0);
 	}
-	x86_save_fpu(&cpudata->gxsave, cpudata->xcr0_valid);
+	nvmm_x86_fpu_save(&cpudata->gxsave);
 
 	x86_curthread_restore_fpu();
 }
@@ -2348,10 +2348,10 @@ svm_vcpu_setstate(struct nvmm_cpu *vcpu)
 		vmcb->ctrl.v |= __SHIFTIN(state->crs[NVMM_X64_CR_CR8],
 		    VMCB_CTRL_V_TPR);
 
-		if (cpudata->xcr0_valid != 0) {
+		if (nvmm_x86_xcr0_mask != 0) {
 			/* Clear illegal XCR0 bits, set mandatory X87 bit. */
 			cpudata->gxcr0 = state->crs[NVMM_X64_CR_XCR0];
-			cpudata->gxcr0 &= cpudata->xcr0_valid;
+			cpudata->gxcr0 &= nvmm_x86_xcr0_mask;
 			cpudata->gxcr0 |= XCR0_X87;
 		}
 
@@ -2437,9 +2437,9 @@ svm_vcpu_setstate(struct nvmm_cpu *vcpu)
 		fpustate->fx_mxcsr_mask = x86_fpu_mxcsr_mask;
 		fpustate->fx_mxcsr &= fpustate->fx_mxcsr_mask;
 
-		if (cpudata->xcr0_valid != 0) {
+		if (nvmm_x86_xcr0_mask != 0) {
 			/* Reset XSTATE_BV, to force a reload. */
-			cpudata->gxsave.hdr.xstate_bv = cpudata->xcr0_valid;
+			cpudata->gxsave.hdr.xstate_bv |= XCR0_X87 | XCR0_SSE;
 		}
 	}
 
@@ -2545,7 +2545,34 @@ svm_vcpu_getstate(struct nvmm_cpu *vcpu)
 
 	CTASSERT(sizeof(cpudata->gxsave.fpu) == sizeof(state->fpu));
 	if (flags & NVMM_X64_STATE_FPU) {
-		memcpy(&state->fpu, &cpudata->gxsave.fpu, sizeof(state->fpu));
+		/* x87. */
+		if (nvmm_x86_xcr0_mask &&
+		    !(cpudata->gxsave.hdr.xstate_bv & XCR0_X87)) {
+			memset(&state->fpu, 0,
+			    offsetof(struct nvmm_x64_state_fpu, fx_mxcsr));
+			state->fpu.fx_cw = 0x037F;
+
+			state->fpu.fx_mxcsr = cpudata->gxsave.fpu.fx_mxcsr;
+			state->fpu.fx_mxcsr_mask =
+			    cpudata->gxsave.fpu.fx_mxcsr_mask;
+
+			memset(state->fpu.fx_87_ac, 0,
+			    sizeof(state->fpu.fx_87_ac));
+		} else {
+			memcpy(&state->fpu, &cpudata->gxsave.fpu,
+			    offsetof(struct nvmm_x64_state_fpu, fx_xmm));
+		}
+
+		/* SSE. */
+		if (nvmm_x86_xcr0_mask &&
+		    !(cpudata->gxsave.hdr.xstate_bv & XCR0_SSE)) {
+			memset(state->fpu.fx_xmm, 0,
+			    sizeof(state->fpu.fx_xmm));
+		} else {
+			memcpy(&state->fpu.fx_xmm,
+			    &cpudata->gxsave.fpu.fx_xmm,
+			    sizeof(state->fpu.fx_xmm));
+		}
 	}
 
 	comm->state_wanted = 0;
@@ -2665,8 +2692,6 @@ svm_vcpu_init(struct nvmm_machine *mach, struct nvmm_cpu *vcpu)
 	    /* EFER_UAIE excluded */
 	    /* EFER_AIBRSE excluded */
 	    /* EFER_ETLBI excluded */;
-
-	cpudata->xcr0_valid = SVM_XCR0_MASK_INIT & svm_xcr0_mask_supported;
 
 	/*
 	 * If DecodeAssists are supported:
@@ -2792,7 +2817,7 @@ svm_vcpu_init(struct nvmm_machine *mach, struct nvmm_cpu *vcpu)
 	vmcb->ctrl.n_cr3 = os_vmspace_pdirpa(mach->vm);
 
 	/* Init XSAVE header. */
-	cpudata->gxsave.hdr.xstate_bv = cpudata->xcr0_valid;
+	cpudata->gxsave.hdr.xstate_bv = nvmm_x86_xcr0_mask;
 	cpudata->gxsave.hdr.xcomp_bv = 0;
 
 	/* Install the RESET state. */
@@ -3041,6 +3066,10 @@ svm_ident(void)
 		return false;
 	}
 
+	if (!nvmm_x86_fpu_ident()) {
+		return false;
+	}
+
 	/* Want leaf Fn8000_000A. */
 	x86_get_cpuid(0x80000000, &descs);
 	if (descs.eax < 0x8000000a) {
@@ -3184,9 +3213,6 @@ svm_init(void)
 		goto error;
 	}
 
-	/* Init the XCR0 mask. */
-	svm_xcr0_mask_supported = SVM_XCR0_MASK_SUPPORTED & x86_xsave_features;
-
 	/* Init the max basic CPUID leaf. */
 	x86_get_cpuid(0x00000000, &descs);
 	svm_cpuid_max_basic = uimin(descs.eax, SVM_CPUID_MAX_BASIC);
@@ -3195,8 +3221,16 @@ svm_init(void)
 	x86_get_cpuid(0x80000000, &descs);
 	svm_cpuid_max_extended = uimin(descs.eax, SVM_CPUID_MAX_EXTENDED);
 
+	/* Detect the AMD FPU errata. */
+	if (svm_cpuid_max_extended >= 0x80000008) {
+		x86_get_cpuid(0x80000008, &descs);
+		if ((descs.ebx & CPUID_8_08_EBX_RstrFpErrPtrs) == 0) {
+			svm_fpu_leaks_ptrs = true;
+		}
+	}
+
 	/* Init the global host state. */
-	if (svm_xcr0_mask_supported != 0) {
+	if (nvmm_x86_xcr0_mask != 0) {
 		svm_global_hstate.xcr0 = x86_get_xcr(0);
 	}
 	svm_global_hstate.star = rdmsr(MSR_STAR);
@@ -3256,7 +3290,7 @@ svm_capability(struct nvmm_capability *cap)
 	cap->arch.vcpu_conf_support =
 	    NVMM_CAP_ARCH_VCPU_CONF_CPUID |
 	    NVMM_CAP_ARCH_VCPU_CONF_TPR;
-	cap->arch.xcr0_mask = svm_xcr0_mask_supported;
+	cap->arch.xcr0_mask = nvmm_x86_xcr0_mask;
 	cap->arch.mxcsr_mask = x86_fpu_mxcsr_mask;
 	cap->arch.conf_cpuid_maxops = SVM_NCPUIDS;
 }
