@@ -104,7 +104,7 @@ struct nvmm_machine {
 struct nvmm_impl {
 	const char *name;
 	bool (*ident)(void);
-	void (*init)(void);
+	int (*init)(void);
 	void (*fini)(void);
 	void (*capability)(struct nvmm_capability *);
 
@@ -116,7 +116,7 @@ struct nvmm_impl {
 
 	size_t state_size;
 
-	void (*machine_create)(struct nvmm_machine *);
+	int (*machine_create)(struct nvmm_machine *);
 	void (*machine_destroy)(struct nvmm_machine *);
 	int (*machine_configure)(struct nvmm_machine *, uint64_t, void *);
 

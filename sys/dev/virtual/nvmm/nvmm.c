@@ -222,17 +222,36 @@ nvmm_machine_create(struct nvmm_owner *owner,
 	mach->gpa_begin = 0;
 	mach->gpa_end = NVMM_MAX_RAM;
 	mach->vm = os_vmspace_create(mach->gpa_begin, mach->gpa_end);
+	if (mach->vm == NULL) {
+		goto error;
+	}
 
 	/* Create the comm vmobj. */
-	mach->commvmobj = os_vmobj_create(
-	    NVMM_MAX_VCPUS * NVMM_COMM_PAGE_SIZE);
+	mach->commvmobj = os_vmobj_create(NVMM_MAX_VCPUS * NVMM_COMM_PAGE_SIZE);
+	if (mach->commvmobj == NULL) {
+		os_vmspace_destroy(mach->vm);
+		mach->vm = NULL;
+		goto error;
+	}
 
-	(*nvmm_impl->machine_create)(mach);
+	error = (*nvmm_impl->machine_create)(mach);
+	if (error) {
+		os_vmspace_destroy(mach->vm);
+		mach->vm = NULL;
+		os_vmobj_rel(mach->commvmobj);
+		mach->commvmobj = NULL;
+		goto error;
+	}
 
 	args->machid = mach->machid;
 	nvmm_machine_put(mach);
 
 	return 0;
+
+error:
+	nvmm_machine_free(mach);
+	nvmm_machine_put(mach);
+	return ENOMEM;
 }
 
 static void
@@ -253,19 +272,22 @@ nvmm_do_machine_destroy(struct nvmm_machine *mach)
 		os_atomic_dec_uint(&mach->ncpus);
 	}
 
-	(*nvmm_impl->machine_destroy)(mach);
-
 	/* Free the machine vmspace. */
 	os_vmspace_destroy(mach->vm);
+	mach->vm = NULL;
 
 	/* Free the comm vmobj. */
 	os_vmobj_rel(mach->commvmobj);
+	mach->commvmobj = NULL;
+
+	(*nvmm_impl->machine_destroy)(mach);
 
 	/* Drop the kernel vmobj refs. */
 	for (i = 0; i < NVMM_MAX_HMAPPINGS; i++) {
 		if (!mach->hmap[i].present)
 			continue;
 		os_vmobj_rel(mach->hmap[i].vmobj);
+		mach->hmap[i].vmobj = NULL;
 	}
 
 	nvmm_machine_free(mach);
@@ -306,6 +328,9 @@ nvmm_machine_configure(struct nvmm_owner *owner,
 
 	allocsz = nvmm_impl->mach_conf_sizes[op];
 	data = os_mem_alloc(allocsz);
+	if (data == NULL) {
+		return ENOMEM;
+	}
 
 	error = nvmm_machine_get(owner, args->machid, &mach, true);
 	if (error) {
@@ -419,11 +444,15 @@ nvmm_vcpu_configure(struct nvmm_owner *owner,
 	int error;
 
 	op = NVMM_VCPU_CONF_MD(args->op);
-	if (__predict_false(op >= nvmm_impl->vcpu_conf_max))
+	if (__predict_false(op >= nvmm_impl->vcpu_conf_max)) {
 		return EINVAL;
+	}
 
 	allocsz = nvmm_impl->vcpu_conf_sizes[op];
 	data = os_mem_alloc(allocsz);
+	if (data == NULL) {
+		return ENOMEM;
+	}
 
 	error = nvmm_machine_get(owner, args->machid, &mach, false);
 	if (error) {
@@ -703,6 +732,11 @@ nvmm_hva_map(struct nvmm_owner *owner, struct nvmm_ioc_hva_map *args)
 	hmapping->hva = args->hva;
 	hmapping->size = args->size;
 	hmapping->vmobj = os_vmobj_create(hmapping->size);
+	if (hmapping->vmobj == NULL) {
+		hmapping->present = false;
+		error = ENOMEM;
+		goto out;
+	}
 	uva = hmapping->hva;
 
 	/* Map the vmobj into the user address space, as pageable. */
@@ -919,10 +953,17 @@ int
 nvmm_init(void)
 {
 	size_t i, n;
+	int error;
 
 	nvmm_impl = nvmm_ident();
 	if (nvmm_impl == NULL)
 		return ENOTSUP;
+
+	error = (*nvmm_impl->init)();
+	if (error) {
+		nvmm_impl = NULL;
+		return error;
+	}
 
 	for (i = 0; i < NVMM_MAX_MACHINES; i++) {
 		machines[i].machid = i;
@@ -933,8 +974,6 @@ nvmm_init(void)
 			os_mtx_init(&machines[i].cpus[n].lock);
 		}
 	}
-
-	(*nvmm_impl->init)();
 
 	return 0;
 }

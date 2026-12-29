@@ -3219,6 +3219,10 @@ vmx_vcpu_create(struct nvmm_machine *mach, struct nvmm_cpu *vcpu)
 		goto error;
 
 	os_cpuset_init(&cpudata->htlb_want_flush);
+	if (cpudata->htlb_want_flush == NULL) {
+		error = ENOMEM;
+		goto error;
+	}
 
 	/* Init the VCPU info. */
 	vmx_vcpu_init(mach, vcpu);
@@ -3362,10 +3366,16 @@ vmx_tlb_flush(struct pmap *pm)
 }
 #endif
 
-static void
+static int
 vmx_machine_create(struct nvmm_machine *mach)
 {
 	struct vmx_machdata *machdata;
+
+	machdata = os_mem_zalloc(sizeof(struct vmx_machdata));
+	if (machdata == NULL) {
+		return ENOMEM;
+	}
+	mach->machdata = machdata;
 
 	/* Transform into an EPT pmap. */
 #if defined(__NetBSD__)
@@ -3377,11 +3387,9 @@ vmx_machine_create(struct nvmm_machine *mach)
 	    vmx_ept_has_ad ? 0 : PMAP_EMULATE_AD_BITS);
 #endif
 
-	machdata = os_mem_zalloc(sizeof(struct vmx_machdata));
-	mach->machdata = machdata;
-
 	/* Start with an hTLB flush everywhere. */
 	machdata->mach_htlb_gen = 1;
+	return 0;
 }
 
 static void
@@ -3618,19 +3626,34 @@ vmx_ident(void)
 	return true;
 }
 
-static void
+static int
 vmx_init_asid(uint32_t maxasid)
 {
 	size_t allocsz;
 
-	os_mtx_init(&vmx_asidlock);
-
 	vmx_maxasid = maxasid;
 	allocsz = roundup(maxasid, 8) / 8;
 	vmx_asidmap = os_mem_zalloc(allocsz);
+	if (vmx_asidmap == NULL) {
+		return ENOMEM;
+	}
 
 	/* ASID 0 is reserved for the host. */
 	vmx_asidmap[0] |= __BIT(0);
+
+	os_mtx_init(&vmx_asidlock);
+	return 0;
+}
+
+static void
+vmx_fini_asid(void)
+{
+	size_t allocsz;
+
+	allocsz = roundup(vmx_maxasid, 8) / 8;
+	os_mem_free(vmx_asidmap, allocsz);
+
+	os_mtx_destroy(&vmx_asidlock);
 }
 
 static
@@ -3693,7 +3716,7 @@ vmx_init_l1tf(void)
 	}
 }
 
-static void
+static int
 vmx_init(void)
 {
 	struct vmxon *vmxon;
@@ -3701,16 +3724,22 @@ vmx_init(void)
 	cpuid_desc_t descs;
 	os_cpu_t *cpu;
 	uint64_t msr;
-	size_t max_cpus;
+	size_t i, max_cpus;
 	paddr_t pa;
 	vaddr_t va;
 	int error;
 
 	max_cpus = OS_MAXCPUS;
 	vmxoncpu = os_mem_zalloc(max_cpus * sizeof(struct vmxoncpu));
+	if (vmxoncpu == NULL) {
+		return ENOMEM;
+	}
 
 	/* Init the ASID bitmap (VPID). */
-	vmx_init_asid(VPID_MAX);
+	error = vmx_init_asid(VPID_MAX);
+	if (error) {
+		goto error;
+	}
 
 	/* Init the XCR0 mask. */
 	vmx_xcr0_mask_supported = VMX_XCR0_MASK_SUPPORTED & x86_xsave_features;
@@ -3758,7 +3787,7 @@ vmx_init(void)
 	OS_CPU_FOREACH(cpu) {
 		error = os_contigpa_zalloc(&pa, &va, 1);
 		if (error) {
-			panic("%s: out of memory", __func__);
+			goto error;
 		}
 		vmxoncpu[os_cpu_number(cpu)].pa = pa;
 		vmxoncpu[os_cpu_number(cpu)].va = va;
@@ -3768,17 +3797,20 @@ vmx_init(void)
 	}
 
 	os_ipi_broadcast(vmx_change_cpu, (void *)true);
-}
+	return 0;
 
-static void
-vmx_fini_asid(void)
-{
-	size_t allocsz;
-
-	allocsz = roundup(vmx_maxasid, 8) / 8;
-	os_mem_free(vmx_asidmap, allocsz);
-
-	os_mtx_destroy(&vmx_asidlock);
+error:
+	if (vmx_asidmap != NULL) {
+		vmx_fini_asid();
+	}
+	for (i = 0; i < max_cpus; i++) {
+		if (vmxoncpu[i].pa != 0) {
+			os_contigpa_free(vmxoncpu[i].pa, vmxoncpu[i].va, 1);
+			vmxoncpu[i].pa = 0;
+		}
+	}
+	os_mem_free(vmxoncpu, max_cpus * sizeof(struct vmxoncpu));
+	return error;
 }
 
 static void
@@ -3790,8 +3822,10 @@ vmx_fini(void)
 
 	max_cpus = OS_MAXCPUS;
 	for (i = 0; i < max_cpus; i++) {
-		if (vmxoncpu[i].pa != 0)
+		if (vmxoncpu[i].pa != 0) {
 			os_contigpa_free(vmxoncpu[i].pa, vmxoncpu[i].va, 1);
+			vmxoncpu[i].pa = 0;
+		}
 	}
 
 	os_mem_free(vmxoncpu, max_cpus * sizeof(struct vmxoncpu));
