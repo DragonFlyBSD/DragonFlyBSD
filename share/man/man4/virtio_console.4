@@ -22,7 +22,7 @@
 .\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.Dd October 22, 2014
+.Dd December 30, 2026
 .Dt VIRTIO_CONSOLE 4
 .Os
 .Sh NAME
@@ -33,6 +33,7 @@ To compile this driver into the kernel,
 place the following lines in your
 kernel configuration file:
 .Bd -ragged -offset indent
+.Cd "device virtio"
 .Cd "device virtio_console"
 .Ed
 .Pp
@@ -45,19 +46,39 @@ virtio_console_load="YES"
 .Sh DESCRIPTION
 The
 .Nm
-device driver provides support for VirtIO console devices.
+driver supports VirtIO console devices over modern PCI and MMIO version 2.
+See
+.Xr virtio_mmio 4
+for the loader settings required by MMIO devices.
 .Pp
 The console device may have one or more ports.
 Each port is similar to a simple serial interface, and
 each port is accessible through
 .Xr tty 4 .
+.Pp
+The read-only
+.Xr sysctl 8
+variable
+.Va dev.vcon.N.portP_name
+reports the name assigned by the host to port
+.Ar P
+on device
+.Ar N .
 .Sh FILES
-.Bl -tag -width ".Pa /dev/ttyV?.??" -compact
-.It Pa /dev/ttyV?.??
+.Bl -tag -width "/dev/vconN.P" -compact
+.It Pa /dev/vcon Ns Ar N
+Port zero on device
+.Ar N .
+.It Pa /dev/vcon Ns Ar N Ns \&. Ns Ar P
+Additional port
+.Ar P
+on device
+.Ar N .
 .El
 .Sh SEE ALSO
 .Xr tty 4 ,
-.Xr virtio 4
+.Xr virtio 4 ,
+.Xr virtio_mmio 4
 .Sh HISTORY
 The
 .Nm
