@@ -176,6 +176,8 @@ static device_method_t pci_methods[] = {
 	DEVMETHOD(pci_release_msix_vector, pci_release_msix_vector_method),
 	DEVMETHOD(pci_msi_count,	pci_msi_count_method),
 	DEVMETHOD(pci_msix_count,	pci_msix_count_method),
+	DEVMETHOD(pci_msix_table_bar,	pci_msix_table_bar_method),
+	DEVMETHOD(pci_msix_pba_bar,	pci_msix_pba_bar_method),
 
 	DEVMETHOD_END
 };
@@ -1631,6 +1633,26 @@ pci_msix_count_method(device_t dev, device_t child)
 	if (pci_do_msix && msix->msix_location != 0)
 		return (msix->msix_msgnum);
 	return (0);
+}
+
+int
+pci_msix_table_bar_method(device_t dev, device_t child)
+{
+	struct pci_devinfo *dinfo = device_get_ivars(child);
+
+	if (pci_msix_count_method(dev, child) == 0)
+		return (-1);
+	return (dinfo->cfg.msix.msix_table_bar);
+}
+
+int
+pci_msix_pba_bar_method(device_t dev, device_t child)
+{
+	struct pci_devinfo *dinfo = device_get_ivars(child);
+
+	if (pci_msix_count_method(dev, child) == 0)
+		return (-1);
+	return (dinfo->cfg.msix.msix_pba_bar);
 }
 
 int
