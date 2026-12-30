@@ -522,6 +522,8 @@ device_t pci_iterate_class(struct pci_devinfo **dinfop,
 
 /* Can be used by drivers to manage the MSI-X table. */
 int	pci_pending_msix_vector(device_t dev, u_int index);
+int	pci_alloc_msix_cpumap(device_t dev, int *count, const int *cpumap);
+int	pci_release_msix(device_t dev);
 int	pci_setup_msix(device_t dev);
 void	pci_teardown_msix(device_t dev);
 void	pci_enable_msix(device_t dev);
