@@ -32,7 +32,7 @@
 .\"	from: @(#)sh.1	8.6 (Berkeley) 5/4/95
 .\" $FreeBSD: head/bin/sh/sh.1 362957 2020-07-06 10:05:35Z 0mp $
 .\"
-.Dd September 27, 2020
+.Dd December 31, 2026
 .Dt SH 1
 .Os
 .Sh NAME
@@ -40,14 +40,14 @@
 .Nd command interpreter (shell)
 .Sh SYNOPSIS
 .Nm
-.Op Fl /+abCEefhIimnPpTuVvx
+.Op Fl /+abCEefhIilmnPpTuVvx
 .Op Fl /+o Ar longname
 .Oo
 .Ar script
 .Op Ar arg ...
 .Oc
 .Nm
-.Op Fl /+abCEefhIimnPpTuVvx
+.Op Fl /+abCEefhIilmnPpTuVvx
 .Op Fl /+o Ar longname
 .Fl c Ar string
 .Oo
@@ -55,7 +55,7 @@
 .Op Ar arg ...
 .Oc
 .Nm
-.Op Fl /+abCEefhIimnPpTuVvx
+.Op Fl /+abCEefhIilmnPpTuVvx
 .Op Fl /+o Ar longname
 .Fl s
 .Op Ar arg ...
@@ -112,6 +112,9 @@ if it begins with a dash
 the shell is also considered a login shell.
 This is normally done automatically by the system
 when the user first logs in.
+The
+.Fl l
+option also starts a login shell.
 A login shell first reads commands
 from the files
 .Pa /etc/profile
@@ -167,7 +170,8 @@ All of the single letter options to
 .Nm
 have a corresponding long name,
 with the exception of
-.Fl c
+.Fl c ,
+.Fl l ,
 and
 .Fl /+o .
 These long names are provided next to the single letter options
@@ -190,6 +194,10 @@ enables the option,
 while using a plus
 .Pq Ql +
 disables the option.
+As an exception,
+.Cm +l
+has the same effect as
+.Fl l .
 A
 .Dq Li --
 or plain
@@ -254,6 +262,11 @@ Ignore
 from input when in interactive mode.
 .It Fl i Li interactive
 Force the shell to behave interactively.
+.It Fl l
+Start a login shell, even when executing a command with
+.Fl c .
+This option is only valid at invocation and cannot be used with
+.Ic set .
 .It Fl m Li monitor
 Turn on job control (set automatically when interactive).
 A new process group is created for each pipeline (called a job).
