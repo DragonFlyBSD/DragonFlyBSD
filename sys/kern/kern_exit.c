@@ -596,12 +596,10 @@ exit1(int rv)
 	}
 
 	/*
-	 * Save exit status and final rusage info.  We no longer add
-	 * child rusage info into self times, wait4() and kern_wait()
-	 * handles it in order to properly support wait6().
+	 * Final rusage is saved in lwp_exit().  Child rusage is not added
+	 * to self times; wait4() and kern_wait() handle it in order to
+	 * properly support wait6().
 	 */
-	calcru_proc(p, &p->p_ru);
-	/*ruadd(&p->p_ru, &p->p_cru); REMOVED */
 
 	/*
 	 * notify interested parties of our demise.
@@ -681,6 +679,7 @@ lwp_exit(int masterexit, void *waddr)
 	struct thread *td = curthread;
 	struct lwp *lp = td->td_lwp;
 	struct proc *p = lp->lwp_proc;
+	struct timeval up, sp;
 	int dowake = 0;
 
 	/*
@@ -747,13 +746,9 @@ lwp_exit(int masterexit, void *waddr)
 		tsleep(lp, 0, "lwpexit", 1);
 
 	/* Hand down resource usage to our proc */
-	if (masterexit == 0) {
-		struct timeval up, sp;
-
-		calcru(lp, &up, &sp);
-		timevaladd(&lp->lwp_ru.ru_utime, &up);
-		timevaladd(&lp->lwp_ru.ru_stime, &sp);
-	}
+	calcru(lp, &up, &sp);
+	timevaladd(&lp->lwp_ru.ru_utime, &up);
+	timevaladd(&lp->lwp_ru.ru_stime, &sp);
 	ruadd(&p->p_ru, &lp->lwp_ru);
 
 	/*
