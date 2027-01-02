@@ -114,6 +114,9 @@ static	int		sc_console_unit = -1;
 static  scr_stat    	*sc_console;
 static	struct tty	*sc_console_tty;
 static	void		*kernel_console_ts;
+/* Console interrupts cannot wait for a sleepable framebuffer resize. */
+static u_char		sc_resize_output[4096];
+static unsigned int	sc_resize_used;
 
 static  char        	init_done = COLD;
 static  char		shutdown_in_progress = FALSE;
@@ -1859,6 +1862,11 @@ scstart(struct tty *tp)
     scr_stat *scp = SC_STAT(tp->t_dev);
 
     syscons_lock();
+    if (scp->resizing) {
+	scp->tty_pending = 1;
+	syscons_unlock();
+	return;
+    }
     if (scp->status & SLKED ||
 	(scp == scp->sc->cur_scp && scp->sc->blink_in_progress))
     {
@@ -1955,6 +1963,16 @@ sccnterm(struct consdev *cp)
 #endif
 }
 
+static int
+sc_ddb_active(void)
+{
+#ifdef DDB
+    return db_active;
+#else
+    return 0;
+#endif
+}
+
 /*
  * Console path - cannot block!
  */
@@ -1974,6 +1992,15 @@ sccnputc(void *private, int c)
 
     if (syscons_lock_nonblock() != 0)
 	return;
+    if (scp->resizing) {
+	/* A panic or DDB may never return to finish the resize. */
+	if (panicstr || debugger || sc_ddb_active())
+	    sc_kms_emergency_putc(scp, c);
+	else if (sc_resize_used < sizeof(sc_resize_output))
+	    sc_resize_output[sc_resize_used++] = c;
+	syscons_unlock();
+	return;
+    }
 #ifndef SC_NO_HISTORY
     if (scp == scp->sc->cur_scp && scp->status & SLKED) {
 	scp->status &= ~SLKED;
@@ -2049,7 +2076,7 @@ sccndbctl(void *private, int on)
 {
     /* assert(sc_console_unit >= 0) */
     /* try to switch to the kernel console screen */
-    if (on && debugger == 0) {
+    if (on && debugger == 0 && !sc_console->resizing) {
 	/*
 	 * TRY to make sure the screen saver is stopped, 
 	 * and the screen is updated before switching to 
@@ -2149,13 +2176,11 @@ sccngetch(int flags)
 static void
 sccnupdate(scr_stat *scp)
 {
-    int ddb_active;
+    int ddb_active = sc_ddb_active();
 
-#ifdef DDB
-    ddb_active = db_active;
-#else
-    ddb_active = 0;
-#endif
+    /* DDB input can also request a refresh while the VTB is invalid. */
+    if (scp->resizing)
+	return;
 
     /* this is a cut-down version of scrn_timer()... */
 
@@ -2337,13 +2362,7 @@ scrn_update(scr_stat *scp, int show_cursor, int flags)
     int copos;
     int s;
     int e;
-    int ddb_active;
-
-#ifdef DDB
-    ddb_active = db_active;
-#else
-    ddb_active = 0;
-#endif
+    int ddb_active = sc_ddb_active();
 
     /*
      * Try to run large screen updates as an async operation, which will
@@ -3632,6 +3651,69 @@ sc_clean_up(scr_stat *scp, int need_unlock)
     return 0;
 }
 
+/*
+ * Drain any current writer before changing geometry.  The resize can sleep,
+ * so leave the spinlock available to console interrupts and tty starts.
+ */
+void
+sc_hold_output(scr_stat *scp)
+{
+    syscons_lock();
+    ++scp->resizing;
+    syscons_unlock();
+}
+
+static void
+sc_restart_tty(struct tty *tp)
+{
+    if (tp == NULL)
+	return;
+    lwkt_gettoken(&tp->t_token);
+    if (ISTTYOPEN(tp) && tp->t_outq.c_cc)
+	scstart(tp);
+    lwkt_reltoken(&tp->t_token);
+}
+
+static void
+sc_restart_output(void *arg, int pending)
+{
+    scr_stat *scp = arg;
+
+    sc_restart_tty(VIRTUAL_TTY(scp->sc, scp->index));
+    if (scp == sc_console)
+	sc_restart_tty(sc_console_tty);
+}
+
+void
+sc_resume_output(scr_stat *scp)
+{
+    void *save;
+
+    syscons_lock();
+    KKASSERT(scp->resizing > 0);
+    if (--scp->resizing != 0) {
+	syscons_unlock();
+	return;
+    }
+    if (scp == sc_console && sc_resize_used) {
+	save = scp->ts;
+	if (kernel_console_ts != NULL)
+	    scp->ts = kernel_console_ts;
+	sc_puts(scp, sc_resize_output, sc_resize_used);
+	sc_resize_used = 0;
+	scp->ts = save;
+    }
+    /*
+     * A VT switch may still own the outer syscons spinlock.  Writers
+     * enter scstart() with the tty token held, so never acquire it here.
+     */
+    if (scp->tty_pending) {
+	scp->tty_pending = 0;
+	taskqueue_enqueue(taskqueue_thread[0], &scp->tty_restart);
+    }
+    syscons_unlock();
+}
+
 void
 sc_alloc_scr_buffer(scr_stat *scp, int wait, int discard)
 {
@@ -3696,6 +3778,7 @@ init_scp(sc_softc_t *sc, int vty, scr_stat *scp)
 
     bzero(scp, sizeof(*scp));
 
+    TASK_INIT(&scp->tty_restart, 0, sc_restart_output, scp);
     scp->index = vty;
     scp->sc = sc;
     scp->status = 0;

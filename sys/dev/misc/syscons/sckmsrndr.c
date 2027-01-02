@@ -38,8 +38,10 @@
 
 #include <machine/console.h>
 #include <machine/framebuffer.h>
+#include <machine/pc/display.h>
 
 #include "syscons.h"
+#include "sctermvar.h"
 
 #include <bus/isa/isareg.h>
 
@@ -554,6 +556,56 @@ kms_draw(scr_stat *scp, int from, int count, int flip)
 			p = draw_pos;
 		}
 	}
+}
+
+/*
+ * During a resize neither the text buffer nor its geometry can be trusted.
+ * Give panic and DDB a small, allocation-free console on the new framebuffer.
+ * Use the regular text and scrolling helpers with a private cursor and VTB.
+ */
+void
+sc_kms_emergency_putc(scr_stat *src, u_char c)
+{
+	static uint16_t cells[COL * ROW];
+	static scr_stat screen;
+	scr_stat *scp = &screen;
+	struct fb_info *fb = src->sc->fbi;
+	u_char *p = &c;
+	int len = 1;
+
+	if (fb == NULL || !fb->vaddr || src->font == NULL ||
+	    src->font_width <= 0 || src->font_height <= 0)
+		return;
+	if (scp->sc != src->sc ||
+	    scp->fbi_generation != src->sc->fbi_generation) {
+		int scale;
+
+		scale = imin(fb->width / (COL * src->font_width),
+			     fb->height / (ROW * src->font_height));
+		scale = imax(1, scale);
+		scp->sc = src->sc;
+		scp->fbi_generation = src->sc->fbi_generation;
+		scp->font = src->font;
+		scp->font_width = src->font_width;
+		scp->font_height = src->font_height;
+		scp->blk_width = scale * scp->font_width;
+		scp->blk_height = scale * scp->font_height;
+		scp->xsize = imin(COL, fb->width / scp->blk_width);
+		scp->ysize = imin(ROW, fb->height / scp->blk_height);
+		sc_vtb_init(&scp->vtb, VTB_MEMORY, scp->xsize, scp->ysize,
+			    cells, FALSE);
+		sc_move_cursor(scp, 0, 0);
+		sc_vtb_clear(&scp->vtb, ' ', SC_KERNEL_CONS_ATTR << 8);
+		mark_all(scp);
+	}
+	if (!scp->xsize || !scp->ysize || c == '\a' || c == '\f')
+		return;
+	sc_term_gen_print(scp, &p, &len, SC_KERNEL_CONS_ATTR << 8);
+	sc_term_gen_scroll(scp, ' ', SC_KERNEL_CONS_ATTR << 8);
+	if (scp->start <= scp->end)
+		kms_draw(scp, scp->start, scp->end - scp->start + 1, 0);
+	scp->start = scp->xsize * scp->ysize;
+	scp->end = -1;
 }
 
 static void
