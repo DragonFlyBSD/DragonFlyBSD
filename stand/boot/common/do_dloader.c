@@ -101,6 +101,13 @@ interact(void)
     setenv("base", DirBase, 1);
 
     /*
+     * Select the one-shot kernel before the menu is built, so that the
+     * first cd into a kernel directory and its loader.conf are the ones
+     * the entry asks for.
+     */
+    nextboot_reserve();
+
+    /*
      * Read our default configuration
      */
     if (include("dloader.rc") != CMD_OK)

@@ -1,0 +1,211 @@
+.\" Copyright (c) 2026 The DragonFly Project
+.\" Copyright (c) 2002 Gordon Tetlow
+.\" All rights reserved.
+.\"
+.\" Redistribution and use in source and binary forms, with or without
+.\" modification, are permitted provided that the following conditions
+.\" are met:
+.\" 1. Redistributions of source code must retain the above copyright
+.\"    notice, this list of conditions and the following disclaimer.
+.\" 2. Redistributions in binary form must reproduce the above copyright
+.\"    notice, this list of conditions and the following disclaimer in the
+.\"    documentation and/or other materials provided with the distribution.
+.\"
+.\" THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+.\" ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+.\" IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+.\" ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+.\" FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+.\" DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+.\" OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+.\" HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+.\" LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+.\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+.\" SUCH DAMAGE.
+.\"
+.Dd December 25, 2026
+.Dt NEXTBOOT 8
+.Os
+.Sh NAME
+.Nm nextboot
+.Nd "specify an alternate kernel and boot flags for the next reboot"
+.Sh SYNOPSIS
+.Nm
+.Op Fl af
+.Op Fl e Ar variable=value
+.Op Fl k Ar kernel
+.Op Fl o Ar options
+.Nm
+.Fl D
+.Sh DESCRIPTION
+The
+.Nm
+utility specifies an alternate kernel, boot flags, or kernel environment
+for the next boot only.
+The
+.Xr loader 8
+marks the entry as used before it loads a kernel, so if the new kernel
+hangs the machine, the next boot reverts to the previous configuration.
+.Pp
+A menu item that is selected by hand in the loader also uses up the
+entry, but the settings from
+.Fl e
+and
+.Fl o
+are not applied.
+The kernel from
+.Fl k
+is still booted, unless the item names another kernel directory.
+.Pp
+The options are as follows:
+.Bl -tag -width ".Fl o Ar options"
+.It Fl a
+Append to the entry that is waiting for its boot instead of replacing
+it.
+An entry that an earlier boot has used is not carried over.
+.It Fl D
+Remove an existing entry.
+This option cannot be combined with any other option.
+.It Fl e Ar variable=value
+Set
+.Va variable
+to
+.Va value
+for the next boot.
+The assignment is applied like a
+.Pa loader.conf
+line: tunables (names containing a dot) and variables that the loader
+exports are placed in the kernel environment, other names stay loader
+variables.
+The value is quoted when it is written to the
+.Nm
+configuration.
+.It Fl f
+Force.
+Do not check that the kernel exists, and only warn when
+.Pa /boot
+is not a UFS file system on a BIOS boot or when the entry cannot be
+written.
+.It Fl k Ar kernel
+Load the kernel and modules from the directory
+.Ar kernel
+relative to
+.Pa /boot
+on the next boot.
+The name may contain letters, digits, `.', `_' and `-'; a name with a
+slash, a space or a quote is rejected.
+.It Fl o Ar options
+Pass
+.Ar options
+to the kernel as
+.Va kernel_options
+on the next boot.
+.El
+.Sh IMPLEMENTATION NOTES
+The loader reads the entry before it builds the menu.
+It checks that the kernel directory contains an ELF kernel, marks the
+entry as used, and then selects the directory as
+.Va default_kernel .
+An entry with an invalid kernel is discarded, and one that cannot be
+marked as used is not applied.
+The size of an entry is limited to 1024 bytes.
+.Ss BIOS
+The entry is stored in
+.Pa /boot/nextboot.conf .
+The loader marks it as used by overwriting the first line in place, so
+.Pa /boot
+must be a UFS file system on media that the firmware can write.
+.Ss UEFI
+The entry is stored in the EFI variable
+.Va NextBootConf
+with the vendor GUID
+.Li c185c676-2cc3-4582-bcb8-63e1c419e766 ,
+in the same format as
+.Pa /boot/nextboot.conf .
+The file itself is not used; if it holds an unused entry, it is removed
+when a new entry is stored, so that a later BIOS boot does not apply it.
+The loader marks the entry as used by deleting the variable.
+.Pp
+The variable is shared by all disks of the machine, so the entry also
+records the GUID of the GPT partition that the system was booted from.
+The loader ignores an entry for another partition and leaves it in
+place.
+.Pa loader.efi
+passes the GUID to the system in
+.Va boot.partition_guid .
+It is not set when the boot device is not a GPT partition or when the
+boot files are on an EFI system partition;
+.Nm
+then refuses to store an entry, even with
+.Fl f .
+.Pp
+Access to the variable requires root privileges and
+.Xr efidev 4 ;
+.Nm
+loads
+.Pa efirt.ko
+if necessary.
+.Sh FILES
+.Bl -tag -width ".Pa /boot/nextboot.conf" -compact
+.It Pa /boot/nextboot.conf
+The configuration file that is used on a BIOS boot.
+.It Va NextBootConf
+The EFI variable that is used on a UEFI boot.
+.El
+.Sh EXAMPLES
+To boot the
+.Pa kernel.test
+kernel with the
+.Nm
+command:
+.Pp
+.Dl "nextboot -k kernel.test"
+.Pp
+To boot the normal kernel into single user mode:
+.Pp
+.Dl "nextboot -o ""-s"""
+.Pp
+To remove an existing nextboot configuration:
+.Pp
+.Dl "nextboot -D"
+.Sh SEE ALSO
+.Xr boot 8 ,
+.Xr loader 8 ,
+.Xr reboot 8
+.Sh HISTORY
+A
+.Nm
+utility appeared in
+.Fx 2.2 .
+It worked only with the legacy boot code and was removed in
+.Dx 5.7 .
+It was reimplemented in
+.Dx 6.7 ,
+following the design of the current
+.Fx
+version.
+.Sh AUTHORS
+.An -nosplit
+This manual page was originally written by
+.An Gordon Tetlow Aq Mt gordon@FreeBSD.org .
+It was updated for the
+.Dx
+implementation by
+.An David Bidner Aq Mt david@crap.solutions .
+.Sh BUGS
+Only
+.Va variable Ns = Ns Va value
+lines are read; the
+.Va loader_conf_files
+variable is not supported.
+.Pp
+On UEFI, a
+.Pa /boot/loader.conf
+that changes
+.Va currdev
+is not supported: the entry is used up, but its settings are not
+applied.
+.Pp
+The EFI variable cannot be seen or removed from a BIOS boot.
+.Pp
+Cloned disks with the same partition GUID cannot be told apart.
