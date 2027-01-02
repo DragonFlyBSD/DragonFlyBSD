@@ -32,6 +32,7 @@
 #include <err.h>
 #include <fcntl.h>
 #include <kvm.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <math.h>
@@ -90,7 +91,7 @@ static char smp_header[] =
 "   PID %-*.*s NICE  SIZE    RES    STATE   C   TIME   CTIME    CPU COMMAND";
 
 #define smp_Proc_format \
-	"%6d %-*.*s %3d%7s %6s %8.8s %3d %6s %7s %5.2f%% %.*s"
+	"%6d %-*.*s %3d%7s %6s %8.8s %3d %6s %7s %5s%% %.*s"
 
 
 static kvm_t *kd;
@@ -173,6 +174,7 @@ static uint64_t prev_pbase_time;	/* unit: us */
 static struct kinfo_proc *prev_pbase;
 static int prev_pbase_alloc;
 static int prev_nproc;
+static bool pctcpu_valid;
 static int fscale;
 
 /* these are for getting the memory statistics */
@@ -499,8 +501,11 @@ fixup_pctcpu(struct kinfo_proc *fixit, uint64_t d)
 	uint64_t ticks, prev_ticks;
 	int i;
 
-	if (prev_nproc == 0 || d == 0)
+	if (prev_nproc == 0 || d == 0) {
+		/* No previous sample; don't use the kernel's average. */
+		LP(fixit, pctcpu) = 0;
 		return;
+	}
 
 	if (LP(fixit, pid) == -1) {
 		/* Skip kernel "idle" threads */
@@ -580,6 +585,7 @@ get_process_info(struct system_info *si, struct process_select *sel,
 	t = (tv.tv_sec * 1000000ULL) + (tv.tv_nsec / 1000ULL);
 	if (prev_pbase_time > 0 && t > prev_pbase_time)
 		d = t - prev_pbase_time;
+	pctcpu_valid = (prev_nproc != 0 && d != 0);
 
 	/* get a pointer to the states summary array */
 	si->procstates = process_states;
@@ -716,13 +722,12 @@ format_next_process(caddr_t xhandle, char *(*get_userid) (int))
 	struct kinfo_proc *pp;
 	long cputime;
 	long ccputime;
-	double pct;
 	struct handle *hp;
 	char status[16];
 	int state;
 	int xnice;
 	char *wmesg, *comm;
-	char cputime_fmt[10], ccputime_fmt[10];
+	char cputime_fmt[10], ccputime_fmt[10], cpu_fmt[16];
 
 	/* find and remember the next proc structure */
 	hp = (struct handle *)xhandle;
@@ -767,7 +772,12 @@ format_next_process(caddr_t xhandle, char *(*get_userid) (int))
 	format_time(ccputime, ccputime_fmt, sizeof(ccputime_fmt));
 
 	/* calculate the base for cpu percentages */
-	pct = pctdouble(LP(pp, pctcpu));
+	if (pctcpu_valid) {
+		snprintf(cpu_fmt, sizeof(cpu_fmt), "%.2f",
+		    100.0 * pctdouble(LP(pp, pctcpu)));
+	} else {
+		cpu_fmt[0] = '\0';
+	}
 
 	/* generate "STATE" field */
 	state = PS_MAX;
@@ -847,7 +857,7 @@ format_next_process(caddr_t xhandle, char *(*get_userid) (int))
 	    LP(pp, cpuid),
 	    cputime_fmt,
 	    ccputime_fmt,
-	    100.0 * pct,
+	    cpu_fmt,
 	    cmdlength,
 	    cmdfield);
 

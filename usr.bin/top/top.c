@@ -938,8 +938,9 @@ main(int argc, char *argv[])
 	release_signals(mask);
 
 	/* some systems require a warmup */
-	/* always do a warmup for batch mode */
-	if (gstate->interactive == 0 || statics.flags.warmup)
+	/* always do a warmup for batch mode or a single display */
+	if (gstate->interactive == 0 || gstate->displays == 1 ||
+	    statics.flags.warmup)
 	{
 	    struct system_info system_info;
 	    struct timeval timeout;
