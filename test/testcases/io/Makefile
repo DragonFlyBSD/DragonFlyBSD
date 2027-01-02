@@ -1,3 +1,4 @@
+SUBDIR+= eventfd_1
 SUBDIR+= pselect_1
 SUBDIR+= select_1 select_2 select_3 select_4
 SUBDIR+= sendfd_1

@@ -276,9 +276,10 @@
  * 600701 - add PIOD_READ_AUXV to ptrace(2)
  * 600702 - change struct image_params for interpreter chaining
  * 600703 - extexit(2) wakes umtx waiters on LWP exit
+ * 600704 - add eventfd(2)
  */
 #undef __DragonFly_version
-#define __DragonFly_version 600703	/* propagated to newvers */
+#define __DragonFly_version 600704	/* propagated to newvers */
 
 #include <sys/_null.h>
 

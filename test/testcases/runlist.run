@@ -1,4 +1,5 @@
 # Testcase				type		Options			Command line arguments
+io/eventfd_1/eventfd_1			userland	timeout=90
 io/kqueue_1/kqueue_1			userland	defaults
 io/kqueue_2/kqueue_2			userland	defaults
 io/pselect_1/pselect_1			userland	defaults

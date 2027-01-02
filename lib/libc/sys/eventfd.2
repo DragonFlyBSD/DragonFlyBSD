@@ -1,0 +1,135 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd January 2, 2027
+.Dt EVENTFD 2
+.Os
+.Sh NAME
+.Nm eventfd ,
+.Nm eventfd_read ,
+.Nm eventfd_write
+.Nd create and operate on an event counter
+.Sh LIBRARY
+.Lb libc
+.Sh SYNOPSIS
+.In sys/eventfd.h
+.Ft int
+.Fn eventfd "unsigned int initval" "int flags"
+.Ft int
+.Fn eventfd_read "int fd" "eventfd_t *value"
+.Ft int
+.Fn eventfd_write "int fd" "eventfd_t value"
+.Sh DESCRIPTION
+The
+.Fn eventfd
+system call creates a file descriptor referring to an unsigned 64-bit
+counter initialized to
+.Fa initval .
+The
+.Fa flags
+argument is zero or the bitwise OR of the following values:
+.Bl -tag -width EFD_SEMAPHORE
+.It Dv EFD_CLOEXEC
+Set the close-on-exec flag on the new descriptor.
+.It Dv EFD_NONBLOCK
+Enable non-blocking I/O.
+.It Dv EFD_SEMAPHORE
+Each successful read returns one and decrements the counter by one.
+By default, a read returns the entire counter and resets it to zero.
+.El
+.Pp
+A
+.Xr read 2
+waits while the counter is zero.
+A
+.Xr write 2
+adds the supplied value to the counter, waiting if the sum would
+exceed
+.Dv UINT64_MAX No \- 1 .
+A kernel producer can raise the counter to
+.Dv UINT64_MAX ,
+at which point further kernel notifications leave it unchanged.
+.Pp
+A kernel subsystem can also provide a write-only descriptor that delivers
+each nonzero write directly to a kernel callback.
+Such a descriptor is always writable and never readable.
+It does not accumulate a count.
+The
+.Fn eventfd
+system call itself always creates a read/write counter.
+.Pp
+Each successful operation transfers exactly eight bytes in host byte
+order, even if the buffer is larger.
+The
+.Fn eventfd_read
+and
+.Fn eventfd_write
+functions perform a single read or write of an
+.Vt eventfd_t ,
+respectively.
+.Pp
+The descriptor is readable when the counter is nonzero and writable
+when at least one can be added without exceeding the user limit.
+These conditions apply to
+.Xr select 2 ,
+.Xr poll 2 ,
+and
+.Xr kqueue 2 .
+The
+.Dv EVFILT_READ
+filter reports the current counter in
+.Va data .
+The
+.Dv EVFILT_WRITE
+filter reports the remaining capacity.
+Interpret both values as unsigned 64-bit integers.
+.Sh RETURN VALUES
+The
+.Fn eventfd
+system call returns the new file descriptor on success.
+The
+.Fn eventfd_read
+and
+.Fn eventfd_write
+functions return zero on success.
+On failure, all three return \-1 and set
+.Va errno .
+.Sh ERRORS
+The
+.Fn eventfd
+system call fails if:
+.Bl -tag -width Er
+.It Bq Er EINVAL
+An unrecognized flag was specified.
+.It Bq Er EMFILE
+The process has reached its file descriptor limit.
+.It Bq Er ENFILE
+The system file table is full.
+.It Bq Er ENOMEM
+The kernel could not allocate the counter.
+.El
+.Pp
+In addition to errors documented in
+.Xr read 2
+and
+.Xr write 2 ,
+operations on an event counter can fail with:
+.Bl -tag -width Er
+.It Bq Er EAGAIN
+The operation would block and non-blocking I/O is enabled.
+.It Bq Er EBADF
+An attempt was made to read a write-only callback descriptor.
+.It Bq Er EINTR
+A signal interrupted the wait.
+.It Bq Er EINVAL
+The buffer is shorter than eight bytes or the value to write is
+.Dv UINT64_MAX .
+.El
+.Sh SEE ALSO
+.Xr dup 2 ,
+.Xr fcntl 2 ,
+.Xr kqueue 2 ,
+.Xr pipe 2 ,
+.Xr poll 2 ,
+.Xr read 2 ,
+.Xr select 2 ,
+.Xr write 2 ,
+.Xr eventfd 9
