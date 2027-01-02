@@ -1,0 +1,21 @@
+# A non-interactive login shell reads .profile once before the command.
+T=$(mktemp -d "${TMPDIR:-/tmp}/sh-test.XXXXXXXX") || exit 1
+trap 'rm -f "$T/.profile" "$T/script"; rmdir "$T"' EXIT
+export HOME="$T"
+unset sh_login_marker
+echo 'sh_login_marker=${sh_login_marker-}x' >"$T/.profile" || exit 1
+
+check='
+case $- in
+*[il]*) exit 1 ;;
+esac
+[ "$sh_login_marker" = x ] && [ "$0" = name ] &&
+    [ "$#" = 1 ] && [ "$1" = arg ]
+'
+"${SH}" -lc "$check" name arg &&
+"${SH}" -cl "$check" name arg &&
+"${SH}" -l -c "$check" name arg &&
+echo '[ "$sh_login_marker" = x ]' >"$T/script" &&
+"${SH}" -l -- "$T/script" &&
+"${SH}" -c 'test -z "${sh_login_marker-}"' &&
+"${SH}" -plc 'test -z "${sh_login_marker-}"'

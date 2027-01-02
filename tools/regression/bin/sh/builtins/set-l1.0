@@ -1,0 +1,2 @@
+# Login mode can only be requested at shell startup.
+! "${SH}" -c 'set -l' 2>/dev/null
