@@ -1,5 +1,5 @@
 #-
-# Copyright (c) 2011, Bryan Venteicher <bryanv@daemoninthecloset.org>
+# Copyright (c) 2011, Bryan Venteicher <bryanv@FreeBSD.org>
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -23,7 +23,6 @@
 # OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 # SUCH DAMAGE.
 #
-# $FreeBSD: src/sys/dev/virtio/virtio_bus_if.m,v 1.1 2011/11/18 05:43:43 grehan Exp $
 
 #include <sys/bus.h>
 
@@ -33,42 +32,32 @@ HEADER {
 struct vq_alloc_info;
 };
 
+CODE {
+	static int
+	virtio_bus_default_finalize_features(device_t dev)
+	{
+		return (0);
+	}
+
+	static int
+	virtio_bus_default_config_generation(device_t dev)
+	{
+		return (0);
+	}
+};
+
 METHOD uint64_t negotiate_features {
 	device_t	dev;
 	uint64_t	child_features;
 };
 
-METHOD int bind_intr {
+METHOD int finalize_features {
 	device_t	dev;
-	uint		irq;
-	int		what;
-	driver_intr_t	handler;
-	void		*arg;
-};
+} DEFAULT virtio_bus_default_finalize_features;
 
-METHOD int unbind_intr {
-	device_t	dev;
-	int		what;
-};
-
-METHOD int with_feature {
+METHOD bool with_feature {
 	device_t	dev;
 	uint64_t	feature;
-};
-
-METHOD int intr_count {
-	device_t	dev;
-};
-
-METHOD int intr_alloc {
-	device_t	dev;
-	int		*cnt;
-	int		use_config;
-	int		*cpus;
-};
-
-METHOD int intr_release {
-	device_t	dev;
 };
 
 METHOD int alloc_virtqueues {
@@ -78,44 +67,48 @@ METHOD int alloc_virtqueues {
 };
 
 METHOD int setup_intr {
-	device_t		dev;
-	uint			irq;
-	lwkt_serialize_t	slz;
+	device_t	dev;
+	int		type;
 };
 
-METHOD int teardown_intr {
-	device_t		dev;
-	uint			irq;
+# Drain callbacks before the child releases their arguments.
+METHOD void teardown_intr {
+	device_t	dev;
 };
 
 METHOD void stop {
-	device_t		dev;
+	device_t	dev;
 };
 
 METHOD int reinit {
-	device_t		dev;
-	uint64_t		features;
+	device_t	dev;
+	uint64_t	features;
 };
 
 METHOD void reinit_complete {
-	device_t		dev;
+	device_t	dev;
 };
 
 METHOD void notify_vq {
-	device_t		dev;
-	uint16_t		queue;
+	device_t	dev;
+	uint16_t	queue;
+	bus_size_t	offset;
 };
 
+METHOD int config_generation {
+	device_t	dev;
+} DEFAULT virtio_bus_default_config_generation;
+
 METHOD void read_device_config {
-	device_t		dev;
-	bus_size_t		offset;
-	void			*dst;
-	int			len;
+	device_t	dev;
+	bus_size_t	offset;
+	void		*dst;
+	int		len;
 };
 
 METHOD void write_device_config {
-	device_t		dev;
-	bus_size_t		offset;
-	void			*src;
-	int			len;
+	device_t	dev;
+	bus_size_t	offset;
+	const void	*src;
+	int		len;
 };

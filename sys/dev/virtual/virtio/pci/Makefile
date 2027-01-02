@@ -25,7 +25,8 @@
 
 KMOD=	virtio_pci
 SRCS=	virtio_pci.c
-SRCS+=	virtio_bus_if.h
+SRCS+=	virtio_pci_legacy.c virtio_pci_modern.c
+SRCS+=	virtio_bus_if.h virtio_if.h virtio_pci_if.h virtio_pci_if.c
 SRCS+=	bus_if.h device_if.h pci_if.h
 
 .include <bsd.kmod.mk>

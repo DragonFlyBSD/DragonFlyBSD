@@ -25,6 +25,7 @@
 
 KMOD=	virtio_scsi
 SRCS=	virtio_scsi.c
+SRCS+=	virtio_if.h
 SRCS+=	bus_if.h device_if.h opt_cam.h
 
 .include <bsd.kmod.mk>

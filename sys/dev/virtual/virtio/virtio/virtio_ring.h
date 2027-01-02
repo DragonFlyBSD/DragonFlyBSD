@@ -1,4 +1,6 @@
 /*-
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
  * Copyright Rusty Russell IBM Corporation 2007.
  *
  * This header is BSD licensed so anyone can use the definitions to implement
@@ -26,14 +28,10 @@
  * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
- *
- * $FreeBSD: src/sys/dev/virtio/virtio_ring.h,v 1.3 2012/04/14 05:48:04 grehan Exp $
  */
 
 #ifndef VIRTIO_RING_H
 #define	VIRTIO_RING_H
-
-#include <sys/types.h>
 
 /* This marks a buffer as continuing via the next field. */
 #define VRING_DESC_F_NEXT       1
@@ -90,7 +88,18 @@ struct vring {
 	struct vring_desc *desc;
 	struct vring_avail *avail;
 	struct vring_used *used;
+
+	vm_paddr_t desc_paddr;
+	vm_paddr_t avail_paddr;
+	vm_paddr_t used_paddr;
 };
+
+/* Alignment requirements for vring elements.
+ * When using pre-virtio 1.0 layout, these fall out naturally.
+ */
+#define VRING_AVAIL_ALIGN_SIZE 2
+#define VRING_USED_ALIGN_SIZE 4
+#define VRING_DESC_ALIGN_SIZE 16
 
 /* The standard layout for the ring is a continuous chunk of memory which
  * looks like this.  We assume num is a power of 2.
@@ -122,8 +131,8 @@ struct vring {
  * We publish the used event index at the end of the available ring, and vice
  * versa. They are at the end for backwards compatibility.
  */
-#define	vring_used_event(vr)	((vr)->avail->ring[(vr)->num])
-#define	vring_avail_event(vr)	(*(uint16_t *)&(vr)->used->ring[(vr)->num])
+#define vring_used_event(vr)	((vr)->avail->ring[(vr)->num])
+#define vring_avail_event(vr)	(*(uint16_t *)&(vr)->used->ring[(vr)->num])
 
 static inline int
 vring_size(unsigned int num, unsigned long align)
@@ -131,23 +140,33 @@ vring_size(unsigned int num, unsigned long align)
 	int size;
 
 	size = num * sizeof(struct vring_desc);
-	size += sizeof(struct vring_avail) + (num * sizeof(uint16_t));
-	size = roundup2(size, align);
+	size += sizeof(struct vring_avail) + (num * sizeof(uint16_t)) +
+	    sizeof(uint16_t);
+	size = (size + align - 1) & ~(align - 1);
 	size += sizeof(struct vring_used) +
-	    (num * sizeof(struct vring_used_elem));
+	    (num * sizeof(struct vring_used_elem)) + sizeof(uint16_t);
 	return (size);
 }
 
 static inline void
-vring_init(struct vring *vr, unsigned int num, uint8_t *p,
+vring_init(struct vring *vr, unsigned int num, uint8_t *p, vm_paddr_t paddr,
     unsigned long align)
 {
-        vr->num = num;
-        vr->desc = (struct vring_desc *) p;
-        vr->avail = (struct vring_avail *) (p +
-	    num * sizeof(struct vring_desc));
-        vr->used =
-	    (void *)roundup2((unsigned long)&vr->avail->ring[num], align);
+	unsigned long avail_offset;
+	unsigned long used_offset;
+
+	avail_offset = num * sizeof(struct vring_desc);
+	used_offset = (avail_offset + sizeof(struct vring_avail) +
+	    sizeof(uint16_t) * num + align - 1) & ~(align - 1);
+
+	vr->num = num;
+	vr->desc = (struct vring_desc *) p;
+	vr->avail = (struct vring_avail *) (p + avail_offset);
+	vr->used = (struct vring_used *) (p + used_offset);
+
+	vr->desc_paddr = paddr;
+	vr->avail_paddr = paddr + avail_offset;
+	vr->used_paddr = paddr + used_offset;
 }
 
 /*

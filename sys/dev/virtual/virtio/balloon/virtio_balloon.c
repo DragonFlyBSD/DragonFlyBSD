@@ -68,6 +68,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/kernel.h>
+#include <sys/globaldata.h>
 #include <sys/endian.h>
 #include <sys/kthread.h>
 #include <sys/malloc.h>
@@ -86,7 +87,10 @@
 #include <dev/virtual/virtio/virtio/virtqueue.h>
 #include <dev/virtual/virtio/balloon/virtio_balloon.h>
 
+#include "virtio_if.h"
+
 struct vtballoon_softc {
+	bool			 vtballoon_modern;
 	device_t		 vtballoon_dev;
 	struct lwkt_serialize    vtballoon_slz;
 	uint64_t		 vtballoon_features;
@@ -102,9 +106,7 @@ struct vtballoon_softc {
 
 	struct thread		*vtballoon_td;
 	uint32_t		*vtballoon_page_frames;
-	int			 vtballoon_pagereq;
 	int			 vtballoon_timeout;
-	int			 vtballoon_nintr;
 	int			 vtballoon_debug;
 #define VTBALLOON_INFO     	 0x01
 #define VTBALLOON_ERROR    	 0x02
@@ -133,18 +135,17 @@ static int		vtballoon_probe(device_t);
 static int		vtballoon_attach(device_t);
 static int		vtballoon_detach(device_t);
 
-static int		vtballoon_alloc_intrs(struct vtballoon_softc *sc);
 
 static void		vtballoon_negotiate_features(struct vtballoon_softc *);
 static int		vtballoon_alloc_virtqueues(struct vtballoon_softc *);
 
-static void 		vtballoon_config_change_intr(void *);
+static int		vtballoon_config_change(device_t);
+static int		vtballoon_attach_completed(device_t);
 
 static void		vtballoon_update_stats(struct vtballoon_softc *sc);
 static void		vtballoon_stats_vq_intr(void *);
 
-static void		vtballoon_inflate_vq_intr(void *);
-static void		vtballoon_deflate_vq_intr(void *);
+static void		vtballoon_vq_intr(void *);
 static void		vtballoon_inflate(struct vtballoon_softc *, int);
 static void		vtballoon_deflate(struct vtballoon_softc *, int);
 
@@ -159,6 +160,7 @@ static void		vtballoon_free_page(struct vtballoon_softc *, vm_page_t);
 
 static int		vtballoon_sleep(struct vtballoon_softc *);
 static void		vtballoon_thread(void *);
+static void		vtballoon_update_size(struct vtballoon_softc *);
 static void		vtballoon_get_tunables(struct vtballoon_softc *);
 static void		vtballoon_add_sysctl(struct vtballoon_softc *);
 
@@ -170,10 +172,6 @@ static void		vtballoon_add_sysctl(struct vtballoon_softc *);
 
 /* Timeout between retries when the balloon needs inflating. */
 #define VTBALLOON_LOWMEM_TIMEOUT	hz * 100
-
-/* vm_page_alloc flags */
-#define VTBALLOON_REGULAR_ALLOC		VM_ALLOC_NORMAL
-#define VTBALLOON_LOWMEM_ALLOC		VM_ALLOC_SYSTEM
 
 /*
  * Maximum number of pages we'll request to inflate or deflate
@@ -188,17 +186,12 @@ static void		vtballoon_add_sysctl(struct vtballoon_softc *);
  */
 #define VTBALLOON_DEFAULT_DEBUG_LEVEL   VTBALLOON_INFO | VTBALLOON_ERROR
 
-/*
- * Maximum number of interrupts to request
- */
-#define VTBALLOON_MAX_INTERRUPTS	4
-
 /* Must be able to fix all pages frames in one page (segment). */
 CTASSERT(VTBALLOON_PAGES_PER_REQUEST * sizeof(uint32_t) <= PAGE_SIZE);
 
 #define VTBALLOON_SLZ(_sc)		&(_sc)->vtballoon_slz
-#define VTBALLOON_ENTER_SLZ(_sc)	lwkt_serialize_enter(VTBALLOON_SLZ(sc));
-#define VTBALLOON_EXIT_SLZ(_sc)		lwkt_serialize_exit(VTBALLOON_SLZ(sc));
+#define VTBALLOON_ENTER_SLZ(_sc)	lwkt_serialize_enter(VTBALLOON_SLZ(_sc))
+#define VTBALLOON_EXIT_SLZ(_sc)		lwkt_serialize_exit(VTBALLOON_SLZ(_sc))
 
 static device_method_t vtballoon_methods[] = {
 	/* Device methods. */
@@ -206,6 +199,8 @@ static device_method_t vtballoon_methods[] = {
 	DEVMETHOD(device_attach,	vtballoon_attach),
 	DEVMETHOD(device_detach,	vtballoon_detach),
 
+	DEVMETHOD(virtio_attach_completed, vtballoon_attach_completed),
+	DEVMETHOD(virtio_config_change, vtballoon_config_change),
 	DEVMETHOD_END
 };
 
@@ -216,7 +211,7 @@ static driver_t vtballoon_driver = {
 };
 static devclass_t vtballoon_devclass;
 
-DRIVER_MODULE(virtio_balloon, virtio_pci, vtballoon_driver,
+VIRTIO_DRIVER_MODULE(virtio_balloon, vtballoon_driver,
     vtballoon_devclass, NULL, NULL);
 MODULE_VERSION(virtio_balloon, 1);
 MODULE_DEPEND(virtio_balloon, virtio, 1, 1, 1);
@@ -234,18 +229,11 @@ vtballoon_probe(device_t dev)
 	return (BUS_PROBE_DEFAULT);
 }
 
-struct irqmap {
-	int irq;
-	int idx;
-	driver_intr_t *handler;
-	const char * handler_name;
-};
-
 static int
 vtballoon_attach(device_t dev)
 {
 	struct vtballoon_softc *sc;
-	int error, i;
+	int error;
 
 	sc = device_get_softc(dev);
 	sc->vtballoon_dev = dev;
@@ -261,6 +249,10 @@ vtballoon_attach(device_t dev)
 
 	virtio_set_feature_desc(dev, vtballoon_feature_desc);
 	vtballoon_negotiate_features(sc);
+	error = virtio_finalize_features(dev);
+	if (error != 0)
+		return (error);
+	sc->vtballoon_modern = virtio_bus_is_modern(dev);
 
 	sc->vtballoon_page_frames = contigmalloc(VTBALLOON_PAGES_PER_REQUEST *
 	    sizeof(uint32_t), M_DEVBUF, M_NOWAIT | M_ZERO, 0, BUS_SPACE_MAXADDR, 16, 0);
@@ -269,103 +261,39 @@ vtballoon_attach(device_t dev)
 		vtballoon_dprintf(sc, VTBALLOON_ERROR, "cannot allocate page frame request array (error:%d)\n", error);
 		goto fail;
 	}
-	error = vtballoon_alloc_intrs(sc);
-	if (error) {
-		vtballoon_dprintf(sc, VTBALLOON_ERROR, "cannot allocate interrupts (error:%d)\n", error);
-		goto fail;
-	}
-
 	error = vtballoon_alloc_virtqueues(sc);
 	if (error) {
 		vtballoon_dprintf(sc, VTBALLOON_ERROR, "cannot allocate virtqueues (error:%d)\n", error);
 		goto fail;
 	}
 
-	int nrhandlers = virtio_with_feature(sc->vtballoon_dev, VIRTIO_BALLOON_F_STATS_VQ) ? 4 : 3;
-	struct irqmap info[4];
-
-	/* Possible "Virtqueue <-> IRQ" configurations */
-	switch (sc->vtballoon_nintr) {
-	case 1:
-		info[2] = (struct irqmap){0, -1, vtballoon_config_change_intr, "config"};
-		info[0] = (struct irqmap){0, 0, vtballoon_inflate_vq_intr, "inflate"};
-		info[1] = (struct irqmap){0, 1, vtballoon_deflate_vq_intr, "deflate"};
-		info[3] = (struct irqmap){0, 2, vtballoon_stats_vq_intr, "stats"};
-		break;
-	case 2:
-		info[2] = (struct irqmap){1, -1, vtballoon_config_change_intr, "config"};
-		info[0] = (struct irqmap){0, 0, vtballoon_inflate_vq_intr, "inflate"};
-		info[1] = (struct irqmap){0, 1, vtballoon_deflate_vq_intr, "deflate"};
-		info[3] = (struct irqmap){0, 2, vtballoon_stats_vq_intr, "stats"};
-		break;
-	case 3:
-		info[2] = (struct irqmap){2, -1, vtballoon_config_change_intr, "config"};
-		info[0] = (struct irqmap){0, 0, vtballoon_inflate_vq_intr, "inflate"};
-		info[1] = (struct irqmap){1, 1, vtballoon_deflate_vq_intr, "deflate"};
-		info[3] = (struct irqmap){2, 2, vtballoon_stats_vq_intr, "stats"};
-		break;
-	case 4:
-		info[2] = (struct irqmap){3, -1, vtballoon_config_change_intr, "config"};
-		info[0] = (struct irqmap){0, 0, vtballoon_inflate_vq_intr, "inflate"};
-		info[1] = (struct irqmap){1, 1, vtballoon_deflate_vq_intr, "deflate"};
-		info[3] = (struct irqmap){2, 2, vtballoon_stats_vq_intr, "stats"};
-		break;
-	default:
-		vtballoon_dprintf(sc, VTBALLOON_ERROR, "Invalid interrupt vector count: %d\n", sc->vtballoon_nintr);
-		goto fail;
-	}
-	for (i = 0; i < nrhandlers; i++) {
-		error = virtio_bind_intr(sc->vtballoon_dev, info[i].irq, info[i].idx,
-		    info[i].handler, sc);
-		if (error) {
-			vtballoon_dprintf(sc, VTBALLOON_ERROR, "cannot bind virtqueue '%s' handler to IRQ:%d/%d\n", 
-				info[i].handler_name, info[i].irq, sc->vtballoon_nintr);
-			goto fail;
-		}
-	}
-
-	for (i = 0; i < sc->vtballoon_nintr; i++) {
-		error = virtio_setup_intr(dev, i, VTBALLOON_SLZ(sc));
-		if (error) {
-			vtballoon_dprintf(sc, VTBALLOON_ERROR, "cannot setup virtqueue interrupt:%d (error:%d)\n", i, error);
-			goto fail;
-		}
-	}
-
-	error = kthread_create(vtballoon_thread, sc, &sc->vtballoon_td, "virtio_balloon");
-	if (error) {
-		vtballoon_dprintf(sc, VTBALLOON_ERROR, "cannot create balloon kthread (error:%d)\n", error);
-		goto fail;
-	}
-
-	virtqueue_enable_intr(sc->vtballoon_inflate_vq);
-	virtqueue_enable_intr(sc->vtballoon_deflate_vq);
-
-	if (virtio_with_feature(sc->vtballoon_dev, VIRTIO_BALLOON_F_STATS_VQ)) {
-		virtqueue_enable_intr(sc->vtballoon_stats_vq);
-#if 0		/* enabling this causes a panic, on asserting ASSERT_SERIALIZED(sc) in vtballoon_update_stats */
-		/*
-		 * Prime this stats virtqueue with one buffer so the hypervisor can
-		 * use it to signal us later.
-		 */
-		VTBALLOON_ENTER_SLZ(sc);
-		vtballoon_update_stats(sc);
-		VTBALLOON_EXIT_SLZ(sc);
-#endif
-	}
-
+	error = virtio_setup_intr(dev, 0);
 fail:
 	if (error)
 		vtballoon_detach(dev);
-
 	return (error);
+}
+
+static int
+vtballoon_attach_completed(device_t dev)
+{
+	struct vtballoon_softc *sc = device_get_softc(dev);
+
+	virtqueue_enable_intr(sc->vtballoon_inflate_vq);
+	virtqueue_enable_intr(sc->vtballoon_deflate_vq);
+	if (sc->vtballoon_stats_vq != NULL) {
+		virtqueue_enable_intr(sc->vtballoon_stats_vq);
+		sc->vtballoon_update_stats = true;
+	}
+	return (kthread_create(vtballoon_thread, sc, &sc->vtballoon_td,
+	    "virtio_balloon"));
 }
 
 static int
 vtballoon_detach(device_t dev)
 {
 	struct vtballoon_softc *sc;
-	int i;
+	int last;
 
 	sc = device_get_softc(dev);
 	vtballoon_dprintf(sc, VTBALLOON_TRACE, "\n");
@@ -381,14 +309,16 @@ vtballoon_detach(device_t dev)
 		sc->vtballoon_td = NULL;
 	}
 
-	lwkt_serialize_handler_disable(VTBALLOON_SLZ(sc));
-
-	for (i = 0; i < sc->vtballoon_nintr; i++)
-		virtio_teardown_intr(dev, i);
-
 	if (device_is_attached(dev)) {
 		vtballoon_pop(sc);
+		vtballoon_update_size(sc);
 		vtballoon_stop(sc);
+	}
+	virtio_teardown_intr(dev);
+	/* The host may still own the worker's single statistics buffer. */
+	if (sc->vtballoon_stats_vq != NULL) {
+		last = 0;
+		virtqueue_drain(sc->vtballoon_stats_vq, &last);
 	}
 
 	if (sc->vtballoon_page_frames != NULL) {
@@ -411,28 +341,6 @@ vtballoon_negotiate_features(struct vtballoon_softc *sc)
 	sc->vtballoon_features = features;
 }
 
-static int vtballoon_alloc_intrs(struct vtballoon_softc *sc)
-{
-	vtballoon_dprintf(sc, VTBALLOON_TRACE, "\n");
-	int cnt, error;
-	int intrcount = virtio_intr_count(sc->vtballoon_dev);
-	int use_config = 1;
-
-	intrcount = imin(intrcount, VTBALLOON_MAX_INTERRUPTS);
-	if (intrcount < 1)
-		return (ENXIO);
-
-	cnt = intrcount;
-	error = virtio_intr_alloc(sc->vtballoon_dev, &cnt, use_config, NULL);
-	if (error != 0) {
-		virtio_intr_release(sc->vtballoon_dev);
-		return (error);
-	}
-	sc->vtballoon_nintr = cnt;
-	vtballoon_dprintf(sc, VTBALLOON_TRACE, "%d Interrupts Allocated\n", sc->vtballoon_nintr);
-	return (0);
-}
-
 static int
 vtballoon_alloc_virtqueues(struct vtballoon_softc *sc)
 {
@@ -444,128 +352,70 @@ vtballoon_alloc_virtqueues(struct vtballoon_softc *sc)
 	vtballoon_dprintf(sc, VTBALLOON_TRACE, "\n");
 	nvqs = 2;
 
-	VQ_ALLOC_INFO_INIT(&vq_info[0], 0, &sc->vtballoon_inflate_vq,
-		"%s inflate", device_get_nameunit(dev));
+	VQ_ALLOC_INFO_INIT(&vq_info[0], 0, vtballoon_vq_intr, sc,
+	    &sc->vtballoon_inflate_vq, "%s inflate", device_get_nameunit(dev));
 
-	VQ_ALLOC_INFO_INIT(&vq_info[1], 0, &sc->vtballoon_deflate_vq,
-		"%s deflate", device_get_nameunit(dev));
+	VQ_ALLOC_INFO_INIT(&vq_info[1], 0, vtballoon_vq_intr, sc,
+	    &sc->vtballoon_deflate_vq, "%s deflate", device_get_nameunit(dev));
 
 	if (virtio_with_feature(sc->vtballoon_dev, VIRTIO_BALLOON_F_STATS_VQ)) {
-		VQ_ALLOC_INFO_INIT(&vq_info[2], 0, &sc->vtballoon_stats_vq,
-			"%s stats", device_get_nameunit(dev));
+		VQ_ALLOC_INFO_INIT(&vq_info[2], 0, vtballoon_stats_vq_intr, sc,
+		    &sc->vtballoon_stats_vq, "%s stats", device_get_nameunit(dev));
 		nvqs = 3;
 	}
 	return (virtio_alloc_virtqueues(dev, nvqs, vq_info));
 }
 
+static int
+vtballoon_config_change(device_t dev)
+{
+	vtballoon_vq_intr(device_get_softc(dev));
+	return (0);
+}
+
 static void
-vtballoon_config_change_intr(void *arg)
+vtballoon_update_stat(struct vtballoon_softc *sc, int idx, uint16_t tag,
+    uint64_t pages)
 {
-	struct vtballoon_softc *sc = arg;
-	vtballoon_dprintf(sc, VTBALLOON_TRACE, "\n");
-	ASSERT_SERIALIZED(VTBALLOON_SLZ(sc));
-	wakeup_one(sc);
+	uint64_t bytes = pages << PAGE_SHIFT;
+
+	KKASSERT(idx < VTBALLOON_S_NR);
+	sc->vtballoon_stats[idx].tag = virtio_gtoh16(sc->vtballoon_modern, tag);
+	sc->vtballoon_stats[idx].val = virtio_gtoh64(sc->vtballoon_modern, bytes);
 }
 
-static inline void
-vtballoon_update_stat(struct vtballoon_softc *sc, int idx,
-	uint16_t tag, uint64_t val)
-{
-	KASSERT(idx >= VTBALLOON_S_NR, ("Stats index out of bounds"));
-	/*
-	 * XXX: Required for endianess in the future
-	 * sc->vtballoon_stats[idx].tag = virtio_is_little_endian(sc->vtballoon_dev) ? le16toh(tag) : tag;
-	 * sc->vtballoon_stats[idx].val = virtio_is_little_endian(sc->vtballoon_dev) ? le64toh(val) : val;
-	 * at the moment virtio balloon is always little endian.
-	 * 
-	 */
-	sc->vtballoon_stats[idx].tag = le16toh(tag);
-	sc->vtballoon_stats[idx].val = le64toh(val);
-
-}
-
-/*
- * collect guest side statistics
- *
- * XXX: am i using the correct memory and pagefault values
- */
-static unsigned int collect_balloon_stats(struct vtballoon_softc *sc)
-{
-	#define pages_to_bytes(x) ((uint64_t)(x) << PAGE_SHIFT)
-	unsigned int idx = 0;
-	struct vmtotal total;
-	struct vmmeter vmm;
-	struct vmstats vms;
-	size_t vmt_size = sizeof(total);
-	size_t vmm_size = sizeof(vmm);
-	size_t vms_size = sizeof(vms);
-
-	vtballoon_dprintf(sc, VTBALLOON_TRACE, "Updating Stats Buffer\n");
-	if (!kernel_sysctlbyname("vm.vmtotal", &total, &vmt_size, NULL, 0, NULL)) {
-		/* Total amount of free memory )*/
-		vtballoon_update_stat(sc, idx++, VTBALLOON_S_MEMFREE,
-					pages_to_bytes(total.t_rm - total.t_arm));
-		/* Total amount of memory */
-		vtballoon_update_stat(sc, idx++, VTBALLOON_S_MEMTOT,
-					pages_to_bytes(total.t_rm));
-		/* Available memory as in /proc	*/
-		vtballoon_update_stat(sc, idx++, VTBALLOON_S_AVAIL,
-					pages_to_bytes(total.t_arm));
-	}
-	if (!kernel_sysctlbyname("vm.vmstats", &vms, &vms_size, NULL, 0, NULL)) {
-		/* Disk caches */
-		vtballoon_update_stat(sc, idx++, VTBALLOON_S_CACHES,
-					pages_to_bytes(vms.v_cache_count));
-	}
-	if (!kernel_sysctlbyname("vm.vmmeter", &vmm, &vmm_size, NULL, 0, NULL)) {
-		/* Amount of memory swapped in */
-		vtballoon_update_stat(sc, idx++, VTBALLOON_S_SWAP_IN,
-					pages_to_bytes(vmm.v_swappgsin));
-		/* Amount of memory swapped out */
-		vtballoon_update_stat(sc, idx++, VTBALLOON_S_SWAP_OUT,
-					pages_to_bytes(vmm.v_swappgsout));
-		/* Number of major faults */
-		vtballoon_update_stat(sc, idx++, VTBALLOON_S_MAJFLT,
-					vmm.v_vm_faults);
-		/* Number of minor faults */
-		vtballoon_update_stat(sc, idx++, VTBALLOON_S_MINFLT,
-					vmm.v_intrans);
-	}
-
-	if (sc->vtballoon_debug & VTBALLOON_TRACE)  {
-		static const char *vt_balloon_names[]=VTBALLOON_S_NAMES;
-		int i;
-		for (i=0; i < idx; i++) {
-			kprintf("\t%s = %lu\n", vt_balloon_names[sc->vtballoon_stats[i].tag], sc->vtballoon_stats[i].val);
-		}
-	}
-
-	return idx;
-}
-
+/* The host returns the single stats buffer to request a fresh sample. */
 static void
 vtballoon_update_stats(struct vtballoon_softc *sc)
 {
 	struct virtqueue *vq = sc->vtballoon_stats_vq;
-
-	ASSERT_SERIALIZED(VTBALLOON_SLZ(sc));
-
-	vtballoon_dprintf(sc, VTBALLOON_TRACE, "Stats Requested\n");
-
 	struct sglist sg;
-	struct sglist_seg segs[1];
-	unsigned int num_stats;
-	int error;
+	struct sglist_seg segs[2];
+	uint64_t swapin = 0, swapout = 0;
+	long free_pages, cache_pages;
+	int i, n = 0;
 
-	num_stats = collect_balloon_stats(sc);
+	/* vmmeter has no separate counts of major and minor faults. */
+	for (i = 0; i < ncpus; i++) {
+		struct vmmeter *cnt = &globaldata_find(i)->gd_cnt;
 
-	sglist_init(&sg, 1, segs);
-	error = sglist_append(&sg, sc->vtballoon_stats, sizeof(sc->vtballoon_stats[0]) * num_stats);
-	KASSERT(error == 0, ("error adding page frames to sglist"));
+		swapin += cnt->v_swappgsin;
+		swapout += cnt->v_swappgsout;
+	}
+	free_pages = vmstats.v_free_count;
+	cache_pages = vmstats.v_cache_count;
+	vtballoon_update_stat(sc, n++, VTBALLOON_S_SWAP_IN, swapin);
+	vtballoon_update_stat(sc, n++, VTBALLOON_S_SWAP_OUT, swapout);
+	vtballoon_update_stat(sc, n++, VTBALLOON_S_MEMFREE, free_pages);
+	vtballoon_update_stat(sc, n++, VTBALLOON_S_MEMTOT, vmstats.v_page_count);
+	vtballoon_update_stat(sc, n++, VTBALLOON_S_AVAIL, free_pages + cache_pages);
+	vtballoon_update_stat(sc, n++, VTBALLOON_S_CACHES, cache_pages);
 
-	error = virtqueue_enqueue(vq, vq, &sg, 1, 0);
-	KASSERT(error == 0, ("error enqueuing page frames to virtqueue"));
-	virtqueue_notify(sc->vtballoon_stats_vq, NULL);
+	sglist_init(&sg, NELEM(segs), segs);
+	if (sglist_append(&sg, sc->vtballoon_stats,
+	    n * sizeof(sc->vtballoon_stats[0])) == 0 &&
+	    virtqueue_enqueue(vq, vq, &sg, sg.sg_nseg, 0) == 0)
+		virtqueue_notify(vq);
 }
 
 /*
@@ -583,36 +433,22 @@ vtballoon_stats_vq_intr(void *arg)
 	struct vtballoon_softc *sc = arg;
 	struct virtqueue *vq = sc->vtballoon_stats_vq;
 
-	ASSERT_SERIALIZED(VTBALLOON_SLZ(sc));
-	if (sc->vtballoon_update_stats || !virtqueue_pending(vq))
-		return;
-
-	vtballoon_dprintf(sc, VTBALLOON_TRACE, "Ballooon Stats Requested\n");
-	sc->vtballoon_update_stats = true;
-	wakeup_one(sc);
-	virtqueue_dequeue(vq, NULL);
+	VTBALLOON_ENTER_SLZ(sc);
+	if (virtqueue_dequeue(vq, NULL) != NULL) {
+		sc->vtballoon_update_stats = true;
+		wakeup_one(sc);
+	}
+	VTBALLOON_EXIT_SLZ(sc);
 }
 
 static void
-vtballoon_inflate_vq_intr(void *arg)
+vtballoon_vq_intr(void *arg)
 {
 	struct vtballoon_softc *sc = arg;
-	struct virtqueue *vq = sc->vtballoon_inflate_vq;
-	ASSERT_SERIALIZED(VTBALLOON_SLZ(sc));
-	if (!virtqueue_pending(vq))
-		return;
-	wakeup_one(sc);
-}
 
-static void
-vtballoon_deflate_vq_intr(void *arg)
-{
-	struct vtballoon_softc *sc = arg;
-	struct virtqueue *vq = sc->vtballoon_deflate_vq;
-	ASSERT_SERIALIZED(VTBALLOON_SLZ(sc));
-	if (!virtqueue_pending(vq))
-		return;
+	VTBALLOON_ENTER_SLZ(sc);
 	wakeup_one(sc);
+	VTBALLOON_EXIT_SLZ(sc);
 }
 
 static void
@@ -630,17 +466,13 @@ vtballoon_inflate(struct vtballoon_softc *sc, int npages)
 
 	for (i = 0; i < npages; i++) {
 		if ((m = vtballoon_alloc_page(sc)) == NULL) {
-			/* First allocate usign VTBALLOON_REGULAR_ALLOC and fall back to VTBALLOON_LOWMEM_ALLOC
-			 * when the guest is under severe memory pressure. Quickly decrease the
-			 * allocation rate, allowing the system to swap out pages.
-			 */
-			sc->vtballoon_pagereq = VM_ALLOC_SYSTEM | VM_ALLOC_INTERRUPT;
+			/* Leave the VM reserves for system and interrupt users. */
 			sc->vtballoon_timeout = VTBALLOON_LOWMEM_TIMEOUT;
 			break;
 		}
 
 		sc->vtballoon_page_frames[i] =
-		    VM_PAGE_TO_PHYS(m) >> VIRTIO_BALLOON_PFN_SHIFT;
+		    htole32(VM_PAGE_TO_PHYS(m) >> VIRTIO_BALLOON_PFN_SHIFT);
 
 		KASSERT(m->queue == PQ_NONE,
 		    ("%s: allocated page %p on queue", __func__, m));
@@ -670,7 +502,7 @@ vtballoon_deflate(struct vtballoon_softc *sc, int npages)
 		KASSERT(m != NULL, ("%s: no more pages to deflate", __func__));
 
 		sc->vtballoon_page_frames[i] =
-		    VM_PAGE_TO_PHYS(m) >> VIRTIO_BALLOON_PFN_SHIFT;
+		    htole32(VM_PAGE_TO_PHYS(m) >> VIRTIO_BALLOON_PFN_SHIFT);
 
 		TAILQ_REMOVE(&sc->vtballoon_pages, m, pageq);
 		TAILQ_INSERT_TAIL(&free_pages, m, pageq);
@@ -713,9 +545,9 @@ vtballoon_send_page_frames(struct vtballoon_softc *sc, struct virtqueue *vq,
 	    npages * sizeof(uint32_t));
 	KASSERT(error == 0, ("error adding page frames to sglist"));
 
-	error = virtqueue_enqueue(vq, vq, &sg, 1, 0);
+	error = virtqueue_enqueue(vq, vq, &sg, sg.sg_nseg, 0);
 	KASSERT(error == 0, ("error enqueuing page frames to virtqueue"));
-	virtqueue_notify(vq, NULL);
+	virtqueue_notify(vq);
 
 	/*
 	 * Inflate and deflate operations are done synchronously. The
@@ -746,11 +578,8 @@ vtballoon_stop(struct vtballoon_softc *sc)
 
 	virtqueue_disable_intr(sc->vtballoon_inflate_vq);
 	virtqueue_disable_intr(sc->vtballoon_deflate_vq);
-/*
-	if (virtio_with_feature(sc->vtballoon_dev, VIRTIO_BALLOON_F_STATS_VQ)) {
+	if (sc->vtballoon_stats_vq != NULL)
 		virtqueue_disable_intr(sc->vtballoon_stats_vq);
-	}
-*/
 	virtio_stop(sc->vtballoon_dev);
 }
 
@@ -759,7 +588,7 @@ vtballoon_alloc_page(struct vtballoon_softc *sc)
 {
 	vm_page_t m;
 
-	m = vm_page_alloc(NULL, 0, sc->vtballoon_pagereq);
+	m = vm_page_alloc(NULL, 0, VM_ALLOC_NORMAL);
 	if (m != NULL)
 		sc->vtballoon_current_npages++;
 
@@ -800,7 +629,6 @@ vtballoon_sleep(struct vtballoon_softc *sc)
 
 	rc = 0;
 	current = sc->vtballoon_current_npages;
-	sc->vtballoon_pagereq = VM_ALLOC_NORMAL | VM_ALLOC_INTERRUPT;
 
 	VTBALLOON_ENTER_SLZ(sc);
 	for (;;) {
@@ -846,13 +674,10 @@ static void
 vtballoon_thread(void *arg)
 {
 	struct vtballoon_softc *sc = arg;
-	vtballoon_dprintf(sc, VTBALLOON_TRACE, "Thread started.\n");
-
 	uint32_t current, desired;
-	for (;;) {
-		if (vtballoon_sleep(sc) != 0)
-			break;
 
+	vtballoon_dprintf(sc, VTBALLOON_TRACE, "Thread started.\n");
+	while (vtballoon_sleep(sc) == 0) {
 		current = sc->vtballoon_current_npages;
 		desired = sc->vtballoon_desired_npages;
 
@@ -864,10 +689,12 @@ vtballoon_thread(void *arg)
 
 			vtballoon_update_size(sc);
 		}
+		VTBALLOON_ENTER_SLZ(sc);
 		if (sc->vtballoon_update_stats) {
-			vtballoon_update_stats(sc);
 			sc->vtballoon_update_stats = false;
+			vtballoon_update_stats(sc);
 		}
+		VTBALLOON_EXIT_SLZ(sc);
 	}
 
 	kthread_exit();

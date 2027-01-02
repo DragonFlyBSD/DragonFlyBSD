@@ -25,6 +25,6 @@
 
 KMOD=	virtio_blk
 SRCS=	virtio_blk.c
-SRCS+=	bus_if.h device_if.h 
+SRCS+=	bus_if.h device_if.h virtio_if.h
 
 .include <bsd.kmod.mk>

@@ -499,6 +499,18 @@ pci_msix_count(device_t dev)
     return (PCI_MSIX_COUNT(device_get_parent(dev), dev));
 }
 
+static __inline int
+pci_msix_table_bar(device_t dev)
+{
+    return (PCI_MSIX_TABLE_BAR(device_get_parent(dev), dev));
+}
+
+static __inline int
+pci_msix_pba_bar(device_t dev)
+{
+    return (PCI_MSIX_PBA_BAR(device_get_parent(dev), dev));
+}
+
 device_t pci_find_bsf(uint8_t, uint8_t, uint8_t);
 device_t pci_find_dbsf(uint32_t, uint8_t, uint8_t, uint8_t);
 device_t pci_find_device(uint16_t, uint16_t);
@@ -510,6 +522,8 @@ device_t pci_iterate_class(struct pci_devinfo **dinfop,
 
 /* Can be used by drivers to manage the MSI-X table. */
 int	pci_pending_msix_vector(device_t dev, u_int index);
+int	pci_alloc_msix_cpumap(device_t dev, int *count, const int *cpumap);
+int	pci_release_msix(device_t dev);
 int	pci_setup_msix(device_t dev);
 void	pci_teardown_msix(device_t dev);
 void	pci_enable_msix(device_t dev);

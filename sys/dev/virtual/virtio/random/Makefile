@@ -25,6 +25,7 @@
 
 KMOD=	virtio_random
 SRCS=	virtio_random.c
+SRCS+=	virtio_if.h
 SRCS+=	bus_if.h device_if.h
 
 .include <bsd.kmod.mk>

@@ -24,7 +24,7 @@
 .\"
 .\" $FreeBSD: head/share/man/man4/virtio.4 273515 2014-10-23 04:47:32Z bryanv $
 .\"
-.Dd October 26, 2018
+.Dd December 30, 2026
 .Dt VIRTIO 4
 .Os
 .Sh NAME
@@ -74,6 +74,10 @@ device driver.
 An emulated SCSI HBA is provided by the
 .Xr virtio_scsi 4
 device driver.
+.It Nm Console
+The
+.Xr virtio_console 4
+driver provides one or more terminal ports.
 .It Nm Balloon
 A pseudo-device to allow the VM to release memory back to the hypervisor is
 provided by the
@@ -86,6 +90,10 @@ Tunables can be set at the
 prompt before booting the kernel or stored in
 .Xr loader.conf 5 .
 .Bl -tag -width "xxxxxx"
+.It Va hw.virtio.pci.transitional
+Use the modern interface on transitional PCI devices when available.
+The default is 1.
+Set to 0 to force the legacy interface on those devices.
 .It Va hw.virtio.pci.disable_msix
 This tunable disables MSI-X interrupt usage.
 The default value is 0 (use MSI-X interrupts if available).
@@ -93,7 +101,8 @@ The default value is 0 (use MSI-X interrupts if available).
 .Sh SEE ALSO
 .Xr virtio_balloon 4 ,
 .Xr virtio_blk 4 ,
-.\".Xr virtio_console 4 ,
+.Xr virtio_console 4 ,
+.Xr virtio_mmio 4 ,
 .Xr virtio_random 4 ,
 .Xr virtio_scsi 4 ,
 .Xr vtnet 4

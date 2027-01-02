@@ -1,5 +1,7 @@
 /*-
- * Copyright (c) 2011, Bryan Venteicher <bryanv@daemoninthecloset.org>
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2011, Bryan Venteicher <bryanv@FreeBSD.org>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -22,8 +24,6 @@
  * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- *
- * $FreeBSD: src/sys/dev/virtio/virtqueue.c,v 1.2 2012/04/14 05:48:04 grehan Exp $
  */
 
 /*
@@ -36,36 +36,38 @@
 #include <sys/kernel.h>
 #include <sys/malloc.h>
 #include <sys/sglist.h>
-#include <sys/serialize.h>
 #include <vm/vm.h>
 #include <vm/pmap.h>
 
 #include <machine/cpu.h>
 #include <machine/atomic.h>
+#include <machine/cpufunc.h>
 #include <sys/bus.h>
 #include <sys/rman.h>
 
-#include "virtio.h"
-#include "virtqueue.h"
-#include "virtio_ring.h"
+#include <dev/virtual/virtio/virtio/virtio.h>
+#include <dev/virtual/virtio/virtio/virtqueue.h>
+#include <dev/virtual/virtio/virtio/virtio_ring.h>
 
 #include "virtio_bus_if.h"
 
+#define mb()	cpu_mfence()
+#define rmb()	cpu_lfence()
+#define wmb()	cpu_sfence()
+
 struct virtqueue {
 	device_t		 vq_dev;
-	char			 vq_name[VIRTQUEUE_MAX_NAME_SZ];
 	uint16_t		 vq_queue_index;
 	uint16_t		 vq_nentries;
 	uint32_t		 vq_flags;
+#define	VIRTQUEUE_FLAG_MODERN	 0x0001
+#define	VIRTQUEUE_FLAG_INDIRECT	 0x0002
+#define	VIRTQUEUE_FLAG_EVENT_IDX 0x0004
 
-#define	VIRTQUEUE_FLAG_INDIRECT  0x0001
-#define	VIRTQUEUE_FLAG_EVENT_IDX 0x0002
-
-	int			 vq_alignment;
-	int			 vq_ring_size;
-	void			*vq_ring_mem;
 	int			 vq_max_indirect_size;
-	int			 vq_indirect_mem_size;
+	bus_size_t		 vq_notify_offset;
+	virtqueue_intr_t	*vq_intrhand;
+	void			*vq_intrhand_arg;
 
 	struct vring		 vq_ring;
 	uint16_t		 vq_free_cnt;
@@ -82,10 +84,23 @@ struct virtqueue {
 	 */
 	uint16_t		 vq_used_cons_idx;
 
+	void			*vq_ring_mem;
+	bus_dmamap_t		 vq_ring_mapp;
+	vm_paddr_t		 vq_ring_paddr;
+
+	int			 vq_indirect_mem_size;
+	int			 vq_alignment;
+	int			 vq_ring_size;
+	char			 vq_name[VIRTQUEUE_MAX_NAME_SZ];
+
+	bus_dma_tag_t		 vq_ring_dmat;
+	bus_dma_tag_t		 vq_indirect_dmat;
+
 	struct vq_desc_extra {
 		void		  *cookie;
 		struct vring_desc *indirect;
-		vm_paddr_t         indirect_paddr;
+		vm_paddr_t	   indirect_paddr;
+		bus_dmamap_t	   mapp;
 		uint16_t	   ndescs;
 	} vq_descx[0];
 };
@@ -121,28 +136,42 @@ static void	vq_ring_init(struct virtqueue *);
 static void	vq_ring_update_avail(struct virtqueue *, uint16_t);
 static uint16_t	vq_ring_enqueue_segments(struct virtqueue *,
 		    struct vring_desc *, uint16_t, struct sglist *, int, int);
-static int	vq_ring_use_indirect(struct virtqueue *, int);
+static bool	vq_ring_use_indirect(struct virtqueue *, int);
 static void	vq_ring_enqueue_indirect(struct virtqueue *, void *,
 		    struct sglist *, int, int);
+static int	vq_ring_enable_interrupt(struct virtqueue *, uint16_t);
 static int	vq_ring_must_notify_host(struct virtqueue *);
 static void	vq_ring_notify_host(struct virtqueue *);
 static void	vq_ring_free_chain(struct virtqueue *, uint16_t);
 
-uint64_t
-virtqueue_filter_features(uint64_t features)
+
+#define vq_modern(_vq) 		(((_vq)->vq_flags & VIRTQUEUE_FLAG_MODERN) != 0)
+#define vq_htog16(_vq, _val) 	virtio_htog16(vq_modern(_vq), _val)
+#define vq_htog32(_vq, _val) 	virtio_htog32(vq_modern(_vq), _val)
+#define vq_htog64(_vq, _val) 	virtio_htog64(vq_modern(_vq), _val)
+#define vq_gtoh16(_vq, _val) 	virtio_gtoh16(vq_modern(_vq), _val)
+#define vq_gtoh32(_vq, _val) 	virtio_gtoh32(vq_modern(_vq), _val)
+#define vq_gtoh64(_vq, _val) 	virtio_gtoh64(vq_modern(_vq), _val)
+
+static void
+virtqueue_ring_load_callback(void *arg, bus_dma_segment_t *segs,
+    int nsegs, int error)
 {
-	uint64_t mask;
+	struct virtqueue *vq;
 
-	mask = (1 << VIRTIO_TRANSPORT_F_START) - 1;
-	mask |= VIRTIO_RING_F_INDIRECT_DESC;
-	mask |= VIRTIO_RING_F_EVENT_IDX;
+	if (error != 0)
+		return;
 
-	return (features & mask);
+	KASSERT(nsegs == 1, ("%s: %d segments returned!", __func__, nsegs));
+
+	vq = (struct virtqueue *)arg;
+	vq->vq_ring_paddr = segs[0].ds_addr;
 }
 
 int
-virtqueue_alloc(device_t dev, uint16_t queue, uint16_t size, int align,
-    vm_paddr_t highaddr, struct vq_alloc_info *info, struct virtqueue **vqp)
+virtqueue_alloc(device_t dev, uint16_t queue, uint16_t size,
+    bus_size_t notify_offset, int align, vm_paddr_t highaddr,
+    struct vq_alloc_info *info, struct virtqueue **vqp)
 {
 	struct virtqueue *vq;
 	int error;
@@ -169,7 +198,7 @@ virtqueue_alloc(device_t dev, uint16_t queue, uint16_t size, int align,
 	}
 
 	vq = kmalloc(sizeof(struct virtqueue) +
-	    size * sizeof(struct vq_desc_extra), M_DEVBUF, M_INTWAIT | M_ZERO);
+	    size * sizeof(struct vq_desc_extra), M_DEVBUF, M_NOWAIT | M_ZERO);
 	if (vq == NULL) {
 		device_printf(dev, "cannot allocate virtqueue\n");
 		return (ENOMEM);
@@ -178,12 +207,44 @@ virtqueue_alloc(device_t dev, uint16_t queue, uint16_t size, int align,
 	vq->vq_dev = dev;
 	strlcpy(vq->vq_name, info->vqai_name, sizeof(vq->vq_name));
 	vq->vq_queue_index = queue;
+	vq->vq_notify_offset = notify_offset;
 	vq->vq_alignment = align;
 	vq->vq_nentries = size;
 	vq->vq_free_cnt = size;
+	vq->vq_intrhand = info->vqai_intr;
+	vq->vq_intrhand_arg = info->vqai_intr_arg;
 
+	if (VIRTIO_BUS_WITH_FEATURE(dev, VIRTIO_F_VERSION_1) != 0)
+		vq->vq_flags |= VIRTQUEUE_FLAG_MODERN;
 	if (VIRTIO_BUS_WITH_FEATURE(dev, VIRTIO_RING_F_EVENT_IDX) != 0)
 		vq->vq_flags |= VIRTQUEUE_FLAG_EVENT_IDX;
+
+	vq->vq_ring_size = round_page(vring_size(size, align));
+
+	error = bus_dma_tag_create(
+	    bus_get_dma_tag(dev),			/* parent */
+	    align,					/* alignment */
+	    0,						/* boundary */
+	    highaddr,					/* lowaddr */
+	    BUS_SPACE_MAXADDR,				/* highaddr */
+	    vq->vq_ring_size,				/* max request size */
+	    1,						/* max # segments */
+	    vq->vq_ring_size,				/* maxsegsize */
+	    BUS_DMA_COHERENT,				/* flags */
+	    &vq->vq_ring_dmat);
+	if (error) {
+		device_printf(dev, "cannot create bus_dma_tag\n");
+		goto fail;
+	}
+
+#ifdef __powerpc__
+	/*
+	 * Virtio uses physical addresses rather than bus addresses, so we
+	 * need to ask busdma to skip the iommu physical->bus mapping.  At
+	 * present, this is only a thing on the powerpc architectures.
+	 */
+	bus_dma_tag_set_iommu(vq->vq_ring_dmat, NULL, NULL);
+#endif
 
 	if (info->vqai_maxindirsz > 1) {
 		error = virtqueue_init_indirect(vq, info->vqai_maxindirsz);
@@ -191,13 +252,22 @@ virtqueue_alloc(device_t dev, uint16_t queue, uint16_t size, int align,
 			goto fail;
 	}
 
-	vq->vq_ring_size = round_page(vring_size(size, align));
-	vq->vq_ring_mem = contigmalloc(vq->vq_ring_size, M_DEVBUF,
-	    M_WAITOK | M_ZERO, 0, highaddr, PAGE_SIZE, 0);
-	if (vq->vq_ring_mem == NULL) {
-		device_printf(dev,
-		    "cannot allocate memory for virtqueue ring\n");
-		error = ENOMEM;
+	error = bus_dmamem_alloc(vq->vq_ring_dmat, &vq->vq_ring_mem,
+	    BUS_DMA_NOWAIT | BUS_DMA_ZERO | BUS_DMA_COHERENT,
+	    &vq->vq_ring_mapp);
+	if (error) {
+		device_printf(dev, "bus_dmamem_alloc failed\n");
+		goto fail;
+	}
+
+	error = bus_dmamap_load(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    vq->vq_ring_mem, vq->vq_ring_size, virtqueue_ring_load_callback,
+	    vq, BUS_DMA_NOWAIT);
+	if (error) {
+		bus_dmamem_free(vq->vq_ring_dmat, vq->vq_ring_mem,
+		    vq->vq_ring_mapp);
+		vq->vq_ring_mem = NULL;
+		device_printf(dev, "vq->vq_ring_mapp load failed\n");
 		goto fail;
 	}
 
@@ -213,12 +283,29 @@ fail:
 	return (error);
 }
 
+static void
+virtqueue_indirect_load_callback(void *arg, bus_dma_segment_t *segs,
+    int nsegs, int error)
+{
+	struct vq_desc_extra *dxp;
+
+	if (error != 0)
+		return;
+
+	KASSERT(nsegs == 1, ("%s: %d segments returned!", __func__, nsegs));
+
+	dxp = (struct vq_desc_extra *)arg;
+	dxp->indirect_paddr = segs[0].ds_addr;
+}
+
 static int
 virtqueue_init_indirect(struct virtqueue *vq, int indirect_size)
 {
 	device_t dev;
 	struct vq_desc_extra *dxp;
 	int i, size;
+	int error;
+	int align;
 
 	dev = vq->vq_dev;
 
@@ -240,17 +327,52 @@ virtqueue_init_indirect(struct virtqueue *vq, int indirect_size)
 	vq->vq_indirect_mem_size = size;
 	vq->vq_flags |= VIRTQUEUE_FLAG_INDIRECT;
 
+	align = size;
+	error = bus_dma_tag_create(
+	    bus_get_dma_tag(dev),			/* parent */
+	    (1U << fls(align - 1)),		/* alignment */
+	    0,						/* boundary */
+	    BUS_SPACE_MAXADDR,				/* lowaddr */
+	    BUS_SPACE_MAXADDR,				/* highaddr */
+	    size,					/* max request size */
+	    1,						/* max # segments */
+	    size,					/* maxsegsize */
+	    BUS_DMA_COHERENT,				/* flags */
+	    &vq->vq_indirect_dmat);
+	if (error) {
+		device_printf(dev, "cannot create indirect bus_dma_tag\n");
+		return (error);
+	}
+
+#ifdef __powerpc__
+	/*
+	 * Virtio uses physical addresses rather than bus addresses, so we
+	 * need to ask busdma to skip the iommu physical->bus mapping.  At
+	 * present, this is only a thing on the powerpc architectures.
+	 */
+	bus_dma_tag_set_iommu(vq->vq_indirect_dmat, NULL, NULL);
+#endif
+
 	for (i = 0; i < vq->vq_nentries; i++) {
 		dxp = &vq->vq_descx[i];
 
-		dxp->indirect = contigmalloc(size, M_DEVBUF, M_WAITOK,
-		    0, BUS_SPACE_MAXADDR, 16, 0);
-		if (dxp->indirect == NULL) {
-			device_printf(dev, "cannot allocate indirect list\n");
-			return (ENOMEM);
+		error = bus_dmamem_alloc(vq->vq_indirect_dmat,
+		    (void **)&dxp->indirect,
+		    BUS_DMA_NOWAIT | BUS_DMA_ZERO | BUS_DMA_COHERENT,
+		    &dxp->mapp);
+		if (error)
+			return (error);
+
+		error = bus_dmamap_load(vq->vq_indirect_dmat, dxp->mapp,
+		    dxp->indirect, size, virtqueue_indirect_load_callback, dxp,
+		    BUS_DMA_NOWAIT);
+		if (error) {
+			bus_dmamem_free(vq->vq_indirect_dmat, dxp->indirect,
+			    dxp->mapp);
+			dxp->indirect = NULL;
+			return (error);
 		}
 
-		dxp->indirect_paddr = vtophys(dxp->indirect);
 		virtqueue_init_indirect_list(vq, dxp->indirect);
 	}
 
@@ -269,11 +391,16 @@ virtqueue_free_indirect(struct virtqueue *vq)
 		if (dxp->indirect == NULL)
 			break;
 
-		contigfree(dxp->indirect, vq->vq_indirect_mem_size, M_DEVBUF);
+		bus_dmamap_unload(vq->vq_indirect_dmat, dxp->mapp);
+		bus_dmamem_free(vq->vq_indirect_dmat, dxp->indirect, dxp->mapp);
 		dxp->indirect = NULL;
 		dxp->indirect_paddr = 0;
 	}
 
+	if (vq->vq_indirect_dmat != NULL) {
+		bus_dma_tag_destroy(vq->vq_indirect_dmat);
+		vq->vq_indirect_dmat = NULL;
+	}
 	vq->vq_flags &= ~VIRTQUEUE_FLAG_INDIRECT;
 	vq->vq_indirect_mem_size = 0;
 }
@@ -287,8 +414,8 @@ virtqueue_init_indirect_list(struct virtqueue *vq,
 	bzero(indirect, vq->vq_indirect_mem_size);
 
 	for (i = 0; i < vq->vq_max_indirect_size - 1; i++)
-		indirect[i].next = i + 1;
-	indirect[i].next = VQ_RING_DESC_CHAIN_END;
+		indirect[i].next = vq_gtoh16(vq, i + 1);
+	indirect[i].next = vq_gtoh16(vq, VQ_RING_DESC_CHAIN_END);
 }
 
 int
@@ -307,7 +434,7 @@ virtqueue_reinit(struct virtqueue *vq, uint16_t size)
 	/* Warn if the virtqueue was not properly cleaned up. */
 	if (vq->vq_free_cnt != vq->vq_nentries) {
 		device_printf(vq->vq_dev,
-		    "%s: warning, '%s' virtqueue not empty, "
+		    "%s: warning '%s' virtqueue not empty, "
 		    "leaking %d entries\n", __func__, vq->vq_name,
 		    vq->vq_nentries - vq->vq_free_cnt);
 	}
@@ -347,9 +474,14 @@ virtqueue_free(struct virtqueue *vq)
 		virtqueue_free_indirect(vq);
 
 	if (vq->vq_ring_mem != NULL) {
-		contigfree(vq->vq_ring_mem, vq->vq_ring_size, M_DEVBUF);
+		bus_dmamap_unload(vq->vq_ring_dmat, vq->vq_ring_mapp);
+		bus_dmamem_free(vq->vq_ring_dmat, vq->vq_ring_mem,
+		    vq->vq_ring_mapp);
 		vq->vq_ring_size = 0;
-		vq->vq_ring_mem = NULL;
+	}
+
+	if (vq->vq_ring_dmat != NULL) {
+		bus_dma_tag_destroy(vq->vq_ring_dmat);
 	}
 
 	kfree(vq, M_DEVBUF);
@@ -358,23 +490,62 @@ virtqueue_free(struct virtqueue *vq)
 vm_paddr_t
 virtqueue_paddr(struct virtqueue *vq)
 {
-	return (vtophys(vq->vq_ring_mem));
+	return (vq->vq_ring_paddr);
+}
+
+vm_paddr_t
+virtqueue_desc_paddr(struct virtqueue *vq)
+{
+	return (vq->vq_ring.desc_paddr);
+}
+
+vm_paddr_t
+virtqueue_avail_paddr(struct virtqueue *vq)
+{
+	return (vq->vq_ring.avail_paddr);
+}
+
+vm_paddr_t
+virtqueue_used_paddr(struct virtqueue *vq)
+{
+	return (vq->vq_ring.used_paddr);
+}
+
+uint16_t
+virtqueue_index(struct virtqueue *vq)
+{
+
+	return (vq->vq_queue_index);
+}
+
+int
+virtqueue_max_segments(struct virtqueue *vq)
+{
+	return (MAX(vq->vq_nentries, vq->vq_max_indirect_size));
 }
 
 int
 virtqueue_size(struct virtqueue *vq)
 {
+
 	return (vq->vq_nentries);
 }
 
 int
+virtqueue_nfree(struct virtqueue *vq)
+{
+
+	return (vq->vq_free_cnt);
+}
+
+bool
 virtqueue_empty(struct virtqueue *vq)
 {
 
 	return (vq->vq_nentries == vq->vq_free_cnt);
 }
 
-int
+bool
 virtqueue_full(struct virtqueue *vq)
 {
 
@@ -382,18 +553,17 @@ virtqueue_full(struct virtqueue *vq)
 }
 
 void
-virtqueue_notify(struct virtqueue *vq, lwkt_serialize_t interlock)
+virtqueue_notify(struct virtqueue *vq)
 {
 	/* Ensure updated avail->idx is visible to host. */
-	cpu_mfence();
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_PREWRITE);
+#if defined(__i386__) || defined(__amd64__)
+	mb();
+#endif
 
-	if (vq_ring_must_notify_host(vq)) {
-		if (interlock != NULL)
-			lwkt_serialize_exit(interlock);
+	if (vq_ring_must_notify_host(vq))
 		vq_ring_notify_host(vq);
-		if (interlock != NULL)
-			lwkt_serialize_enter(interlock);
-	}
 	vq->vq_queued_cnt = 0;
 }
 
@@ -402,7 +572,11 @@ virtqueue_nused(struct virtqueue *vq)
 {
 	uint16_t used_idx, nused;
 
-	used_idx = vq->vq_ring.used->idx;
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_POSTREAD);
+
+	used_idx = vq_htog16(vq, vq->vq_ring.used->idx);
+
 	nused = (uint16_t)(used_idx - vq->vq_used_cons_idx);
 	VQASSERT(vq, nused <= vq->vq_nentries, "used more than available");
 
@@ -410,81 +584,75 @@ virtqueue_nused(struct virtqueue *vq)
 }
 
 int
-virtqueue_pending(struct virtqueue *vq)
+virtqueue_intr_filter(struct virtqueue *vq)
 {
-	return (vq->vq_used_cons_idx != vq->vq_ring.used->idx);
-}
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_POSTREAD);
 
-/*
- * Enable interrupts on a given virtqueue. Returns 1 if there are
- * additional entries to process on the virtqueue after we return.
- */
-int
-virtqueue_enable_intr(struct virtqueue *vq)
-{
-	/*
-	 * Enable interrupts, making sure we get the latest
-	 * index of what's already been consumed.
-	 */
-	vq->vq_ring.avail->flags &= ~VRING_AVAIL_F_NO_INTERRUPT;
-	if (vq->vq_flags & VIRTQUEUE_FLAG_EVENT_IDX) {
-		vring_used_event(&vq->vq_ring) = vq->vq_used_cons_idx;
-	} else {
-	       vq->vq_ring.avail->flags &= ~VRING_AVAIL_F_NO_INTERRUPT;
-	}
+	if (vq->vq_used_cons_idx == vq_htog16(vq, vq->vq_ring.used->idx))
+		return (0);
 
-	cpu_mfence();
+	virtqueue_disable_intr(vq);
 
-	/*
-	 * Additional items may have been consumed in the time between
-	 * since we last checked and enabled interrupts above. Let our
-	 * caller know so it processes the new entries.
-	 */
-	if (vq->vq_used_cons_idx != vq->vq_ring.used->idx)
-		return (1);
-
-	return (0);
-}
-
-int
-virtqueue_postpone_intr(struct virtqueue *vq)
-{
-	uint16_t ndesc;
-
-	/*
-	 * Postpone until at least half of the available descriptors
-	 * have been consumed.
-	 *
-	 * XXX Adaptive factor? (Linux uses 3/4)
-	 */
-	ndesc = (uint16_t)(vq->vq_ring.avail->idx - vq->vq_used_cons_idx) / 2;
-
-	if (vq->vq_flags & VIRTQUEUE_FLAG_EVENT_IDX)
-		vring_used_event(&vq->vq_ring) = vq->vq_used_cons_idx + ndesc;
-	else
-		vq->vq_ring.avail->flags &= ~VRING_AVAIL_F_NO_INTERRUPT;
-
-	cpu_mfence();
-
-	/*
-	 * Enough items may have already been consumed to meet our
-	 * threshold since we last checked. Let our caller know so
-	 * it processes the new entries.
-	 */
-	if (virtqueue_nused(vq) > ndesc)
-		return (1);
-
-	return (0);
+	return (1);
 }
 
 void
+virtqueue_intr(struct virtqueue *vq)
+{
+
+	vq->vq_intrhand(vq->vq_intrhand_arg);
+}
+
+int
+virtqueue_enable_intr(struct virtqueue *vq)
+{
+
+	return (vq_ring_enable_interrupt(vq, 0));
+}
+
+int
+virtqueue_postpone_intr(struct virtqueue *vq, vq_postpone_t hint)
+{
+	uint16_t ndesc, avail_idx;
+
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_POSTREAD);
+
+	avail_idx = vq_htog16(vq, vq->vq_ring.avail->idx);
+	ndesc = (uint16_t)(avail_idx - vq->vq_used_cons_idx);
+
+	switch (hint) {
+	case VQ_POSTPONE_SHORT:
+		ndesc = ndesc / 4;
+		break;
+	case VQ_POSTPONE_LONG:
+		ndesc = (ndesc * 3) / 4;
+		break;
+	case VQ_POSTPONE_EMPTIED:
+		break;
+	}
+
+	return (vq_ring_enable_interrupt(vq, ndesc));
+}
+
+/*
+ * Note this is only considered a hint to the host.
+ */
+void
 virtqueue_disable_intr(struct virtqueue *vq)
 {
-	/*
-	 * Note this is only considered a hint to the host.
-	 */
-	if ((vq->vq_flags & VIRTQUEUE_FLAG_EVENT_IDX) == 0)
-		vq->vq_ring.avail->flags |= VRING_AVAIL_F_NO_INTERRUPT;
+
+	if (vq->vq_flags & VIRTQUEUE_FLAG_EVENT_IDX) {
+		vring_used_event(&vq->vq_ring) = vq_gtoh16(vq,
+		    vq->vq_used_cons_idx - vq->vq_nentries - 1);
+		return;
+	}
+
+	vq->vq_ring.avail->flags |= vq_gtoh16(vq, VRING_AVAIL_F_NO_INTERRUPT);
+
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_PREWRITE);
 }
 
 int
@@ -528,6 +696,9 @@ virtqueue_enqueue(struct virtqueue *vq, void *cookie, struct sglist *sg,
 	idx = vq_ring_enqueue_segments(vq, vq->vq_ring.desc, head_idx,
 	    sg, readable, writable);
 
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_PREWRITE);
+
 	vq->vq_desc_head_idx = idx;
 	vq->vq_free_cnt -= needed;
 	if (vq->vq_free_cnt == 0)
@@ -547,18 +718,20 @@ virtqueue_dequeue(struct virtqueue *vq, uint32_t *len)
 	void *cookie;
 	uint16_t used_idx, desc_idx;
 
-	used_idx = vq->vq_ring.used->idx;
-	cpu_lfence();
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_POSTREAD);
 
-	if (vq->vq_used_cons_idx == used_idx)
+	if (vq->vq_used_cons_idx ==
+	    vq_htog16(vq, atomic_load_16(&vq->vq_ring.used->idx)))
 		return (NULL);
 
 	used_idx = vq->vq_used_cons_idx++ & (vq->vq_nentries - 1);
 	uep = &vq->vq_ring.used->ring[used_idx];
 
-	desc_idx = (uint16_t) uep->id;
+	rmb();
+	desc_idx = (uint16_t) vq_htog32(vq, uep->id);
 	if (len != NULL)
-		*len = uep->len;
+		*len = vq_htog32(vq, uep->len);
 
 	vq_ring_free_chain(vq, desc_idx);
 
@@ -574,9 +747,9 @@ virtqueue_poll(struct virtqueue *vq, uint32_t *len)
 {
 	void *cookie;
 
-	/* We only poll the virtqueue when dumping to virtio-blk */
-	while ((cookie = virtqueue_dequeue(vq, len)) == NULL)
-		;	
+	while ((cookie = virtqueue_dequeue(vq, len)) == NULL) {
+		cpu_pause();
+	}
 
 	return (cookie);
 }
@@ -613,12 +786,14 @@ virtqueue_dump(struct virtqueue *vq)
 
 	kprintf("VQ: %s - size=%d; free=%d; used=%d; queued=%d; "
 	    "desc_head_idx=%d; avail.idx=%d; used_cons_idx=%d; "
-	    "used.idx=%d; avail.flags=0x%x; used.flags=0x%x\n",
-	    vq->vq_name, vq->vq_nentries, vq->vq_free_cnt,
-	    virtqueue_nused(vq), vq->vq_queued_cnt, vq->vq_desc_head_idx,
-	    vq->vq_ring.avail->idx, vq->vq_used_cons_idx,
-	    vq->vq_ring.used->idx, vq->vq_ring.avail->flags,
-	    vq->vq_ring.used->flags);
+	    "used.idx=%d; used_event_idx=%d; avail.flags=0x%x; used.flags=0x%x\n",
+	    vq->vq_name, vq->vq_nentries, vq->vq_free_cnt, virtqueue_nused(vq),
+	    vq->vq_queued_cnt, vq->vq_desc_head_idx,
+	    vq_htog16(vq, vq->vq_ring.avail->idx), vq->vq_used_cons_idx,
+	    vq_htog16(vq, vq->vq_ring.used->idx),
+	    vq_htog16(vq, vring_used_event(&vq->vq_ring)),
+	    vq_htog16(vq, vq->vq_ring.avail->flags),
+	    vq_htog16(vq, vq->vq_ring.used->flags));
 }
 
 static void
@@ -632,17 +807,20 @@ vq_ring_init(struct virtqueue *vq)
 	size = vq->vq_nentries;
 	vr = &vq->vq_ring;
 
-	vring_init(vr, size, ring_mem, vq->vq_alignment);
+	vring_init(vr, size, ring_mem, vq->vq_ring_paddr, vq->vq_alignment);
 
 	for (i = 0; i < size - 1; i++)
-		vr->desc[i].next = i + 1;
-	vr->desc[i].next = VQ_RING_DESC_CHAIN_END;
+		vr->desc[i].next = vq_gtoh16(vq, i + 1);
+	vr->desc[i].next = vq_gtoh16(vq, VQ_RING_DESC_CHAIN_END);
+
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_PREWRITE);
 }
 
 static void
 vq_ring_update_avail(struct virtqueue *vq, uint16_t desc_idx)
 {
-	uint16_t avail_idx;
+	uint16_t avail_idx, avail_ring_idx;
 
 	/*
 	 * Place the head of the descriptor chain into the next slot and make
@@ -651,14 +829,18 @@ vq_ring_update_avail(struct virtqueue *vq, uint16_t desc_idx)
 	 * currently running on another CPU, we can keep it processing the new
 	 * descriptor.
 	 */
-	avail_idx = vq->vq_ring.avail->idx & (vq->vq_nentries - 1);
-	vq->vq_ring.avail->ring[avail_idx] = desc_idx;
+	avail_idx = vq_htog16(vq, vq->vq_ring.avail->idx);
+	avail_ring_idx = avail_idx & (vq->vq_nentries - 1);
+	vq->vq_ring.avail->ring[avail_ring_idx] = vq_gtoh16(vq, desc_idx);
 
-	cpu_sfence();
-	vq->vq_ring.avail->idx++;
+	wmb();
+	vq->vq_ring.avail->idx = vq_gtoh16(vq, avail_idx + 1);
 
-	/* Keep pending count until virtqueue_notify() for debugging. */
+	/* Keep pending count until virtqueue_notify(). */
 	vq->vq_queued_cnt++;
+
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_PREWRITE);
 }
 
 static uint16_t
@@ -674,38 +856,38 @@ vq_ring_enqueue_segments(struct virtqueue *vq, struct vring_desc *desc,
 
 	for (i = 0, idx = head_idx, seg = sg->sg_segs;
 	     i < needed;
-	     i++, idx = dp->next, seg++) {
+	     i++, idx = vq_htog16(vq, dp->next), seg++) {
 		VQASSERT(vq, idx != VQ_RING_DESC_CHAIN_END,
 		    "premature end of free desc chain");
 
 		dp = &desc[idx];
-		dp->addr = seg->ss_paddr;
-		dp->len = seg->ss_len;
+		dp->addr = vq_gtoh64(vq, seg->ss_paddr);
+		dp->len = vq_gtoh32(vq, seg->ss_len);
 		dp->flags = 0;
 
 		if (i < needed - 1)
-			dp->flags |= VRING_DESC_F_NEXT;
+			dp->flags |= vq_gtoh16(vq, VRING_DESC_F_NEXT);
 		if (i >= readable)
-			dp->flags |= VRING_DESC_F_WRITE;
+			dp->flags |= vq_gtoh16(vq, VRING_DESC_F_WRITE);
 	}
 
 	return (idx);
 }
 
-static int
+static bool
 vq_ring_use_indirect(struct virtqueue *vq, int needed)
 {
 
 	if ((vq->vq_flags & VIRTQUEUE_FLAG_INDIRECT) == 0)
-		return (0);
+		return (false);
 
 	if (vq->vq_max_indirect_size < needed)
-		return (0);
+		return (false);
 
 	if (needed < 2)
-		return (0);
+		return (false);
 
-	return (1);
+	return (true);
 }
 
 static void
@@ -731,14 +913,18 @@ vq_ring_enqueue_indirect(struct virtqueue *vq, void *cookie,
 	dxp->cookie = cookie;
 	dxp->ndescs = 1;
 
-	dp->addr = dxp->indirect_paddr;
-	dp->len = needed * sizeof(struct vring_desc);
-	dp->flags = VRING_DESC_F_INDIRECT;
+	dp->addr = vq_gtoh64(vq, dxp->indirect_paddr);
+	dp->len = vq_gtoh32(vq, needed * sizeof(struct vring_desc));
+	dp->flags = vq_gtoh16(vq, VRING_DESC_F_INDIRECT);
 
 	vq_ring_enqueue_segments(vq, dxp->indirect, 0,
 	    sg, readable, writable);
 
-	vq->vq_desc_head_idx = dp->next;
+	bus_dmamap_sync(vq->vq_indirect_dmat, dxp->mapp, BUS_DMASYNC_PREWRITE);
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_PREWRITE);
+
+	vq->vq_desc_head_idx = vq_htog16(vq, dp->next);
 	vq->vq_free_cnt--;
 	if (vq->vq_free_cnt == 0)
 		VQ_RING_ASSERT_CHAIN_TERM(vq);
@@ -749,25 +935,64 @@ vq_ring_enqueue_indirect(struct virtqueue *vq, void *cookie,
 }
 
 static int
+vq_ring_enable_interrupt(struct virtqueue *vq, uint16_t ndesc)
+{
+
+	/*
+	 * Enable interrupts, making sure we get the latest index of
+	 * what's already been consumed.
+	 */
+	if (vq->vq_flags & VIRTQUEUE_FLAG_EVENT_IDX) {
+		vring_used_event(&vq->vq_ring) =
+		    vq_gtoh16(vq, vq->vq_used_cons_idx + ndesc);
+	} else {
+		vq->vq_ring.avail->flags &=
+		    vq_gtoh16(vq, ~VRING_AVAIL_F_NO_INTERRUPT);
+	}
+
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_PREWRITE);
+#if defined(__i386__) || defined(__amd64__)
+	mb();
+#endif
+
+	/*
+	 * Enough items may have already been consumed to meet our threshold
+	 * since we last checked. Let our caller know so it processes the new
+	 * entries.
+	 */
+	if (virtqueue_nused(vq) > ndesc)
+		return (1);
+
+	return (0);
+}
+
+static int
 vq_ring_must_notify_host(struct virtqueue *vq)
 {
-	uint16_t new_idx, prev_idx, event_idx;
+	uint16_t new_idx, prev_idx, event_idx, flags;
+
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_POSTREAD);
 
 	if (vq->vq_flags & VIRTQUEUE_FLAG_EVENT_IDX) {
-		new_idx = vq->vq_ring.avail->idx;
+		new_idx = vq_htog16(vq, vq->vq_ring.avail->idx);
 		prev_idx = new_idx - vq->vq_queued_cnt;
-		event_idx = vring_avail_event(&vq->vq_ring);
+		event_idx = vq_htog16(vq, vring_avail_event(&vq->vq_ring));
 
 		return (vring_need_event(event_idx, new_idx, prev_idx) != 0);
 	}
 
-	return ((vq->vq_ring.used->flags & VRING_USED_F_NO_NOTIFY) == 0);
+	flags = vq->vq_ring.used->flags;
+	return ((flags & vq_gtoh16(vq, VRING_USED_F_NO_NOTIFY)) == 0);
 }
 
 static void
 vq_ring_notify_host(struct virtqueue *vq)
 {
-	VIRTIO_BUS_NOTIFY_VQ(vq->vq_dev, vq->vq_queue_index);
+
+	VIRTIO_BUS_NOTIFY_VQ(vq->vq_dev, vq->vq_queue_index,
+	    vq->vq_notify_offset);
 }
 
 static void
@@ -786,20 +1011,26 @@ vq_ring_free_chain(struct virtqueue *vq, uint16_t desc_idx)
 	vq->vq_free_cnt += dxp->ndescs;
 	dxp->ndescs--;
 
-	if ((dp->flags & VRING_DESC_F_INDIRECT) == 0) {
-		while (dp->flags & VRING_DESC_F_NEXT) {
-			VQ_RING_ASSERT_VALID_IDX(vq, dp->next);
-			dp = &vq->vq_ring.desc[dp->next];
+	if ((dp->flags & vq_gtoh16(vq, VRING_DESC_F_INDIRECT)) == 0) {
+		while (dp->flags & vq_gtoh16(vq, VRING_DESC_F_NEXT)) {
+			uint16_t next_idx = vq_htog16(vq, dp->next);
+			VQ_RING_ASSERT_VALID_IDX(vq, next_idx);
+			dp = &vq->vq_ring.desc[next_idx];
 			dxp->ndescs--;
 		}
 	}
-	VQASSERT(vq, dxp->ndescs == 0, "failed to free entire desc chain");
+
+	VQASSERT(vq, dxp->ndescs == 0,
+	    "failed to free entire desc chain, remaining: %d", dxp->ndescs);
 
 	/*
 	 * We must append the existing free chain, if any, to the end of
 	 * newly freed chain. If the virtqueue was completely used, then
 	 * head would be VQ_RING_DESC_CHAIN_END (ASSERTed above).
 	 */
-	dp->next = vq->vq_desc_head_idx;
+	dp->next = vq_gtoh16(vq, vq->vq_desc_head_idx);
 	vq->vq_desc_head_idx = desc_idx;
+
+	bus_dmamap_sync(vq->vq_ring_dmat, vq->vq_ring_mapp,
+	    BUS_DMASYNC_PREWRITE);
 }
