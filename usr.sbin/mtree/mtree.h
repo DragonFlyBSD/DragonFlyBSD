@@ -124,6 +124,8 @@ int		 setup_getid(const char *);
 NODE		*spec(FILE *);
 int		 mtree_specspec(FILE *, FILE *);
 void		 free_nodes(NODE *);
+char		*flags_to_string(unsigned long, const char *);
+int		 string_to_flags(char **, unsigned long *, unsigned long *);
 char		*vispath(const char *);
 
 #ifdef __FreeBSD__

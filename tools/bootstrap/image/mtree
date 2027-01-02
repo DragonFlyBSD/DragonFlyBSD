@@ -1,0 +1,3 @@
+#!/bin/sh
+# makefs applies the distribution spec to the final filesystem.
+exec "${DFLY_MTREE:?}" -W "$@"

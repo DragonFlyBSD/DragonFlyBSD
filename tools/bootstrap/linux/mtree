@@ -1,0 +1,4 @@
+#!/bin/sh
+# Resolve wheel and other target accounts without changing host ownership.
+root=$(CDPATH= cd -P "$(dirname "$0")/../../.." && pwd)
+exec "${OBJTREE:-$MAKEOBJDIRPREFIX}/bootstrap$root/bin/mtree" -N "$root/etc" -W "$@"

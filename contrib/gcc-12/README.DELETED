@@ -1310,7 +1310,6 @@ libbacktrace/edtest2.c
 libbacktrace/filetype.awk
 libbacktrace/install-debuginfo-for-buildid.sh.in
 libbacktrace/instrumented_alloc.c
-libbacktrace/macho.c
 libbacktrace/mtest.c
 libbacktrace/nounwind.c
 libbacktrace/pecoff.c

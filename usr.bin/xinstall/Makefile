@@ -3,7 +3,7 @@
 
 PROG=		xinstall
 PROGNAME=	install
-SRCS=		xinstall.c getid.c
+SRCS=		xinstall.c getid.c stat_flags.c
 MAN=		install.1
 
 .PATH:          ${.CURDIR}/../../usr.sbin/mtree

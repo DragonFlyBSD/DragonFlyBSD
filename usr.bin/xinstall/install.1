@@ -45,6 +45,7 @@
 .Op Fl m Ar mode
 .Op Fl N Ar dbdir
 .Op Fl o Ar owner
+.Op Fl T Ar metalog
 .Ar file1 file2
 .Nm
 .Op Fl bCclpSsUv
@@ -56,6 +57,7 @@
 .Op Fl m Ar mode
 .Op Fl N Ar dbdir
 .Op Fl o Ar owner
+.Op Fl T Ar metalog
 .Ar file1 ... fileN directory
 .Nm
 .Fl d
@@ -65,6 +67,7 @@
 .Op Fl m Ar mode
 .Op Fl N Ar dbdir
 .Op Fl o Ar owner
+.Op Fl T Ar metalog
 .Ar directory ...
 .Sh DESCRIPTION
 The file(s) are copied
@@ -120,11 +123,8 @@ Missing parent directories are created as required.
 Specify the
 .Ev DESTDIR
 (top of the file hierarchy) that the items are installed into.
-This option is implemented for compatibility with the
-.Nx
-version of
-.Nm
-and does nothing.
+Strip this prefix from paths recorded with
+.Fl T .
 .It Fl f
 Specify the target's file flags; see
 .Xr chflags 1
@@ -200,6 +200,19 @@ to strip binaries so that
 .Nm
 can be portable over a large
 number of systems and binary types.
+.It Fl T Ar metalog
+Append an
+.Xr mtree 8
+record for each installed item to
+.Ar metalog .
+Paths are relative to the prefix specified with
+.Fl D .
+Numeric user and group IDs default to zero.
+Hard links share the attributes of the original file.
+With
+.Fl U ,
+record the requested ownership, mode and flags even when they
+cannot be applied to the destination.
 .It Fl U
 Indicate that
 .Nm
